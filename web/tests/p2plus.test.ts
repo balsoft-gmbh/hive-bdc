@@ -1,0 +1,78 @@
+// npm test (tsx --test tests/*.test.ts)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
+
+const draft = (): ReworkDraft => ({
+  shape: 1, invoiceNo: 'M-2026-AR-21001', version: 0, title: 'Schlussrechnung', date: '2026-03-10', postingDate: null,
+  acceptanceDate: null, yourOrder: '', yourReference: '', buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
+  positions: [{ position: 1, text: 'Item', quantity: 1, unit: 'Stück', unitPrice: 100, total: 100, vatRate: 19, vat: 19, articleNo: 'A', description: '', source: 'p2plus', included: true, rule: null, edited: false }],
+  deductions: [{ invoiceNo: 'M-2025-AR-20001', numberPrinted: '12C20001', kind: 'prepayment', date: null, net: 50, vat: 9.5, gross: 59.5, included: true, payments: [{ date: '2025-12-01', amount: 30 }, { date: null, amount: 29.5 }], unresolved: false }],
+  totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
+});
+
+test('amounts print the German way', () => {
+  assert.equal(money(1302736.74), '1.302.736,74');
+  assert.equal(money(-0.03), '-0,03');
+  assert.equal(money(null), '');
+});
+
+test('typed amounts are read in German and decimal-point form, garbage is refused', () => {
+  assert.equal(parseAmount('1.234,56'), 1234.56);
+  assert.equal(parseAmount('1234,5'), 1234.5);
+  assert.equal(parseAmount('1234.56'), 1234.56);
+  assert.equal(parseAmount('1.234'), 1234);
+  assert.equal(parseAmount('-10.575,40 €'), -10575.4);
+  assert.equal(parseAmount('12a'), null);
+  assert.equal(parseAmount(''), null);
+});
+
+test('dates go both ways and impossible days are refused', () => {
+  assert.equal(germanDay('2026-08-28'), '28.08.2026');
+  assert.equal(germanDay(null), '');
+  assert.equal(parseGermanDay('28.08.2026'), '2026-08-28');
+  assert.equal(parseGermanDay('1.3.26'), '2026-03-01');
+  assert.equal(parseGermanDay('31.02.2026'), null);
+  assert.equal(parseGermanDay('2026-08-28'), null);
+});
+
+test('an edited position is marked so the service recalculates it', () => {
+  const d = editPosition(draft(), 0, { quantity: 2 });
+  assert.equal(d.positions[0].edited, true);
+  assert.equal(d.positions[0].quantity, 2);
+  assert.equal(draft().positions[0].edited, false);
+});
+
+test('changes are found, totals and version alone are no change', () => {
+  const a = draft();
+  assert.equal(changed(a, { ...draft(), version: 3, totals: { ...a.totals, remainingNet: 1 } }), false);
+  assert.equal(changed(a, toggleDeduction(a, 0)), true);
+});
+
+test('payments typed into a block add up to the cent', () => assert.equal(paid(draft().deductions[0]), 59.5));
+
+test('the download keeps the name the service gives it', () => {
+  assert.equal(fileNameOf(`attachment; filename="12C21001.xml"; filename*=UTF-8''12C21001.xml`, 'x'), '12C21001.xml');
+  assert.equal(fileNameOf('attachment; filename="a b.pdf"', 'x'), 'a b.pdf');
+  assert.equal(fileNameOf(null, 'fallback.pdf'), 'fallback.pdf');
+  assert.equal(referenceLabel('sent'), 'As sent');
+});
+
+test('a long text changes no amount, and an added position comes after the highest number', () => {
+  const d = describePosition(draft(), 0, 'zweigeschossig');
+  assert.equal(d.positions[0].description, 'zweigeschossig');
+  assert.equal(d.positions[0].edited, false);
+  const added = addPosition(d);
+  assert.deepEqual([added.positions[1].position, added.positions[1].source, added.positions[1].vatRate, added.positions[1].edited], [2, 'manual', 19, true]);
+  const fromOrder = addPosition(added, { position: 7, text: 'N01 Küche', quantity: 1, unit: '', unitPrice: 6505.61, total: 6505.61, vatRate: 19, vat: 0, articleNo: '', reference: 'Gem. Nachtragsangebot' });
+  assert.deepEqual([fromOrder.positions[2].position, fromOrder.positions[2].source, fromOrder.positions[2].description], [3, 'order', 'Gem. Nachtragsangebot']);
+});
+
+test('only added positions can be removed, and order positions already on the invoice are not offered again', () => {
+  const d = addPosition(draft());
+  assert.equal(removePosition(d, 0), d);
+  assert.equal(removePosition(d, 1).positions.length, 1);
+  const op = (text: string) => ({ position: 1, text, quantity: 1, unit: '', unitPrice: 0, total: 0, vatRate: 19, vat: 0, articleNo: '', reference: '' });
+  const printed = { orderPositions: [op(' item '), op('N02'), op('  ')] } as unknown as Parameters<typeof orderPositionsToOffer>[0];
+  assert.deepEqual(orderPositionsToOffer(printed, draft()).map((o) => o.text), ['N02']);
+});

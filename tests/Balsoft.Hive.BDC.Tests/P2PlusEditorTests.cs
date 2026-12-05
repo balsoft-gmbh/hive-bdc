@@ -1,0 +1,770 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Balsoft.Hive.BDC.Hosting;
+using Balsoft.Hive.BDC.P2Plus;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Balsoft.Hive.BDC.Tests;
+
+/// <summary>The P2Plus invoice editor (design 2026-12-04-p2plus-editor.md): mapper, rework rules, draft store, API, host.</summary>
+public sealed class P2PlusEditorTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "hivebdc-p2plus-" + Guid.NewGuid());
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { /* best effort */ }
+    }
+
+    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m) => P2PlusRow.Of(
+        ("RECHNUNG", no + "   "), ("AOWERK", "12"), ("AOZIELGRP", "C"), ("AOPRODGRP", ""), ("ART", art),
+        ("DATUM", new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
+        ("RECHNUNGADR", ""), ("ADRESSE", "K100"), ("AUFTRAG", "M-2025-AB-10001"), ("IHREBESTELLUNG", "PO 7"),
+        ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", null), ("FIRMA", "F1"),
+        ("NETTOERLOES", 100m), ("USTPREIS", 19m), ("BRUTTO", gross), ("AOBETREFF", "Line one\r\n  Line   two\r\n\r\n"),
+        ("VERTRETER", "V1"), ("PERSONAL", "S1"));
+
+    private static P2PlusRow Position(int pos, decimal total, string article = "ART1", string reference = "", decimal rate = 19m) => P2PlusRow.Of(
+        ("POSITION", pos), ("NAME", $" Item  {pos} "), ("MENGE", 1m), ("VKME", "Stück"), ("STKERLOES", total), ("ERLOES", total),
+        ("UST", rate), ("USTPREIS", Math.Round(total * rate / 100m, 2)), ("ARTIKEL", article), ("TEXT", reference));
+
+    private static P2PlusInvoiceRecord Record(P2PlusRow? invoice = null, IReadOnlyList<P2PlusRow>? positions = null,
+        Dictionary<string, P2PlusRow>? referenced = null, DateTime? accepted = null) => new()
+    {
+        Invoice = invoice ?? Invoice(),
+        Positions = positions ?? [Position(2, 40m), Position(1, 60m)],
+        Order = P2PlusRow.Of(("AUFTRAG", "M-2025-AB-10001"), ("AOWERK", "1"), ("AOZIELGRP", "1C"), ("AOPRODGRP", "M")),
+        BillTo = P2PlusRow.Of(("ADRESSE", "K100"), ("FIRMA", "F1"), ("FIRMA1", "Example GmbH "), ("FIRMA2", ""), ("ANREDE", "Herr"),
+            ("VORNAME", "Max"), ("NACHNAME", "Muster"), ("FIRMA3", "Bau"), ("STRASSE", "Weg 1"), ("AOINDZONE", ""), ("LAND", "D"),
+            ("PLZ", "12345"), ("ORT", "Stadt")),
+        Company = P2PlusRow.Of(("FIRMA", "F1"), ("DEBITORKONTO", "30001")),
+        Representative = P2PlusRow.Of(("VERTRETER", "V1"), ("NAME", "Mustermann, Erika"), ("ADRESSE", "A2")),
+        RepresentativeAddress = P2PlusRow.Of(("TELEFON", "0123"), ("EMAIL", "e@example.com")),
+        ContactAddress = P2PlusRow.Of(("NAME", "Office"), ("TELEFON", "0456"), ("EMAIL", "o@example.com")),
+        Project = P2PlusRow.Of(("PROJEKT", "P-1"), ("AO_ISTABNAHME", accepted)),
+        SerialNumbers = [P2PlusRow.Of(("SERIENNR", "S-0002"), ("STATUS", "1")), P2PlusRow.Of(("SERIENNR", "S-0001"), ("STATUS", "1")),
+            P2PlusRow.Of(("SERIENNR", "S-0000"), ("STATUS", "4"))],
+        ReferencedInvoices = referenced ?? new Dictionary<string, P2PlusRow>(StringComparer.OrdinalIgnoreCase),
+    };
+
+    // ── Mapper (failure case 4: the printed values) ───────────────────────────────────────────────
+
+    [Fact]
+    public void MapperReproducesThePrintedHeader()
+    {
+        var v = P2PlusInvoiceMapper.Map(Record(accepted: new DateTime(2026, 3, 1)));
+        Assert.Equal("M-2026-AR-21001", v.InvoiceNo);
+        Assert.Equal("12C21001", v.NumberPrinted);
+        Assert.Equal("prepayment", v.Kind);
+        Assert.Equal("1-1CM-M-2025-AB-10001", v.OrderNo);
+        Assert.Equal("PO 7 vom 02.11.2025", v.YourOrder);
+        Assert.Equal("K100", v.CustomerNo);
+        Assert.Equal("30001", v.DebtorNo);
+        Assert.Equal("S-0001 - S-0002 (2)", v.SerialRange);
+        Assert.Equal(new DateOnly(2026, 3, 1), v.AcceptanceDate);
+        Assert.Null(v.DeliveryDate);
+        Assert.Equal(["Line one", "Line two"], v.Subject);
+        Assert.Equal(["Example GmbH", "Herr Max Muster", "Bau", "Weg 1", "D 12345 Stadt"], v.Recipient);
+        Assert.Equal(new ContactView("Erika Mustermann", "0123", "e@example.com"), v.OnSite);
+        Assert.Equal("Office", v.Contact.Name);
+        Assert.Equal([1, 2], v.Positions.Select(p => p.Position));
+        Assert.Equal("Item 1", v.Positions[0].Text);
+    }
+
+    [Fact]
+    public void AcceptanceAfterTheInvoiceDateIsNotPrinted()
+        => Assert.Null(P2PlusInvoiceMapper.Map(Record(accepted: new DateTime(2026, 3, 11))).AcceptanceDate);
+
+    [Theory]
+    [InlineData("M-2026-AR-21007", "12C21007")]
+    [InlineData("M-2026-GD-01234", "12CG1234")]
+    public void PrintedNumberUsesTheTypeLetterOutsideAr(string no, string printed)
+        => Assert.Equal(printed, P2PlusInvoiceMapper.NumberPrinted(Invoice(no)));
+
+    [Fact]
+    public void BillingAddressWinsOverTheCustomerAddress()
+    {
+        var invoice = P2PlusRow.Of(("RECHNUNGADR", "R9 "), ("ADRESSE", "K100"));
+        Assert.Equal("R9", P2PlusInvoiceMapper.BillToNo(invoice));
+    }
+
+    // ── Rework rules R1, R3, R10 ─────────────────────────────────────────────────────────────────
+
+    private static (InvoiceView Printed, ReworkDraft Draft) Final(decimal bookedGross, bool resolveEarlier = true)
+    {
+        var positions = new[]
+        {
+            Position(1, 1000m), Position(2, 500m),
+            Position(3, -300m, "ANZUST", "M-2025-AR-20001 1 300.0"), Position(4, -200m, "ANZUST", "M-2025-AR-20001 2 200.0"),
+            Position(5, -400m, "ANZUST", "M-2025-AR-20002 1 400.0"),
+        };
+        var earlier = new Dictionary<string, P2PlusRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["M-2025-AR-20001"] = Invoice("M-2025-AR-20001"),
+        };
+        if (resolveEarlier) earlier["M-2025-AR-20002"] = Invoice("M-2025-AR-20002");
+        var record = Record(Invoice(gross: bookedGross), positions, earlier);
+        var printed = P2PlusInvoiceMapper.Map(record);
+        var referenced = record.ReferencedInvoices.ToDictionary(kv => kv.Key,
+            kv => (InvoiceView?)P2PlusInvoiceMapper.Map(new P2PlusInvoiceRecord { Invoice = kv.Value }), StringComparer.OrdinalIgnoreCase);
+        return (printed, ReworkEngine.Propose(printed, referenced));
+    }
+
+    [Fact]
+    public void DeductionLinesLeaveThePositionsAndBecomeOneBlockPerInvoice()
+    {
+        var (_, draft) = Final(714m);
+        Assert.Equal([true, true, false, false, false], draft.Positions.Select(p => p.Included));
+        Assert.All(draft.Positions.Where(p => !p.Included), p => Assert.Equal("R1", p.Rule));
+        Assert.Equal(["M-2025-AR-20001", "M-2025-AR-20002"], draft.Deductions.Select(d => d.InvoiceNo));
+        Assert.Equal(500m, draft.Deductions[0].Net);
+        Assert.Equal(95m, draft.Deductions[0].Vat);
+        Assert.Equal("12C20001", draft.Deductions[0].NumberPrinted);
+        Assert.Equal(new DateOnly(2026, 3, 10), draft.Deductions[0].Date);
+        Assert.Equal("Schlussrechnung", draft.Title);
+    }
+
+    [Fact]
+    public void RemainingAmountMatchingTheBookingGivesNoWarning()
+    {
+        var (_, draft) = Final(714m);
+        Assert.Equal(600m, draft.Totals.RemainingNet);
+        Assert.Equal(714m, draft.Totals.RemainingGross);
+        Assert.Null(draft.Totals.Warning);
+    }
+
+    [Theory]
+    [InlineData(714.01, false)]
+    [InlineData(713.99, false)]
+    [InlineData(714.02, true)]
+    [InlineData(713.98, true)]
+    public void BookingDifferenceWarnsOnlyAboveOneCent(double booked, bool warns)
+    {
+        var (_, draft) = Final((decimal)booked);
+        Assert.Equal(warns, draft.Totals.Warning is not null);
+        if (warns) Assert.Contains("714,00", draft.Totals.Warning);
+    }
+
+    [Fact]
+    public void AnUnknownDeductedInvoiceIsMarkedNotDropped()
+    {
+        var (_, draft) = Final(714m, resolveEarlier: false);
+        var block = Assert.Single(draft.Deductions, d => d.InvoiceNo == "M-2025-AR-20002");
+        Assert.True(block.Unresolved);
+        Assert.Equal(400m, block.Net);
+    }
+
+    [Fact]
+    public void EditedPositionsAreRecalculatedAndExcludedOnesLeaveTheTotal()
+    {
+        var (printed, draft) = Final(714m);
+        draft.Positions[0].Quantity = 2m;
+        draft.Positions[0].UnitPrice = 1000m;
+        draft.Positions[0].Edited = true;
+        draft.Positions[1].Included = false;
+        ReworkEngine.Recalculate(draft, printed.Gross);
+        Assert.Equal(2000m, draft.Positions[0].Total);
+        Assert.Equal(380m, draft.Positions[0].Vat);
+        Assert.Equal(1100m, draft.Totals.RemainingNet);
+        Assert.NotNull(draft.Totals.Warning);
+    }
+
+    [Fact]
+    public void ADeductionTheClerkLeavesOutIsNotDeducted()
+    {
+        var (printed, draft) = Final(714m);
+        draft.Deductions[1].Included = false;
+        ReworkEngine.Recalculate(draft, printed.Gross);
+        Assert.Equal(1000m, draft.Totals.RemainingNet);
+    }
+
+    // ── Draft store (failure cases 8, 9) ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ASecondWindowCannotOverwriteANewerSave()
+    {
+        var store = new DraftStore(Path.Combine(_dir, "d.db"));
+        var (_, draft) = Final(714m);
+        Assert.True(store.Save(draft, 0).Saved);
+        var stale = new DraftStore(Path.Combine(_dir, "d.db"));
+        var result = stale.Save(Final(714m).Draft, 0);
+        Assert.False(result.Saved);
+        Assert.Equal(1, result.Version);
+        Assert.Equal(1, store.Load("m-2026-ar-21001")!.Version);
+        Assert.True(store.Save(draft, 1).Saved);
+    }
+
+    [Fact]
+    public void ABrokenDraftIsReportedAndKept()
+    {
+        string path = Path.Combine(_dir, "d.db");
+        var store = new DraftStore(path);
+        store.Save(Final(714m).Draft, 0);
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE p2plus_drafts SET body = '{broken'";
+            cmd.ExecuteNonQuery();
+        }
+        var loaded = store.Load("M-2026-AR-21001")!;
+        Assert.Null(loaded.Draft);
+        Assert.NotNull(loaded.Problem);
+        Assert.Equal(1, loaded.Version);
+    }
+
+    // ── API (failure cases 1, 2, 6) ──────────────────────────────────────────────────────────────
+
+    private sealed class FakeSource(P2PlusInvoiceRecord? record, bool down = false) : IP2PlusSource
+    {
+        public Task<IReadOnlyList<InvoiceSummary>> SearchAsync(string text, int top, CancellationToken ct)
+            => down ? throw new P2PlusUnavailableException("The P2Plus database is not reachable.")
+                : Task.FromResult<IReadOnlyList<InvoiceSummary>>([new("M-2026-AR-21001", "12C21001", "prepayment", null, "Example GmbH", "P-1", 119m)]);
+
+        public Task<P2PlusInvoiceRecord?> LoadAsync(string invoiceNo, CancellationToken ct)
+            => down ? throw new P2PlusUnavailableException("The P2Plus database is not reachable.")
+                : Task.FromResult(record is not null && string.Equals(invoiceNo, record.Invoice.Text("RECHNUNG"), StringComparison.OrdinalIgnoreCase) ? record : null);
+
+        public Task PingAsync(CancellationToken ct)
+            => down ? throw new P2PlusUnavailableException("The P2Plus database is not reachable.") : Task.CompletedTask;
+    }
+
+    private EditorApi Api(bool licensed = true, bool down = false)
+        => new(new FakeSource(Record(), down), new DraftStore(Path.Combine(_dir, "api.db")), () => licensed);
+
+    private static async Task<(int Status, JsonNode? Body)> Call(EditorApi api, string method, string path, string query = "", string body = "")
+    {
+        var q = query.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
+            .ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]), StringComparer.OrdinalIgnoreCase);
+        var call = new ApiCall(method, path, q, body);
+        Assert.True(await api.TryRoute(call, CancellationToken.None));
+        return (call.Status, JsonNode.Parse(call.Answer));
+    }
+
+    [Fact]
+    public async Task WithoutTheFeatureEveryRouteButStatusIsRefused()
+    {
+        var api = Api(licensed: false);
+        Assert.Equal(403, (await Call(api, "GET", "/p2plus/invoices")).Status);
+        Assert.Equal(403, (await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001")).Status);
+        Assert.Equal(403, (await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", "{}")).Status);
+        var status = await Call(api, "GET", "/p2plus/status");
+        Assert.Equal(200, status.Status);
+        Assert.False(status.Body!["licensed"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task AnUnreachableDatabaseAnswers503WithItsReason()
+    {
+        var api = Api(down: true);
+        var (status, body) = await Call(api, "GET", "/p2plus/invoices", "q=x");
+        Assert.Equal(503, status);
+        Assert.Contains("not reachable", body!["error"]!.GetValue<string>());
+        Assert.Equal("unreachable", (await Call(api, "GET", "/p2plus/status")).Body!["database"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AnUnknownInvoiceAnswers404AndAMissingNumber400()
+    {
+        var api = Api();
+        Assert.Equal(404, (await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-99999")).Status);
+        Assert.Equal(400, (await Call(api, "GET", "/p2plus/invoice")).Status);
+    }
+
+    [Fact]
+    public async Task OpenSaveAndReopenKeepsTheRework()
+    {
+        var api = Api();
+        var (status, body) = await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        Assert.Equal(200, status);
+        Assert.False(body!["saved"]!.GetValue<bool>());
+        var draft = body["draft"]!.AsObject();
+        draft["title"] = "Rechnung (überarbeitet)";
+        var saved = await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", draft.ToJsonString());
+        Assert.Equal(200, saved.Status);
+        Assert.Equal(1, saved.Body!["version"]!.GetValue<long>());
+        var again = await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", draft.ToJsonString());
+        Assert.Equal(409, again.Status);
+        var reopened = await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        Assert.True(reopened.Body!["saved"]!.GetValue<bool>());
+        Assert.Equal("Rechnung (überarbeitet)", reopened.Body["draft"]!["title"]!.GetValue<string>());
+        var list = await Call(api, "GET", "/p2plus/invoices");
+        Assert.True(list.Body![0]!["hasDraft"]!.GetValue<bool>());
+        Assert.True((await Call(api, "DELETE", "/p2plus/draft", "no=M-2026-AR-21001")).Body!["deleted"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ABrokenRequestBodyIsRefused()
+        => Assert.Equal(400, (await Call(Api(), "PUT", "/p2plus/draft", "no=M-2026-AR-21001", "{not json")).Status);
+
+    // ── Reader statements (failure cases 3, 5, 13) ───────────────────────────────────────────────
+
+    [Fact]
+    public void ReaderStatementsOnlyReadUseParametersAndAvoidNewerSyntax()
+    {
+        string[] newer = ["STRING_AGG", "OPENJSON", "TRIM(", "CONCAT_WS", "STRING_SPLIT", "JSON_VALUE", "IIF(", "TRY_CONVERT", "FORMAT("];
+        foreach (var sql in P2PlusReader.Statements)
+        {
+            Assert.StartsWith("SELECT", sql.TrimStart(), StringComparison.OrdinalIgnoreCase);
+            foreach (var word in new[] { "INSERT", "UPDATE ", "DELETE", "MERGE", "EXEC", "DROP", "ALTER", "CREATE" })
+                Assert.DoesNotContain(word, sql, StringComparison.OrdinalIgnoreCase);
+            foreach (var word in newer)
+                Assert.DoesNotContain(word, sql.Replace("LTRIM(", "").Replace("RTRIM(", ""), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("@", sql);
+        }
+    }
+
+    [Fact]
+    public void ConnectionsAreOpenedReadOnly()
+        => Assert.Equal(Microsoft.Data.SqlClient.ApplicationIntent.ReadOnly,
+            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(P2PlusReader.ReadOnlyConnection("Server=x;Database=y;User ID=u")).ApplicationIntent);
+
+    [Fact]
+    public void SearchTextCannotWidenTheLikePattern()
+        => Assert.Equal("100[%][_]x[[]", P2PlusReader.EscapeLike("100%_x["));
+
+    // ── Host (failure cases 7, 12) ───────────────────────────────────────────────────────────────
+
+    private EditorWebHost Host()
+    {
+        string console = Path.Combine(_dir, "console");
+        Directory.CreateDirectory(Path.Combine(console, "p2plus"));
+        File.WriteAllText(Path.Combine(console, "index.html"), "<html>root</html>");
+        File.WriteAllText(Path.Combine(console, "p2plus", "index.html"), "<html>editor</html>");
+        File.WriteAllText(Path.Combine(_dir, "appsettings.json"), "{\"secret\":1}");
+        return new EditorWebHost(Api(), new ConsoleSite(console), NullLogger.Instance, "9.9.9", 0);
+    }
+
+    private const int EditorPort = 5090;
+
+    private static async Task<(int Status, string Body, string? Location)> Serve(EditorWebHost host, string path, IPAddress remote,
+        string method = "GET", string? hostHeader = "127.0.0.1:5090", string? origin = null, string body = "")
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Method = method;
+        http.Request.Path = path;
+        if (hostHeader is not null) http.Request.Host = HostString.FromUriComponent(hostHeader);
+        if (origin is not null) http.Request.Headers.Origin = origin;
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        http.Connection.RemoteIpAddress = remote;
+        http.Connection.LocalPort = EditorPort;
+        http.Response.Body = new MemoryStream();
+        await host.Serve(http, CancellationToken.None);
+        http.Response.Body.Position = 0;
+        return (http.Response.StatusCode, new StreamReader(http.Response.Body, Encoding.UTF8).ReadToEnd(), http.Response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task OnlyThisMachineIsServed()
+    {
+        var host = Host();
+        Assert.Equal(403, (await Serve(host, "/api/p2plus/status", IPAddress.Parse("10.0.0.5"))).Status);
+        Assert.Equal(403, (await Serve(host, "/p2plus/", IPAddress.Parse("192.168.1.20"))).Status);
+        Assert.Equal(200, (await Serve(host, "/api/p2plus/status", IPAddress.Loopback)).Status);
+        Assert.Equal(200, (await Serve(host, "/api/p2plus/status", IPAddress.IPv6Loopback)).Status);
+    }
+
+    // ── Host and Origin (design 2026-12-05-p2plus-editor-host-origin-guard.md, H1 to H7) ─────────────────────────
+
+    [Theory]
+    [InlineData("evil.example:5090")]
+    [InlineData("127.0.0.1:5091")]
+    [InlineData("localhost")]
+    [InlineData("127.0.0.1.evil.example:5090")]
+    [InlineData(null)]
+    public async Task AnUnknownHostIsRefusedBeforeAnythingIsServed(string? hostHeader)
+    {
+        var host = Host();
+        var api = await Serve(host, "/api/p2plus/status", IPAddress.Loopback, hostHeader: hostHeader);
+        Assert.Equal(403, api.Status);
+        Assert.Contains("unknown host", api.Body);
+        Assert.Equal(403, (await Serve(host, "/p2plus/", IPAddress.Loopback, hostHeader: hostHeader)).Status);
+        Assert.Equal(403, (await Serve(host, "/api/me", IPAddress.Loopback, hostHeader: hostHeader)).Status);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1:5090")]
+    [InlineData("localhost:5090")]
+    [InlineData("LOCALHOST:5090")]
+    [InlineData("[::1]:5090")]
+    public async Task TheLoopbackNamesOnTheEditorPortAreServed(string hostHeader)
+    {
+        var host = Host();
+        Assert.Equal(200, (await Serve(host, "/api/p2plus/status", IPAddress.Loopback, hostHeader: hostHeader)).Status);
+        Assert.Equal(200, (await Serve(host, "/p2plus/", IPAddress.Loopback, hostHeader: hostHeader)).Status);
+    }
+
+    [Theory]
+    [InlineData("PUT", "/api/p2plus/draft")]
+    [InlineData("DELETE", "/api/p2plus/draft")]
+    [InlineData("POST", "/api/p2plus/recalculate")]
+    public async Task AWriteFromAForeignOriginIsRefused(string method, string path)
+    {
+        var host = Host();
+        var foreign = await Serve(host, path, IPAddress.Loopback, method, origin: "http://evil.example", body: "{}");
+        Assert.Equal(403, foreign.Status);
+        Assert.Contains("foreign origin", foreign.Body);
+        Assert.Equal(403, (await Serve(host, path, IPAddress.Loopback, method, origin: "http://127.0.0.1:5091", body: "{}")).Status);
+        Assert.Equal(403, (await Serve(host, path, IPAddress.Loopback, method, origin: "null", body: "{}")).Status);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5090")]
+    [InlineData(null)]
+    public async Task AWriteFromTheEditorItselfOrWithoutOriginReachesTheApi(string? origin)
+    {
+        var host = Host();
+        var answer = await Serve(host, "/api/p2plus/draft", IPAddress.Loopback, "PUT", origin: origin, body: "{}");
+        Assert.NotEqual(403, answer.Status);
+        Assert.DoesNotContain("foreign origin", answer.Body);
+    }
+
+    [Fact]
+    public async Task AReadWithAForeignOriginIsServedBecauseTheHostIsChecked()
+    {
+        var host = Host();
+        Assert.Equal(200, (await Serve(host, "/api/p2plus/status", IPAddress.Loopback, origin: "http://evil.example")).Status);
+    }
+
+    [Fact]
+    public async Task ConsoleFilesOnlyAndTheRootOpensTheEditor()
+    {
+        var host = Host();
+        var editor = await Serve(host, "/p2plus/", IPAddress.Loopback);
+        Assert.Equal(200, editor.Status);
+        Assert.Contains("editor", editor.Body);
+        Assert.Equal("/p2plus/", (await Serve(host, "/", IPAddress.Loopback)).Location);
+        var escape = await Serve(host, "/../appsettings.json", IPAddress.Loopback);
+        Assert.Equal(404, escape.Status);
+        Assert.DoesNotContain("secret", escape.Body);
+        Assert.Equal(404, (await Serve(host, "/api/status", IPAddress.Loopback)).Status);
+        var me = JsonNode.Parse((await Serve(host, "/api/me", IPAddress.Loopback)).Body)!;
+        Assert.Equal("editor", me["mode"]!.GetValue<string>());
+    }
+
+    // ── PDF and e-invoice (design 2026-12-04-p2plus-editor-pdf-einvoice.md) ─────────────────────────────────────
+
+    private static readonly Dictionary<string, string> Seller = new()
+    {
+        ["BT-27"] = "Beispiel Modulbau GmbH", ["BT-35"] = "Werkstraße 1", ["BT-38"] = "12345", ["BT-37"] = "Musterstadt",
+        ["BT-40"] = "DE", ["BT-31"] = "DE123456789", ["BT-32"] = "12/345/67890", ["BT-84"] = "DE02120300000000202051",
+        ["BT-86"] = "BYLADEM1001",
+    };
+
+    private static ReworkDraft Ready(ReworkDraft draft)
+    {
+        draft.BuyerReference = "991-12345-67";
+        draft.BuyerEInvoiceAddress = "rechnung@kunde.example";
+        draft.DueDate = new DateOnly(2026, 4, 10);
+        return draft;
+    }
+
+    [Theory]
+    [InlineData("A", false, "875")]
+    [InlineData("R", false, "380")]
+    [InlineData("G", false, "384")]
+    [InlineData("A", true, "877")]
+    [InlineData("G", true, "384")]
+    public void TypeCodeFollowsKindAndDeductions(string art, bool deducts, string code)
+        => Assert.Equal(code, EInvoiceExport.TypeCode(P2PlusInvoiceMapper.Map(Record(Invoice(art: art))), deducts));
+
+    [Theory]
+    [InlineData("Stück", "H87")]
+    [InlineData("", "LS")]
+    [InlineData("m²", "MTK")]
+    [InlineData("Satz", "C62")]
+    public void UnitsBecomeUneceCodes(string unit, string code) => Assert.Equal(code, EInvoiceExport.UnitCode(unit));
+
+    [Fact]
+    public void DeductionsBecomeThePaidAmountAndTheNote()
+    {
+        var (printed, draft) = Final(714m);
+        var c = EInvoiceExport.Content(Ready(draft), printed, Seller, EInvoiceExport.XRechnung);
+        Assert.Equal(2, c.Lines.Count);
+        Assert.Equal("877", c.Fields["BT-3"]);
+        Assert.Equal("1.500,00", c.Fields["BT-109"]);
+        Assert.Equal("285,00", c.Fields["BT-110"]);
+        Assert.Equal("1.785,00", c.Fields["BT-112"]);
+        Assert.Equal("1.071,00", c.Fields["BT-113"]);
+        Assert.Equal("714,00", c.Fields["BT-115"]);
+        Assert.Contains("12C20001", c.Fields["BT-22"]);
+        Assert.Equal("Example GmbH", c.Fields["BT-44"]);
+        Assert.Equal("12345", c.Fields["BT-53"]);
+        Assert.Equal("991-12345-67", c.Fields["BT-10"]);
+    }
+
+    [Fact]
+    public void AStoredPriceThatNoLongerFitsTheAmountIsDerived()
+    {
+        var p = new DraftPosition { Quantity = 3m, UnitPrice = 10m, Total = 31m };
+        Assert.Equal(10.3333m, EInvoiceExport.UnitPriceFor(p));
+        Assert.Equal(10m, EInvoiceExport.UnitPriceFor(new DraftPosition { Quantity = 3m, UnitPrice = 10m, Total = 30m }));
+    }
+
+    [Fact]
+    public void XRechnungOfAFinalInvoiceCarriesPaidAndDueAmounts()
+    {
+        var (printed, draft) = Final(714m);
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.XRechnung);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        Assert.Equal("application/xml", r.ContentType);
+        var xml = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(r.File!));
+        string text = xml.ToString();
+        Assert.Contains("12C21001", text);
+        Assert.Contains(">1071.00<", text);
+        Assert.Contains(">714.00<", text);
+    }
+
+    [Fact]
+    public void ZugferdIsAPdfWithTheInvoiceInside()
+    {
+        var (printed, draft) = Final(714m);
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.Zugferd);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        Directory.CreateDirectory(_dir);
+        string file = Path.Combine(_dir, r.FileName);
+        File.WriteAllBytes(file, r.File!);
+        Assert.Contains("12C21001", Balsoft.Hive.BDC.EInvoice.EInvoiceGenerator.ExtractEmbeddedXml(file));
+    }
+
+    [Fact]
+    public void XRechnungWithoutBuyerReferenceIsRefusedWithTheReason()
+    {
+        var (printed, draft) = Final(714m);
+        var r = EInvoiceExport.EInvoice(draft, printed, Seller, EInvoiceExport.XRechnung);
+        Assert.False(r.Ok);
+        Assert.Contains(r.Problems, p => p.Contains("BT-10"));
+    }
+
+    [Fact]
+    public void WithoutSellerDataTheEInvoiceIsRefusedButThePdfShowsIt()
+    {
+        var (printed, draft) = Final(714m);
+        var refused = EInvoiceExport.EInvoice(Ready(draft), printed, null, EInvoiceExport.Zugferd);
+        Assert.False(refused.Ok);
+        Assert.Contains(refused.Problems, p => p.Contains("plant 12"));
+        var pdf = EInvoiceExport.Pdf(draft, printed, null);
+        Assert.True(pdf.Ok, string.Join("\n", pdf.Problems));
+        Assert.StartsWith("%PDF", Encoding.ASCII.GetString(pdf.File!, 0, 4));
+        Assert.Contains(pdf.Warnings, w => w.Contains("plant 12"));
+    }
+
+    private EditorApi FileApi()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "ref"));
+        File.WriteAllBytes(Path.Combine(_dir, "ref", "M-2026-AR-21001.sent.pdf"), Encoding.ASCII.GetBytes("%PDF-1.4 sent"));
+        File.WriteAllText(Path.Combine(_dir, "secret.pdf"), "%PDF secret");
+        var options = new P2PlusOptions { ReferenceFolder = Path.Combine(_dir, "ref") };
+        options.Sellers["12"] = Seller;
+        return new EditorApi(new FakeSource(Record()), new DraftStore(Path.Combine(_dir, "files.db")), () => true, options);
+    }
+
+    [Fact]
+    public async Task FilesAreMadeOnlyFromTheSavedVersion()
+    {
+        var api = FileApi();
+        Assert.Equal(409, (await Call(api, "GET", "/p2plus/pdf", "no=M-2026-AR-21001")).Status);
+        Assert.Equal(409, (await Call(api, "GET", "/p2plus/einvoice", "no=M-2026-AR-21001&format=zugferd")).Status);
+        Assert.Equal(400, (await Call(api, "GET", "/p2plus/einvoice", "no=M-2026-AR-21001&format=pdf")).Status);
+        var open = await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        var draft = open.Body!["draft"]!.AsObject();
+        draft["buyerReference"] = "991-12345-67";
+        draft["buyerEInvoiceAddress"] = "rechnung@kunde.example";
+        draft["dueDate"] = "2026-04-10";
+        Assert.Equal(200, (await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", draft.ToJsonString())).Status);
+
+        var call = new ApiCall("GET", "/p2plus/pdf", new Dictionary<string, string> { ["no"] = "M-2026-AR-21001" }, "");
+        Assert.True(await api.TryRoute(call, CancellationToken.None));
+        Assert.Equal(("application/pdf", true), (call.ContentType, call.Inline));
+        var xml = new ApiCall("GET", "/p2plus/einvoice", new Dictionary<string, string> { ["no"] = "M-2026-AR-21001", ["format"] = "xrechnung" }, "");
+        Assert.True(await api.TryRoute(xml, CancellationToken.None));
+        Assert.Equal(200, xml.Status);
+        Assert.Equal(("application/xml", false, "12C21001.xml"), (xml.ContentType, xml.Inline, xml.FileName));
+        var check = await Call(api, "GET", "/p2plus/check", "no=M-2026-AR-21001");
+        Assert.True(check.Body!["xrechnung"]!["ok"]!.GetValue<bool>(), check.Body.ToJsonString());
+    }
+
+    [Fact]
+    public async Task EarlierPrintedVersionsAreListedAndCannotLeaveTheirFolder()
+    {
+        var api = FileApi();
+        var open = await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        Assert.Equal(["sent"], open.Body!["references"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.False(open.Body["sellerMissing"]!.GetValue<bool>());
+        var call = new ApiCall("GET", "/p2plus/reference", new Dictionary<string, string> { ["no"] = "M-2026-AR-21001", ["which"] = "sent" }, "");
+        Assert.True(await api.TryRoute(call, CancellationToken.None));
+        Assert.Equal("application/pdf", call.ContentType);
+        Assert.Equal(400, (await Call(api, "GET", "/p2plus/reference", "no=..%2Fsecret")).Status);
+        Assert.Equal(400, (await Call(api, "GET", "/p2plus/reference", "no=M-2026-AR-21001&which=..%2F..%2Fsecret")).Status);
+        Assert.Equal(404, (await Call(api, "GET", "/p2plus/reference", "no=M-2026-AR-21001&which=final")).Status);
+    }
+
+    // ── Part 3: position texts, added positions, clean PDF (design 2026-12-05, T1 to T9) ─────────
+
+    [Fact]
+    public void ADraftSavedBeforeTextsExistedStillLoads()
+    {
+        var draft = JsonSerializer.Deserialize<ReworkDraft>(
+            """{"shape":1,"invoiceNo":"M-2026-AR-21001","positions":[{"position":1,"text":"Item 1","total":60}]}""", DraftStore.Json)!;
+        Assert.Equal("", draft.Positions[0].Description);
+        Assert.Equal(ReworkEngine.FromP2Plus, draft.Positions[0].Source);
+        Assert.Equal("", draft.OrderNo);
+    }
+
+    [Fact]
+    public void TextsComeFromTheNewestSavedInvoiceOfTheSameOrder()
+    {
+        var store = new DraftStore(Path.Combine(_dir, "d.db"));
+        ReworkDraft Earlier(string no, string order, string description) => new()
+        {
+            InvoiceNo = no, OrderNo = order,
+            Positions =
+            [
+                new DraftPosition { Position = 1, Text = "item 1", Description = "" },
+                new DraftPosition { Position = 2, Text = "ITEM 1 ", Description = description },
+            ],
+        };
+        store.Save(Earlier("M-2025-AR-20001", "M-2025-AB-10001", "older text"), 0);
+        store.Save(Earlier("M-2025-AR-20002", "M-2025-AB-10001", "newer text\nsecond line"), 0);
+        store.Save(Earlier("M-2025-AR-20003", "M-2025-AB-99999", "other order"), 0);
+        store.Save(Earlier("M-2026-AR-21001", "M-2025-AB-10001", "the invoice itself"), 0);
+
+        var previous = store.LatestForOrder("M-2025-AB-10001", "M-2026-AR-21001");
+        Assert.Equal("M-2025-AR-20002", previous!.InvoiceNo);
+        var printed = P2PlusInvoiceMapper.Map(Record());
+        var draft = ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(), previous);
+        Assert.Equal("M-2025-AB-10001", draft.OrderNo);
+        Assert.Equal("newer text\nsecond line", draft.Positions.Single(p => p.Position == 1).Description);
+        Assert.Equal("", draft.Positions.Single(p => p.Position == 2).Description);
+        Assert.Null(store.LatestForOrder("", "x"));
+    }
+
+    [Fact]
+    public void AP2PlusLongTextWinsAndKeepsItsLines()
+    {
+        var record = Record(positions: [Position(1, 60m, reference: "zweigeschossig\r\nLänge: 51,03 m  \r\n\r\n")]);
+        var printed = P2PlusInvoiceMapper.Map(record);
+        var previous = new ReworkDraft { Positions = [new DraftPosition { Text = "Item 1", Description = "carried" }] };
+        var draft = ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(), previous);
+        Assert.Equal("zweigeschossig\nLänge: 51,03 m", draft.Positions[0].Description);
+    }
+
+    [Fact]
+    public void TheOrderPositionsAreOfferedAndAnInvoiceWithoutOrderHasNone()
+    {
+        var record = Record();
+        var withOrder = new P2PlusInvoiceRecord
+        {
+            Invoice = record.Invoice, Positions = record.Positions, Order = record.Order,
+            OrderPositions = [Position(2, 6505.61m), Position(1, 1000m)],
+        };
+        var printed = P2PlusInvoiceMapper.Map(withOrder);
+        Assert.Equal([1, 2], printed.OrderPositions.Select(p => p.Position));
+        Assert.Equal("Item 2", printed.OrderPositions[1].Text);
+        Assert.Empty(P2PlusInvoiceMapper.Map(Record()).OrderPositions);
+        Assert.Contains(P2PlusReader.OrderPositionsSql, P2PlusReader.Statements);
+    }
+
+    [Fact]
+    public void AddedPositionsAreRecalculatedAndMayCostNothing()
+    {
+        var (_, draft) = Final(714m);
+        draft.Positions.Add(new DraftPosition { Position = 6, Text = "N01", Source = ReworkEngine.FromOrder, Quantity = 2m, UnitPrice = 10m, VatRate = 19m, Total = 999m });
+        draft.Positions.Add(new DraftPosition { Position = 7, Text = "", Source = ReworkEngine.Manual, Quantity = 1m, UnitPrice = 0m, VatRate = 19m });
+        ReworkEngine.Recalculate(draft, 714m);
+        Assert.Equal(20m, draft.Positions[^2].Total);
+        Assert.Equal(3.80m, draft.Positions[^2].Vat);
+        Assert.Equal(1520m, draft.Totals.PositionsNet);
+        Assert.Empty(ReworkEngine.CheckPositions(draft, Final(714m).Printed));
+    }
+
+    [Fact]
+    public void PositionsTheEditorCannotSendAreRefused()
+    {
+        var (printed, draft) = Final(714m);
+        draft.Positions.Add(new DraftPosition { Position = 9, Source = ReworkEngine.FromP2Plus });
+        draft.Positions.Add(new DraftPosition { Position = 1, Source = ReworkEngine.Manual });
+        draft.Positions.Add(new DraftPosition { Position = 10, Source = "import" });
+        draft.Positions.Add(new DraftPosition { Position = 11, Source = ReworkEngine.Manual, Description = new string('x', ReworkEngine.MaxDescription + 1) });
+        var problems = ReworkEngine.CheckPositions(draft, printed);
+        Assert.Contains(problems, m => m.Contains("Position 9 is not on invoice"));
+        Assert.Contains(problems, m => m.Contains("number 1 is used twice"));
+        Assert.Contains(problems, m => m.Contains("unknown source 'import'"));
+        Assert.Contains(problems, m => m.Contains("Position 11: the text is longer"));
+    }
+
+    [Fact]
+    public async Task SavingAPositionP2PlusDoesNotHaveAnswers400()
+    {
+        var api = Api();
+        var draft = (await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001")).Body!["draft"]!.AsObject();
+        draft["positions"]!.AsArray().Add(JsonNode.Parse("""{"position":8,"text":"x","source":"p2plus"}"""));
+        var (status, body) = await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", draft.ToJsonString());
+        Assert.Equal(400, status);
+        Assert.Contains("Position 8", body!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void TheDescriptionIsTheLineDescriptionOfTheEInvoice()
+    {
+        var (printed, draft) = Final(714m);
+        draft.Positions[0].Description = "zweigeschossig\nBruttofläche: 3.031 m²";
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.XRechnung);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        string xml = Encoding.UTF8.GetString(r.File!);
+        Assert.Contains("zweigeschossig", xml);
+        Assert.Contains("Bruttofläche: 3.031 m²", xml);
+    }
+
+    [Fact]
+    public void ThePdfPrintsNoPlaceholders()
+    {
+        var (printed, draft) = Final(714m);
+        draft.Positions[0].Description = "zweigeschossig";
+        byte[] docx = EInvoiceExport.Docx(EInvoiceExport.Content(draft, printed, Seller, EInvoiceExport.Zugferd));
+        List<string> Drawn(bool clear)
+        {
+            using var ms = new MemoryStream();
+            ms.Write(docx);
+            if (clear) EInvoiceExport.ClearPlaceholders(ms);
+            ms.Position = 0;
+            var text = new List<string>();
+            Balsoft.Hive.BDC.Documents.Word.DocxPdfRenderer.Render(ms, "t", null, text);
+            return text;
+        }
+        string raw = string.Join(" ", Drawn(false)), clean = string.Join(" ", Drawn(true));
+        Assert.Contains("TT.MM.JJJJ", raw);
+        Assert.DoesNotContain("TT.MM.JJJJ", clean);
+        Assert.DoesNotContain("Beschreibung", clean);
+        Assert.Contains("zweigeschossig", clean);
+        Assert.Contains("12C21001", clean);
+    }
+
+    [Fact]
+    public void ALongTextStoredAsWordXmlBecomesItsLines()
+    {
+        const string xml = """
+            <?xml version="1.0" standalone="yes"?>
+            <?mso-application progid="Word.Document"?>
+            <w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml">
+              <w:styles><w:style><w:name w:val="Normal"/></w:style></w:styles>
+              <w:body>
+                <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs></w:pPr></w:p>
+                <w:p><w:r><w:t>2 - geschossig</w:t></w:r></w:p>
+                <w:p><w:r><w:tab/><w:t>Länge:</w:t><w:tab/><w:t>42,78 m</w:t></w:r></w:p>
+                <w:p><w:r><w:t>BGF: ca. </w:t></w:r><w:r><w:t>1.554 m²</w:t><w:br/><w:t>zweite Zeile</w:t></w:r></w:p>
+                <w:p/>
+              </w:body>
+            </w:wordDocument>
+            """;
+        Assert.Equal("2 - geschossig\n\tLänge:\t42,78 m\nBGF: ca. 1.554 m²\nzweite Zeile", P2PlusInvoiceMapper.LongText(xml));
+        Assert.Equal("Nachtrag N1", P2PlusInvoiceMapper.LongText("Nachtrag N1\r\n"));
+        string refused = P2PlusInvoiceMapper.LongText("<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY e SYSTEM \"file:///etc/passwd\">]><x>&e;</x>");
+        Assert.DoesNotContain("root:", refused);
+        Assert.DoesNotContain("<", refused);
+    }
+}

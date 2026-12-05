@@ -18,6 +18,7 @@ using Serilog;
 //                        HiveBDC --word-read <file.docx>            (print the JSON and problems Hive BDC reads from a Word invoice)
 //                        HiveBDC --word-pdf <file.docx> [out.pdf]   (render a Word invoice to PDF with the built-in renderer)
 //                        HiveBDC --word-template <out.docx>         (write the generic Hive BDC Word invoice template)
+//   P2Plus editor:       HiveBDC --editor [--port 5090] [--console <dir>] [--drafts <file.db>] [--reference <dir>] [--settings <file.json>]   (http://127.0.0.1:5090/p2plus/)
 //   Service setup:       HiveBDC install   [--dry-run]   (elevated, interactive)
 //                        HiveBDC uninstall                (elevated, interactive)
 //   Unattended setup:    HiveBDC install --quiet [--input <dir>] [--output <dir>]
@@ -36,6 +37,13 @@ using Serilog;
 if (args.Length == 0 && UpdatePlaces.ForAzure() is { } startPlaces
     && SelfUpdate.Guard(startPlaces, System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0", TimeProvider.System) == StartGuard.Exit)
     return 1;
+
+// Numbers, dates and comparisons behave as in the invariant globalization mode the product used up to 1.15.1: the mode
+// itself is off because Microsoft.Data.SqlClient (P2Plus editor) refuses it.
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
 
 bool Has(string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
 
@@ -58,6 +66,9 @@ if (looksLikeSetup && !anyCommand && !WindowsServiceHelpers.IsWindowsService())
     return Installer.RunInstall(args);
 
 if (WordTools.TryRun(args) is { } wordExit) return wordExit;
+
+if (EditorProgram.Wants(args))
+    return await EditorProgram.RunAsync(args, System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0");
 
 if (Has("install") || Has("--install")) return Installer.RunInstall(args);
 if (Has("uninstall") || Has("--uninstall")) return Installer.RunUninstall(args);

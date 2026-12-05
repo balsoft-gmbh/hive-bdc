@@ -389,6 +389,7 @@ certificate and carries **features**:
 - `einvoice` — XRechnung / ZUGFeRD generation (the EInvoice handler)
 - `documents` — PDF dispatch of every other document type (the Pdf handler)
 - `sharepoint` — SharePoint upload
+- `p2plus`: the P2Plus invoice editor (`HiveBDC --editor`, [docs/p2plus-editor.md](docs/p2plus-editor.md)); not part of the default set
 
 The licence **warns** in the dashboard as expiry approaches; after expiry there
 is a **7-day grace** period; past grace (or with no/invalid licence)
@@ -732,6 +733,7 @@ HiveBDC.exe --word-read <invoice.docx>             # the JSON, totals and proble
 HiveBDC.exe --word-pdf <invoice.docx> [out.pdf]    # render a Word invoice with the built-in renderer
 HiveBDC.exe --word-layout <invoice.docx>           # print the layout (paragraph and row heights) for support
 HiveBDC.exe --word-template <out.docx>             # write the generic Word invoice template
+HiveBDC.exe --editor [--port 5090] [--console <dir>] [--drafts <file.db>] [--settings <file.json>] [--reference <dir>]   # P2Plus invoice editor on http://127.0.0.1:5090/p2plus/ (licence feature p2plus)
 HiveBDC.exe install | uninstall           # interactive, elevated
 HiveBDC.exe install --quiet [--account DOMAIN\user] [--password ***]
 ```

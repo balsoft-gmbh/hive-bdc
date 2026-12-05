@@ -1,0 +1,257 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Balsoft.Hive.BDC.P2Plus;
+
+/// <summary>A contact block of the printed invoice.</summary>
+public sealed record ContactView(string Name, string Phone, string Email);
+
+/// <summary>The bill-to address as fields, for the e-invoice (the printed recipient lines stay as they are).</summary>
+public sealed record AddressView(string Name, string Street, string Postcode, string City, string Country);
+
+/// <summary>One position as P2Plus prints it.</summary>
+public sealed record PrintedPosition(
+    int Position, string Text, decimal Quantity, string Unit, decimal UnitPrice, decimal Total, decimal VatRate,
+    decimal Vat, string ArticleNo, string Reference);
+
+/// <summary>The invoice as the P2Plus Word export prints it, before any rework.</summary>
+public sealed class InvoiceView
+{
+    public required string InvoiceNo { get; init; }
+    public string NumberPrinted { get; init; } = "";
+
+    /// <summary>The plant (AOWERK) that issues the invoice; the seller data of the e-invoice is configured per plant.</summary>
+    public string Plant { get; init; } = "";
+
+    /// <summary>prepayment (ART A), invoice (ART R) or correction (ART G); the raw code otherwise.</summary>
+    public string Kind { get; init; } = "";
+    public DateOnly? Date { get; init; }
+    public DateOnly? PostingDate { get; init; }
+    public string ProjectNo { get; init; } = "";
+    public string CustomerNo { get; init; } = "";
+    public string OrderNo { get; init; } = "";
+    public string YourOrder { get; init; } = "";
+    public string SerialRange { get; init; } = "";
+    public string YourReference { get; init; } = "";
+
+    /// <summary>Null where P2Plus prints its placeholder 01.01.0001.</summary>
+    public DateOnly? DeliveryDate { get; init; }
+
+    /// <summary>Null where P2Plus prints its placeholder 01.01.0001.</summary>
+    public DateOnly? AcceptanceDate { get; init; }
+    public string DebtorNo { get; init; } = "";
+    public decimal Net { get; init; }
+    public decimal Vat { get; init; }
+    public decimal Gross { get; init; }
+    public IReadOnlyList<string> Subject { get; init; } = [];
+    public IReadOnlyList<string> Recipient { get; init; } = [];
+    public AddressView BuyerAddress { get; init; } = new("", "", "", "", "");
+    public ContactView OnSite { get; init; } = new("", "", "");
+    public ContactView Contact { get; init; } = new("", "", "");
+    public IReadOnlyList<PrintedPosition> Positions { get; init; } = [];
+
+    /// <summary>The P2Plus order key (AUFTRAG) the invoice belongs to; empty when it has none.</summary>
+    public string OrderKey { get; init; } = "";
+
+    /// <summary>The order's positions (AUFTRAGPOS) in the same shape, offered as positions to add.</summary>
+    public IReadOnlyList<PrintedPosition> OrderPositions { get; init; } = [];
+}
+
+/// <summary>
+/// P2Plus rows to the printed invoice. The rules were proven against 43 printed invoices (every header field and 515
+/// position values identical); each one is the shortest rule that reproduces the print.
+/// </summary>
+public static partial class P2PlusInvoiceMapper
+{
+    /// <summary>Article number of the lines that deduct an earlier prepayment invoice.</summary>
+    public const string DeductionArticle = "ANZUST";
+
+    public static InvoiceView Map(P2PlusInvoiceRecord record)
+    {
+        var r = record.Invoice;
+        var billTo = record.BillTo;
+        string representative = record.Representative?.Text("NAME") ?? "";
+        int comma = representative.IndexOf(',');
+        string onSiteName = comma < 0 ? representative
+            : $"{representative[(comma + 1)..].Trim()} {representative[..comma].Trim()}".Trim();
+
+        return new InvoiceView
+        {
+            InvoiceNo = r.Text("RECHNUNG"),
+            NumberPrinted = NumberPrinted(r),
+            Plant = r.Text("AOWERK"),
+            Kind = KindOf(r.Text("ART")),
+            Date = r.Date("DATUM"),
+            PostingDate = r.Date("BUCHUNGSPERIODE"),
+            ProjectNo = r.Text("PROJEKT"),
+            CustomerNo = BillToNo(r),
+            OrderNo = record.Order is { } o
+                ? $"{o.Text("AOWERK")}-{o.Text("AOZIELGRP")}{o.Text("AOPRODGRP")}-{o.Text("AUFTRAG")}" : "",
+            YourOrder = YourOrder(r),
+            SerialRange = SerialRange(record.SerialNumbers),
+            YourReference = r.Text("IHRTEXT"),
+            DeliveryDate = r.Date("TERMIN"),
+            AcceptanceDate = AcceptanceDate(record.Project, r),
+            DebtorNo = record.Company?.Text("DEBITORKONTO") ?? "",
+            Net = r.Amount("NETTOERLOES"),
+            Vat = r.Amount("USTPREIS"),
+            Gross = r.Amount("BRUTTO"),
+            Subject = r.RawText("AOBETREFF").Split('\n').Select(P2PlusRow.Collapse).Where(x => x.Length > 0).ToList(),
+            Recipient = AddressLines(billTo),
+            BuyerAddress = billTo is null ? new("", "", "", "", "")
+                : new AddressView(billTo.Text("FIRMA1"), billTo.Text("STRASSE"), billTo.Text("PLZ"), billTo.Text("ORT"), CountryCode(billTo.Text("LAND"))),
+            OnSite = new ContactView(onSiteName, record.RepresentativeAddress?.Text("TELEFON") ?? "",
+                record.RepresentativeAddress?.Text("EMAIL") ?? ""),
+            Contact = new ContactView(record.ContactAddress?.Text("NAME") ?? "", record.ContactAddress?.Text("TELEFON") ?? "",
+                record.ContactAddress?.Text("EMAIL") ?? ""),
+            Positions = Positions(record.Positions),
+            OrderKey = r.Text("AUFTRAG"),
+            OrderPositions = Positions(record.OrderPositions),
+        };
+    }
+
+    /// <summary>RECHNUNGPOS and AUFTRAGPOS share these columns. TEXT keeps its line breaks (a long text or a deduction reference).</summary>
+    public static List<PrintedPosition> Positions(IEnumerable<P2PlusRow> rows) => rows
+        .Select(p => new PrintedPosition(
+            (int)p.Amount("POSITION"), p.Text("NAME"), p.Amount("MENGE"), p.Text("VKME"), p.Amount("STKERLOES"),
+            p.Amount("ERLOES"), p.Amount("UST"), p.Amount("USTPREIS"), p.Text("ARTIKEL"), LongText(p.RawText("TEXT"))))
+        .OrderBy(p => p.Position)
+        .ToList();
+
+    /// <summary>
+    /// The position's long text as plain lines. P2Plus stores it either as text or as a Word 2003 XML document
+    /// (w:wordDocument); of that only the paragraphs' text, tabs and line breaks are kept. Line ends trimmed, leading
+    /// and trailing blank lines dropped.
+    /// </summary>
+    public static string LongText(string raw)
+    {
+        string text = raw.TrimStart().StartsWith("<?xml", StringComparison.Ordinal) || raw.TrimStart().StartsWith("<w:wordDocument", StringComparison.Ordinal)
+            ? WordXmlText(raw) : raw;
+        return string.Join("\n", text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd()))
+            .Trim('\n', ' ');
+    }
+
+    private static readonly XNamespace Word2003 = "http://schemas.microsoft.com/office/word/2003/wordml";
+
+    private static string WordXmlText(string xml)
+    {
+        XDocument doc;
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader(xml), settings);
+            doc = XDocument.Load(reader);
+        }
+        catch (XmlException)
+        {
+            return Tags().Replace(xml, " ");
+        }
+        var body = doc.Root?.Element(Word2003 + "body") ?? doc.Root;
+        if (body is null) return "";
+        var lines = new List<string>();
+        foreach (var paragraph in body.Descendants(Word2003 + "p"))
+        {
+            var line = new System.Text.StringBuilder();
+            foreach (var e in paragraph.Descendants())
+            {
+                if (e.Name == Word2003 + "t") line.Append(e.Value);
+                else if (e.Name == Word2003 + "tab" && e.Parent?.Name == Word2003 + "r") line.Append('\t');
+                else if (e.Name == Word2003 + "br") line.Append('\n');
+            }
+            lines.Add(line.ToString());
+        }
+        return string.Join("\n", lines);
+    }
+
+    [GeneratedRegex("<[^>]*>")]
+    private static partial Regex Tags();
+
+    /// <summary>P2Plus country marks ("D", "A", "CH") as ISO 3166 codes; a two-letter code stays, an empty one is Germany.</summary>
+    public static string CountryCode(string land) => land.ToUpperInvariant() switch
+    {
+        "" or "D" or "DE" or "DEU" => "DE",
+        "A" or "AUT" => "AT",
+        "L" or "LUX" => "LU",
+        "B" or "BEL" => "BE",
+        "F" or "FRA" => "FR",
+        "I" or "ITA" => "IT",
+        "NL" or "NLD" => "NL",
+        "CH" or "CHE" => "CH",
+        "DK" or "DNK" => "DK",
+        "PL" or "POL" => "PL",
+        { Length: 2 } two => two,
+        var other => other,
+    };
+
+    /// <summary>The address number the invoice goes to: the billing address, else the customer address.</summary>
+    public static string BillToNo(P2PlusRow invoice)
+    {
+        string billTo = invoice.Text("RECHNUNGADR");
+        return billTo.Length > 0 ? billTo : invoice.Text("ADRESSE");
+    }
+
+    /// <summary>Plant, target group and product group, then the last five digits (AR) or the type letter and four digits.</summary>
+    public static string NumberPrinted(P2PlusRow invoice)
+    {
+        string prefix = invoice.Text("AOWERK") + invoice.Text("AOZIELGRP") + invoice.Text("AOPRODGRP");
+        string[] seg = invoice.Text("RECHNUNG").Split('-');
+        if (seg.Length < 4 || seg[2].Length == 0) return prefix + invoice.Text("RECHNUNG");
+        string tail = seg[2] == "AR" ? Last(seg[3], 5) : seg[2][0] + Last(seg[3], 4);
+        return prefix + tail;
+    }
+
+    public static string KindOf(string art) => art switch
+    {
+        "A" => "prepayment",
+        "R" => "invoice",
+        "G" => "correction",
+        _ => art,
+    };
+
+    public static string YourOrder(P2PlusRow invoice)
+    {
+        string order = invoice.Text("IHREBESTELLUNG");
+        if (invoice.Date("BESTELLDATUM") is { } ordered)
+            order = (order + " vom " + Dmy(ordered)).Trim();
+        return order;
+    }
+
+    /// <summary>The serial numbers of the order that are not cancelled (status 4): one number, or "first - last (count)".</summary>
+    public static string SerialRange(IEnumerable<P2PlusRow> serials)
+    {
+        var numbers = serials.Where(s => s.Text("STATUS") != "4").Select(s => s.Text("SERIENNR"))
+            .Where(s => s.Length > 0).OrderBy(s => s, StringComparer.Ordinal).ToList();
+        if (numbers.Count == 0) return "";
+        return numbers[0] == numbers[^1] ? numbers[0] : $"{numbers[0]} - {numbers[^1]} ({numbers.Count})";
+    }
+
+    /// <summary>The actual acceptance date when it is set and not after the invoice date; otherwise none (P2Plus prints 01.01.0001).</summary>
+    public static DateOnly? AcceptanceDate(P2PlusRow? project, P2PlusRow invoice)
+    {
+        var actual = project?.Date("AO_ISTABNAHME");
+        var invoiced = invoice.Date("DATUM");
+        return actual is { } a && invoiced is { } i && a <= i ? a : null;
+    }
+
+    public static IReadOnlyList<string> AddressLines(P2PlusRow? a)
+    {
+        if (a is null) return [];
+        var lines = new List<string> { a.Text("FIRMA1"), a.Text("FIRMA2") };
+        string salutation = a.Text("ANREDE");
+        if (salutation is "Herr" or "Frau")
+            lines.Add(Join(salutation, a.Text("VORNAME"), a.Text("NACHNAME")));
+        lines.Add(a.Text("FIRMA3"));
+        lines.Add(a.Text("STRASSE"));
+        lines.Add(a.Text("AOINDZONE"));
+        lines.Add(Join(a.Text("LAND"), a.Text("PLZ"), a.Text("ORT")));
+        return lines.Where(l => l.Length > 0).ToList();
+    }
+
+    public static string Dmy(DateOnly date) => date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+
+    private static string Join(params string[] parts) => string.Join(" ", parts.Where(p => p.Length > 0));
+
+    private static string Last(string s, int n) => s.Length <= n ? s : s[^n..];
+}

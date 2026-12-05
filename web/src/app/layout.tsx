@@ -5,6 +5,7 @@ import "./bdc-outbound.css";
 import "./bdc-inbound.css";
 import "./bdc-service.css";
 import "./bdc-setup.css";
+import "./bdc-p2plus.css";
 import { UiProvider } from "@/components/ui/provider";
 import { ConsoleProvider } from "@/components/console-context";
 import { CrumbProvider } from "@/components/crumbs";

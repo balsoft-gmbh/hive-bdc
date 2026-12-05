@@ -1,0 +1,280 @@
+using System.Globalization;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
+using Balsoft.Hive.BDC.Documents;
+using Balsoft.Hive.BDC.Documents.Word;
+using Balsoft.Hive.BDC.EInvoice;
+using Balsoft.Hive.EInvoice;
+
+namespace Balsoft.Hive.BDC.P2Plus;
+
+/// <summary>What a reworked invoice turns into: the PDF, or an e-invoice with the checks that came up.</summary>
+public sealed record ExportResult(byte[]? File, string FileName, string ContentType, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings)
+{
+    public bool Ok => File is not null;
+}
+
+/// <summary>
+/// The saved rework as Hive BDC's own Word invoice: the template is filled with the rework's values, drawn by the Word
+/// renderer, and read back by the Word input's reader, so the PDF, ZUGFeRD and XRechnung pass exactly the checks the
+/// service applies to a Word file (totals to the cent, BT-115 = BT-112 minus BT-113). Included positions are the
+/// lines; included deduction blocks are the paid amount BT-113 and are listed in the note.
+/// </summary>
+public static class EInvoiceExport
+{
+    public const string Zugferd = "zugferd";
+    public const string XRechnung = "xrechnung";
+
+    private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
+
+    /// <summary>The seller terms one plant needs; BT-41 to BT-43 fall back to the clerk P2Plus names.</summary>
+    public static readonly string[] SellerTerms = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-84"];
+
+    public static WordInvoiceContent Content(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format)
+    {
+        var c = new WordInvoiceContent();
+        void Set(string tag, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) c.Fields[tag] = value.Trim();
+        }
+
+        var included = draft.Positions.Where(p => p.Included).ToList();
+        var deductions = draft.Deductions.Where(d => d.Included).ToList();
+
+        Set("BT-1", printed.NumberPrinted.Length > 0 ? printed.NumberPrinted : printed.InvoiceNo);
+        Set("BT-2", Iso(draft.Date));
+        Set("BT-3", TypeCode(printed, deductions.Count > 0));
+        Set("BT-5", "EUR");
+        Set("BT-9", Iso(draft.DueDate));
+        Set("BT-10", draft.BuyerReference);
+        Set("BT-11", printed.ProjectNo);
+        Set("BT-13", draft.YourOrder);
+        Set("BT-49", draft.BuyerEInvoiceAddress);
+        Set(WordInvoiceReader.FormatTag, format == Zugferd ? Zugferd : XRechnung);
+
+        var a = printed.BuyerAddress;
+        Set("BT-44", draft.Recipient.FirstOrDefault(l => l.Trim().Length > 0) ?? a.Name);
+        Set("BT-50", a.Street);
+        Set("BT-53", a.Postcode);
+        Set("BT-52", a.City);
+        Set("BT-55", a.Country);
+
+        if (seller is not null)
+            foreach (var (term, value) in seller)
+                Set(term, value);
+        else
+            Set("BT-27", $"Verkäuferdaten fehlen (Werk {printed.Plant})");
+        if (!c.Fields.ContainsKey("BT-41")) Set("BT-41", printed.Contact.Name);
+        if (!c.Fields.ContainsKey("BT-42")) Set("BT-42", printed.Contact.Phone);
+        if (!c.Fields.ContainsKey("BT-43")) Set("BT-43", printed.Contact.Email);
+
+        Set("BT-22", Note(draft, deductions));
+
+        var byRate = new Dictionary<decimal, decimal>();
+        foreach (var p in included)
+        {
+            decimal price = UnitPriceFor(p);
+            c.Lines.Add(new Dictionary<string, string>
+            {
+                ["BT-126"] = p.Position.ToString(CultureInfo.InvariantCulture),
+                ["BT-153"] = p.Text.Length > 0 ? p.Text : "Position " + p.Position,
+                ["BT-129"] = Amount(p.Quantity),
+                ["BT-130"] = UnitCode(p.Unit),
+                ["BT-146"] = Amount(price),
+                ["BT-152"] = Amount(p.VatRate),
+                ["BT-131"] = Amount(p.Total),
+                ["BT-154"] = p.Description.Trim(),
+            });
+            byRate[p.VatRate] = byRate.GetValueOrDefault(p.VatRate) + p.Total;
+        }
+        decimal net = byRate.Values.Sum();
+        decimal vat = byRate.Sum(kv => Round(kv.Value * kv.Key / 100m));
+        decimal gross = net + vat;
+        Set("BT-119", Amount(byRate.Count == 0 ? 19m : byRate.OrderByDescending(kv => Math.Abs(kv.Value)).First().Key));
+        Set("BT-109", Amount(net));
+        Set("BT-110", Amount(vat));
+        Set("BT-112", Amount(gross));
+        if (deductions.Count > 0)
+        {
+            decimal paid = deductions.Sum(d => d.Net + d.Vat);
+            Set("BT-113", Amount(paid));
+            Set("BT-115", Amount(gross - paid));
+        }
+        return c;
+    }
+
+    /// <summary>The document as Hive BDC's Word invoice (.docx bytes).</summary>
+    public static byte[] Docx(WordInvoiceContent content)
+    {
+        using var ms = new MemoryStream();
+        WordTemplateBuilder.Write(ms, content);
+        return ms.ToArray();
+    }
+
+    public static ExportResult Pdf(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller)
+    {
+        var warnings = new List<string>();
+        if (seller is null) warnings.Add(MissingSeller(printed));
+        byte[] docx = Docx(Content(draft, printed, seller, Zugferd));
+        var rendered = Render(docx, printed);
+        var problems = rendered.Unsupported.Select(u => "The PDF cannot draw: " + u).ToList();
+        warnings.AddRange(rendered.MissingFonts.Select(f => $"Font {f} is not installed; {SystemFontResolver.FallbackFamily} is used."));
+        return problems.Count > 0
+            ? new ExportResult(null, "", "", problems, warnings)
+            : new ExportResult(rendered.Pdf, FileStem(printed) + ".pdf", "application/pdf", problems, warnings);
+    }
+
+    /// <summary>ZUGFeRD (PDF with the XML inside) or XRechnung (XML). Refused, with the reasons, when a check fails.</summary>
+    public static ExportResult EInvoice(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format,
+        bool produce = true)
+    {
+        var problems = new List<string>();
+        var warnings = new List<string>();
+        if (format is not (Zugferd or XRechnung))
+            return new ExportResult(null, "", "", [$"Unknown format '{format}': zugferd or xrechnung."], warnings);
+        if (seller is null) problems.Add(MissingSeller(printed));
+        foreach (var term in SellerTerms.Where(t => seller is not null && !seller.ContainsKey(t)))
+            problems.Add($"Seller data of plant {printed.Plant}: {term} is missing in the settings.");
+
+        byte[] docx = Docx(Content(draft, printed, seller, format));
+        WordInvoice read;
+        using (var ms = new MemoryStream(docx)) read = WordInvoiceReader.Read(ms);
+        problems.AddRange(read.Problems);
+        if (problems.Count > 0) return new ExportResult(null, "", "", problems, warnings);
+
+        var data = AxDocument.Parse(read.Json.ToJsonString());
+        var invoice = InvoiceMapper.Map(data, warnings.Add);
+        var profile = EInvoiceGenerator.ProfileFor(data);
+        var check = EInvoiceGenerator.Preflight(invoice, profile, warnings.Add);
+        if (!check.IsValid)
+            return new ExportResult(null, "", "", ["The e-invoice check failed; see the warnings."], warnings);
+
+        string stem = FileStem(printed);
+        if (!produce) return new ExportResult([], stem, "", problems, warnings);
+        if (format == XRechnung)
+            return new ExportResult(EInvoiceGenerator.BuildCiiXml(invoice, profile), stem + ".xml", "application/xml", problems, warnings);
+
+        var rendered = Render(docx, printed);
+        if (rendered.Unsupported.Count > 0)
+            return new ExportResult(null, "", "", rendered.Unsupported.Select(u => "The PDF cannot draw: " + u).ToList(), warnings);
+        string folder = Path.Combine(Path.GetTempPath(), "hivebdc-p2plus-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string carrier = Path.Combine(folder, "carrier.pdf");
+            string output = Path.Combine(folder, "zugferd.pdf");
+            File.WriteAllBytes(carrier, rendered.Pdf);
+            EInvoiceGenerator.WriteZugferd(invoice, profile, carrier, output, warnings.Add);
+            return new ExportResult(File.ReadAllBytes(output), stem + ".pdf", "application/pdf", problems, warnings);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new ExportResult(null, "", "", [ex.Message], warnings);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
+    /// 384 for a correction, 877 (final construction invoice) when earlier invoices are deducted, 875 (partial
+    /// construction invoice) for a prepayment, else 380.
+    /// </summary>
+    public static string TypeCode(InvoiceView printed, bool deducts) => printed.Kind switch
+    {
+        "correction" => "384",
+        _ when deducts => "877",
+        "prepayment" => "875",
+        _ => "380",
+    };
+
+    /// <summary>P2Plus sales units as UN/ECE codes: Stück is H87, no unit is a lump sum (LS), anything else C62.</summary>
+    public static string UnitCode(string unit) => unit.Trim().ToLowerInvariant() switch
+    {
+        "" or "pauschal" or "psch" or "psch." or "pausch." => "LS",
+        "stück" or "stk" or "stk." or "st" or "st." => "H87",
+        "m²" or "m2" or "qm" => "MTK",
+        "m" or "lfm" => "MTR",
+        "std" or "std." or "h" => "HUR",
+        "kg" => "KGM",
+        _ => "C62",
+    };
+
+    /// <summary>
+    /// The unit price the line is written with: the stored one when quantity times it gives the line amount, else the
+    /// line amount divided by the quantity (P2Plus can store a price that no longer fits an edited amount).
+    /// </summary>
+    public static decimal UnitPriceFor(DraftPosition p)
+    {
+        if (Round(p.Quantity * p.UnitPrice) == p.Total || p.Quantity == 0m) return p.UnitPrice;
+        decimal derived = Math.Round(p.Total / p.Quantity, 4, MidpointRounding.AwayFromZero);
+        return Round(p.Quantity * derived) == p.Total ? derived : p.UnitPrice;
+    }
+
+    public static string FileStem(InvoiceView printed)
+        => new string((printed.NumberPrinted.Length > 0 ? printed.NumberPrinted : printed.InvoiceNo)
+            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' ? ch : '_').ToArray());
+
+    private static string Note(ReworkDraft draft, List<DeductionBlock> deductions)
+    {
+        var lines = draft.Subject.Where(s => s.Trim().Length > 0).ToList();
+        if (deductions.Count > 0)
+        {
+            if (lines.Count > 0) lines.Add("");
+            lines.Add("Abzüglich bereits berechneter Leistungen:");
+            foreach (var d in deductions)
+            {
+                string date = d.Date is { } dt ? " vom " + dt.ToString("dd.MM.yyyy", German) : "";
+                lines.Add($"{d.NumberPrinted.DefaultIfEmpty(d.InvoiceNo)}{date}: netto {Amount(d.Net)} EUR, USt {Amount(d.Vat)} EUR, brutto {Amount(d.Net + d.Vat)} EUR");
+                foreach (var pay in d.Payments.Where(x => (x.Amount ?? 0m) != 0m))
+                    lines.Add($"   bezahlt{(pay.Date is { } pd ? " am " + pd.ToString("dd.MM.yyyy", German) : "")}: {Amount(pay.Amount ?? 0m)} EUR");
+            }
+        }
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Drawn without the template's placeholders ("TT.MM.JJJJ", "BT-154 Beschreibung"): an empty field prints empty.</summary>
+    private static WordRenderResult Render(byte[] docx, InvoiceView printed)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(docx);
+        ClearPlaceholders(ms);
+        ms.Position = 0;
+        return DocxPdfRenderer.Render(ms, printed.NumberPrinted);
+    }
+
+    /// <summary>Empties every run styled as placeholder text; the reader and the e-invoice keep using the unchanged document.</summary>
+    internal static void ClearPlaceholders(Stream docx)
+    {
+        using var doc = WordprocessingDocument.Open(docx, true);
+        var parts = new List<OpenXmlPart> { doc.MainDocumentPart! };
+        parts.AddRange(doc.MainDocumentPart!.HeaderParts);
+        parts.AddRange(doc.MainDocumentPart.FooterParts);
+        foreach (var part in parts)
+        {
+            // An empty block field (BT-154 under a line) would leave a blank paragraph; a table cell keeps one paragraph.
+            foreach (var block in part.RootElement!.Descendants<SdtBlock>()
+                .Where(b => b.SdtProperties?.GetFirstChild<ShowingPlaceholder>() is not null).ToList())
+            {
+                if (block.Parent is TableCell cell && cell.ChildElements.Count(e => e is Paragraph or SdtBlock or Table) == 1)
+                    continue;
+                block.Remove();
+            }
+            foreach (var run in part.RootElement!.Descendants<Run>()
+                .Where(r => r.RunProperties?.RunStyle?.Val?.Value == "PlaceholderText").ToList())
+                foreach (var text in run.Elements<Text>()) text.Text = "";
+        }
+    }
+
+    private static string MissingSeller(InvoiceView printed)
+        => $"No seller data for plant {printed.Plant} (settings HiveBDC:P2Plus:Sellers:{printed.Plant}).";
+
+    private static string Amount(decimal value) => value.ToString("#,##0.00##", German);
+
+    private static string? Iso(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    private static string DefaultIfEmpty(this string value, string fallback) => value.Length > 0 ? value : fallback;
+}

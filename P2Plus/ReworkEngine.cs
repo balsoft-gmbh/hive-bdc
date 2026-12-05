@@ -1,0 +1,252 @@
+namespace Balsoft.Hive.BDC.P2Plus;
+
+/// <summary>A position of the reworked invoice. Edited and added positions get their total and VAT recalculated.</summary>
+public sealed class DraftPosition
+{
+    public int Position { get; set; }
+    public string Text { get; set; } = "";
+    public decimal Quantity { get; set; }
+    public string Unit { get; set; } = "";
+    public decimal UnitPrice { get; set; }
+    public decimal Total { get; set; }
+    public decimal VatRate { get; set; }
+    public decimal Vat { get; set; }
+    public string ArticleNo { get; set; } = "";
+
+    /// <summary>The long text printed under the position (BT-154). P2Plus rarely has it; the clerk types it.</summary>
+    public string Description { get; set; } = "";
+
+    /// <summary>Where the position comes from: <see cref="ReworkEngine.FromP2Plus"/>, <see cref="ReworkEngine.FromOrder"/> or <see cref="ReworkEngine.Manual"/>.</summary>
+    public string Source { get; set; } = ReworkEngine.FromP2Plus;
+
+    /// <summary>False when the position is left out of the reworked invoice.</summary>
+    public bool Included { get; set; } = true;
+
+    /// <summary>The rule that set <see cref="Included"/> (R1 for Anzahlung lines); null when the clerk decided.</summary>
+    public string? Rule { get; set; }
+
+    /// <summary>Set by the editor when quantity, price or rate changed; total and VAT are then recalculated.</summary>
+    public bool Edited { get; set; }
+}
+
+/// <summary>A payment received on an earlier invoice, typed in by the clerk (P2Plus holds no payment receipts).</summary>
+public sealed class PaymentEntry
+{
+    public DateOnly? Date { get; set; }
+    public decimal? Amount { get; set; }
+}
+
+/// <summary>An earlier invoice deducted from this one (rule R3), with its payments (rule R4).</summary>
+public sealed class DeductionBlock
+{
+    public string InvoiceNo { get; set; } = "";
+    public string NumberPrinted { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public DateOnly? Date { get; set; }
+    public decimal Net { get; set; }
+    public decimal Vat { get; set; }
+    public decimal Gross { get; set; }
+    public bool Included { get; set; } = true;
+    public List<PaymentEntry> Payments { get; set; } = [];
+
+    /// <summary>The deduction line names an invoice P2Plus does not have.</summary>
+    public bool Unresolved { get; set; }
+}
+
+public sealed class DraftTotals
+{
+    public decimal PositionsNet { get; set; }
+    public decimal PositionsVat { get; set; }
+    public decimal DeductionsNet { get; set; }
+    public decimal DeductionsVat { get; set; }
+    public decimal RemainingNet { get; set; }
+    public decimal RemainingVat { get; set; }
+    public decimal RemainingGross { get; set; }
+    public decimal BookedGross { get; set; }
+    public decimal Difference { get; set; }
+
+    /// <summary>Set when the remaining amount differs from the P2Plus booking by more than <see cref="ReworkEngine.Tolerance"/>.</summary>
+    public string? Warning { get; set; }
+}
+
+/// <summary>The reworked invoice the clerk edits and saves.</summary>
+public sealed class ReworkDraft
+{
+    public const int CurrentShape = 1;
+
+    public int Shape { get; set; } = CurrentShape;
+    public string InvoiceNo { get; set; } = "";
+
+    /// <summary>The P2Plus order (AUFTRAG); position texts are carried forward between invoices of one order.</summary>
+    public string OrderNo { get; set; } = "";
+
+    /// <summary>Save counter; a save with an older version is refused (two windows on one invoice).</summary>
+    public long Version { get; set; }
+    public string Title { get; set; } = "";
+    public DateOnly? Date { get; set; }
+    public DateOnly? PostingDate { get; set; }
+    public DateOnly? AcceptanceDate { get; set; }
+    public string YourOrder { get; set; } = "";
+    public string YourReference { get; set; } = "";
+
+    /// <summary>BT-10: the buyer's reference, for a public buyer the Leitweg-ID. Not in P2Plus; typed by the clerk.</summary>
+    public string BuyerReference { get; set; } = "";
+
+    /// <summary>BT-49: the buyer's electronic address for e-invoices. Not in P2Plus; typed by the clerk.</summary>
+    public string BuyerEInvoiceAddress { get; set; } = "";
+
+    /// <summary>BT-9: when payment is due. Not in P2Plus; typed by the clerk.</summary>
+    public DateOnly? DueDate { get; set; }
+    public List<string> Subject { get; set; } = [];
+    public List<string> Recipient { get; set; } = [];
+    public List<DraftPosition> Positions { get; set; } = [];
+    public List<DeductionBlock> Deductions { get; set; } = [];
+    public DraftTotals Totals { get; set; } = new();
+}
+
+/// <summary>
+/// Turns a printed P2Plus invoice into the proposed rework and keeps its totals right. It proposes; the clerk can change
+/// everything. The remaining amount is compared with the P2Plus booking and only warns (decision 2026-12-03).
+/// </summary>
+public static class ReworkEngine
+{
+    public const decimal Tolerance = 0.01m;
+    public const string FromP2Plus = "p2plus";
+    public const string FromOrder = "order";
+    public const string Manual = "manual";
+    public const int MaxDescription = 20000;
+
+    /// <param name="previous">The newest saved rework of another invoice of the same order: its position texts are proposed again.</param>
+    public static ReworkDraft Propose(InvoiceView printed, IReadOnlyDictionary<string, InvoiceView?> referenced, ReworkDraft? previous = null)
+    {
+        var draft = new ReworkDraft
+        {
+            InvoiceNo = printed.InvoiceNo,
+            OrderNo = printed.OrderKey,
+            Title = TitleFor(printed),
+            Date = printed.Date,
+            PostingDate = printed.PostingDate,
+            AcceptanceDate = printed.AcceptanceDate,
+            YourOrder = printed.YourOrder,
+            YourReference = printed.YourReference,
+            Subject = printed.Subject.ToList(),
+            Recipient = printed.Recipient.ToList(),
+        };
+
+        foreach (var p in printed.Positions)
+        {
+            bool deduction = IsDeduction(p);
+            draft.Positions.Add(new DraftPosition
+            {
+                Position = p.Position, Text = p.Text, Quantity = p.Quantity, Unit = p.Unit, UnitPrice = p.UnitPrice,
+                Total = p.Total, VatRate = p.VatRate, Vat = p.Vat, ArticleNo = p.ArticleNo,
+                Description = deduction ? "" : p.Reference.Length > 0 ? p.Reference : DescriptionFrom(previous, p.Text),
+                Included = !deduction, Rule = deduction ? "R1" : null,
+            });
+        }
+
+        foreach (var group in printed.Positions.Where(IsDeduction).GroupBy(p => ReferencedInvoiceNo(p), StringComparer.OrdinalIgnoreCase))
+        {
+            referenced.TryGetValue(group.Key, out var earlier);
+            decimal net = -group.Sum(p => p.Total), vat = -group.Sum(p => p.Vat);
+            draft.Deductions.Add(new DeductionBlock
+            {
+                InvoiceNo = group.Key,
+                NumberPrinted = earlier?.NumberPrinted ?? "",
+                Kind = earlier?.Kind ?? "",
+                Date = earlier?.Date,
+                Net = net,
+                Vat = vat,
+                Gross = net + vat,
+                Unresolved = earlier is null,
+            });
+        }
+
+        Recalculate(draft, printed.Gross);
+        return draft;
+    }
+
+    /// <summary>Recalculates edited positions and all totals; the booking is the P2Plus gross amount.</summary>
+    public static void Recalculate(ReworkDraft draft, decimal bookedGross)
+    {
+        foreach (var p in draft.Positions.Where(p => p.Edited || p.Source != FromP2Plus))
+        {
+            p.Total = Round(p.Quantity * p.UnitPrice);
+            p.Vat = Round(p.Total * p.VatRate / 100m);
+        }
+        var t = draft.Totals = new DraftTotals { BookedGross = bookedGross };
+        foreach (var p in draft.Positions.Where(p => p.Included))
+        {
+            t.PositionsNet += p.Total;
+            t.PositionsVat += p.Vat;
+        }
+        foreach (var d in draft.Deductions.Where(d => d.Included))
+        {
+            t.DeductionsNet += d.Net;
+            t.DeductionsVat += d.Vat;
+        }
+        t.RemainingNet = t.PositionsNet - t.DeductionsNet;
+        t.RemainingVat = t.PositionsVat - t.DeductionsVat;
+        t.RemainingGross = Round(t.RemainingNet + t.RemainingVat);
+        t.Difference = t.RemainingGross - bookedGross;
+        t.Warning = Math.Abs(t.Difference) > Tolerance
+            ? string.Format(InvoiceCulture, "The remaining amount {0:N2} differs from the P2Plus booking {1:N2} by {2:N2}.",
+                t.RemainingGross, bookedGross, t.Difference)
+            : null;
+    }
+
+    /// <summary>The first description in <paramref name="earlier"/> of a position with the same text (trimmed, case ignored).</summary>
+    public static string DescriptionFrom(ReworkDraft? earlier, string text)
+    {
+        string key = text.Trim();
+        if (earlier is null || key.Length == 0) return "";
+        return earlier.Positions.FirstOrDefault(p => p.Description.Trim().Length > 0
+            && string.Equals(p.Text.Trim(), key, StringComparison.OrdinalIgnoreCase))?.Description ?? "";
+    }
+
+    /// <summary>
+    /// What is wrong with the positions the editor sends: a P2Plus position must exist in P2Plus with that number,
+    /// numbers are unique, texts stay within <see cref="MaxDescription"/>. Empty when the draft can be saved.
+    /// </summary>
+    public static List<string> CheckPositions(ReworkDraft draft, InvoiceView printed)
+    {
+        var problems = new List<string>();
+        var known = printed.Positions.Select(p => p.Position).ToHashSet();
+        foreach (var p in draft.Positions)
+        {
+            if (p.Source is not (FromP2Plus or FromOrder or Manual))
+                problems.Add($"Position {p.Position}: unknown source '{p.Source}'.");
+            else if (p.Source == FromP2Plus && !known.Contains(p.Position))
+                problems.Add($"Position {p.Position} is not on invoice {printed.InvoiceNo} in P2Plus.");
+            if (p.Description.Length > MaxDescription)
+                problems.Add($"Position {p.Position}: the text is longer than {MaxDescription} characters.");
+        }
+        foreach (var twice in draft.Positions.GroupBy(p => p.Position).Where(g => g.Count() > 1))
+            problems.Add($"Position number {twice.Key} is used twice.");
+        return problems;
+    }
+
+    public static bool IsDeduction(PrintedPosition p)
+        => string.Equals(p.ArticleNo, P2PlusInvoiceMapper.DeductionArticle, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A deduction line's TEXT starts with the deducted invoice number ("M-2025-AR-10001 1 3000000.0").</summary>
+    public static string ReferencedInvoiceNo(PrintedPosition p)
+    {
+        string text = p.Reference.Trim();
+        int space = text.IndexOf(' ');
+        return space < 0 ? text : text[..space];
+    }
+
+    public static string TitleFor(InvoiceView printed) => printed.Kind switch
+    {
+        "correction" => "Rechnungskorrektur",
+        _ when printed.Positions.Any(IsDeduction) => "Schlussrechnung",
+        "prepayment" => "Anzahlungsrechnung",
+        _ => "Rechnung",
+    };
+
+    /// <summary>Amounts in messages read as on the invoice: 1.302.736,71.</summary>
+    private static readonly System.Globalization.CultureInfo InvoiceCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+
+    private static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+}

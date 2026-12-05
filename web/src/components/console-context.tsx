@@ -11,6 +11,8 @@ export type Me = {
   canRetry: boolean;
   canChange: boolean;
   version: string;
+  /** "editor" when HiveBDC --editor serves the console: only the P2Plus editor, no instance to show. */
+  mode?: string;
 };
 
 type ConsoleState = {
@@ -37,6 +39,11 @@ export function isSetupPath(pathname: string) {
   return pathname === "/setup" || pathname.startsWith("/setup/");
 }
 
+/** The P2Plus invoice editor: its own layout, and none of the instance's status, settings or updates. */
+export function isEditorPath(pathname: string) {
+  return pathname === "/p2plus" || pathname.startsWith("/p2plus/");
+}
+
 export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -50,6 +57,10 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   // Status and settings are what a page needs to start; the update view follows on its own, so a slow answer there
   // never holds the page back (measured on a B1 instance: single answers of up to 4 s right after a restart).
   const refresh = useCallback(async () => {
+    if (isEditorPath(window.location.pathname)) {
+      setLoaded(true);
+      return;
+    }
     api("/service/updates")
       .then(setUpdates)
       .catch(() => setUpdates(null));
@@ -88,7 +99,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
 
   // A fresh instance opens on the assistant; once set up, the assistant is gone (failure case 9).
   useEffect(() => {
-    if (!loaded || !config) return;
+    if (!loaded || !config || isEditorPath(pathname)) return;
     const needed = setupNeeded(config);
     if (needed && !isSetupPath(pathname)) router.replace("/setup/");
     else if (!needed && isSetupPath(pathname)) router.replace("/");

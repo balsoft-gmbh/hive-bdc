@@ -46,7 +46,10 @@ public static class LicenseFeatures
     /// <summary>SharePoint upload (informational today; upload is governed by the settings).</summary>
     public const string SharePoint = "sharepoint";
 
-    public static readonly IReadOnlyList<string> All = new[] { EInvoice, Documents, SharePoint };
+    /// <summary>The P2Plus invoice editor (<c>HiveBDC --editor</c>): read invoices from P2Plus and rework them.</summary>
+    public const string P2Plus = "p2plus";
+
+    public static readonly IReadOnlyList<string> All = new[] { EInvoice, Documents, SharePoint, P2Plus };
 }
 
 public sealed class LicenseResult

@@ -23,7 +23,7 @@ public static class WordTemplateBuilder
     public static readonly (string Display, string Code)[] TypeCodes =
     {
         ("RECHNUNG", "380"), ("ABSCHLAGSRECHNUNG", "875"), ("SCHLUSSRECHNUNG", "877"),
-        ("TEILRECHNUNG", "326"), ("GUTSCHRIFT", "381"),
+        ("TEILRECHNUNG", "326"), ("GUTSCHRIFT", "381"), ("RECHNUNGSKORREKTUR", "384"),
     };
 
     public static readonly (string Display, string Code)[] Units =
@@ -113,11 +113,7 @@ public static class WordTemplateBuilder
             Para(),
             LinesTable(content),
             Para(),
-            Table(new[] { 5400, 2300, 1800 },
-                TotalRow("Nettobetrag", Field("BT-109", "BT-109 Nettobetrag", V("BT-109")), Plain(" EUR"), bold: true),
-                TotalRow(null, Field("BT-110", "BT-110 Umsatzsteuer", V("BT-110")), Plain(" EUR"), vatLabel: V("BT-119")),
-                TotalRow("Gesamtbetrag", Field("BT-112", "BT-112 Gesamtbetrag", V("BT-112")), Plain(" "),
-                    bold: true, currency: Field("BT-5", "BT-5 Währung", V("BT-5").Length > 0 ? V("BT-5") : "EUR"), topBorder: true)),
+            Totals(V),
             Para(),
             Para(Label("Zahlbar bis "), Date("BT-9", "BT-9 Fälligkeitsdatum", V("BT-9")), Plain(" ohne Abzug.")),
             new SectionProperties(
@@ -179,6 +175,25 @@ public static class WordTemplateBuilder
                 new SdtContentRow(row)));
         }
         table.Append(section);
+        return table;
+    }
+
+    /// <summary>
+    /// Net, VAT and gross; with a paid amount (BT-113, a final invoice deducting earlier partial invoices) also the
+    /// deduction and the amount due (BT-115), as the reader checks them.
+    /// </summary>
+    private static Table Totals(Func<string, string> v)
+    {
+        var table = Table(new[] { 5400, 2300, 1800 },
+            TotalRow("Nettobetrag", Field("BT-109", "BT-109 Nettobetrag", v("BT-109")), Plain(" EUR"), bold: true),
+            TotalRow(null, Field("BT-110", "BT-110 Umsatzsteuer", v("BT-110")), Plain(" EUR"), vatLabel: v("BT-119")),
+            TotalRow("Gesamtbetrag", Field("BT-112", "BT-112 Gesamtbetrag", v("BT-112")), Plain(" "),
+                bold: true, currency: Field("BT-5", "BT-5 Währung", v("BT-5").Length > 0 ? v("BT-5") : "EUR"), topBorder: true));
+        if (v("BT-113").Length > 0)
+        {
+            table.Append(TotalRow("abzüglich geleistete Zahlungen", Field("BT-113", "BT-113 Gezahlter Betrag", v("BT-113")), Plain(" EUR")));
+            table.Append(TotalRow("Zahlbetrag", Field("BT-115", "BT-115 Fälliger Betrag", v("BT-115")), Plain(" EUR"), bold: true, topBorder: true));
+        }
         return table;
     }
 

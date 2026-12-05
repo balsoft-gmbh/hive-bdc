@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   FileInput,
+  FileText,
   FileOutput,
   History,
   LayoutDashboard,
@@ -21,7 +22,7 @@ import { Menu as FluentMenu, MenuItemLink, MenuList, MenuPopover, MenuTrigger } 
 import { initials, licenceLine, topRole } from "@/lib/logic";
 import { updateBadge } from "@/lib/updatelogic";
 import { BrandLogo } from "./brand-logo";
-import { isSetupPath, useConsole } from "./console-context";
+import { isEditorPath, isSetupPath, useConsole } from "./console-context";
 import { useCrumbLevels } from "./crumbs";
 
 // The CRM shell (balsoft-crm crm-workspace.tsx, as the Hive ERP copies it): sidebar with the brand, the instance card,
@@ -79,9 +80,9 @@ function useTheme() {
   return { dark, toggle };
 }
 
-function Brand() {
+function Brand({ home = "/" }: { home?: string }) {
   return (
-    <Link href="/" className="brand" aria-label="Hive BDC, back to the overview" title="Back to the overview">
+    <Link href={home} className="brand" aria-label="Hive BDC, back to the overview" title="Back to the overview">
       <BrandLogo />
       <span>Hive BDC</span>
     </Link>
@@ -206,6 +207,35 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {dark ? <Sun size={19} /> : <Moon size={19} />}
     </button>
   );
+
+  // The P2Plus editor: brand, one link back to the invoice list, account; the instance pages do not exist here.
+  if (isEditorPath(pathname)) {
+    return (
+      <div className="setup-screen editor-screen">
+        <header className="setup-topbar">
+          <Brand home="/p2plus/" />
+          <nav className="editor-nav" aria-label="Main navigation">
+            <Link href="/p2plus/" className={`nav-link${pathname.replace(/\/$/, "") === "/p2plus" ? " active" : ""}`}>
+              <span className="nav-icon">
+                <FileText {...ICON} />
+              </span>
+              <span className="nav-text">
+                <span>P2Plus invoices</span>
+              </span>
+            </Link>
+          </nav>
+          <div className="topbar-right">
+            {themeButton}
+            <AccountMenu placement="topbar" />
+          </div>
+        </header>
+        <main id="main-content" className="editor-main">
+          <ErrorBanner />
+          {loaded && me ? children : <Loading />}
+        </main>
+      </div>
+    );
+  }
 
   // The set-up assistant takes the whole screen: brand, account and the assistant, no navigation (failure case 9).
   if (isSetupPath(pathname)) {

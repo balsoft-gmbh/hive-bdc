@@ -1,0 +1,156 @@
+import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { calls, mock, watchCsp } from "./helpers";
+
+// The P2Plus invoice editor (design 2026-12-04-p2plus-editor.md, failure cases 1, 6, 8, 10) against the mocked API.
+// Synthetic data only.
+
+const contact = { name: "Erika Mustermann", phone: "0123", email: "e@example.com" };
+const position = (n: number, total: number, included = true, rule: string | null = null) => ({
+  position: n, text: `Item ${n}`, quantity: 1, unit: "Stück", unitPrice: total, total, vatRate: 19, vat: Math.round(total * 19) / 100,
+  articleNo: included ? "ART" : "ANZUST", description: "", source: "p2plus", included, rule, edited: false,
+});
+const totals = (deducted: number) => ({
+  positionsNet: 1500, positionsVat: 285, deductionsNet: deducted, deductionsVat: deducted * 0.19,
+  remainingNet: 1500 - deducted, remainingVat: (1500 - deducted) * 0.19, remainingGross: (1500 - deducted) * 1.19,
+  bookedGross: 714, difference: (1500 - deducted) * 1.19 - 714, warning: deducted === 900 ? null : "The remaining amount differs from the P2Plus booking.",
+});
+const draft = {
+  shape: 1, invoiceNo: "X-2026-AR-21001", version: 0, title: "Schlussrechnung", date: "2026-03-10", postingDate: "2026-03-31",
+  acceptanceDate: null, yourOrder: "PO 7 vom 02.11.2025", yourReference: "", buyerReference: "", buyerEInvoiceAddress: "", dueDate: null, subject: ["Line one"], recipient: ["Example GmbH", "Weg 1"],
+  positions: [position(1, 1000), position(2, 500), position(3, -900, false, "R1")],
+  deductions: [{ invoiceNo: "X-2025-AR-20001", numberPrinted: "12C20001", kind: "prepayment", date: "2025-12-01", net: 900, vat: 171, gross: 1071, included: true, payments: [], unresolved: false }],
+  totals: totals(900),
+};
+const printed = {
+  invoiceNo: "X-2026-AR-21001", numberPrinted: "12C21001", plant: "1", kind: "invoice", date: "2026-03-10", postingDate: "2026-03-31", projectNo: "P-1",
+  customerNo: "K100", orderNo: "1-1CM-X-2025-AB-10001", yourOrder: "PO 7 vom 02.11.2025", serialRange: "S-1 - S-2 (2)", yourReference: "",
+  deliveryDate: null, acceptanceDate: null, debtorNo: "30001", net: 600, vat: 114, gross: 714, subject: ["Line one"],
+  recipient: ["Example GmbH", "Weg 1"], buyerAddress: { name: "Example GmbH", street: "Weg 1", postcode: "12345", city: "Stadt", country: "DE" }, onSite: contact, contact, positions: [],
+  orderKey: "X-2025-AB-10001",
+  orderPositions: [
+    { position: 1, text: "Item 1", quantity: 1, unit: "Stück", unitPrice: 1000, total: 1000, vatRate: 19, vat: 190, articleNo: "", reference: "" },
+    { position: 2, text: "N01 Zusatzleistung", quantity: 1, unit: "", unitPrice: 250, total: 250, vatRate: 19, vat: 47.5, articleNo: "", reference: "" },
+  ],
+};
+const open = { "GET /p2plus/invoice": { printed, draft, saved: false, savedAt: null, warning: null, sellerMissing: false, references: ["sent"] } };
+
+test.beforeEach(async ({ request }) => {
+  await request.post("/__mock/reset");
+  await mock(request, {
+    "GET /me": { name: "Clerk", roles: [], canRetry: false, canChange: false, version: "9.9.9", mode: "editor" },
+    "GET /p2plus/status": { licensed: true, database: "reachable", problem: null },
+    "GET /p2plus/invoices": [
+      { invoiceNo: "X-2026-AR-21001", numberPrinted: "12C21001", kind: "invoice", date: "2026-03-10", customer: "Example GmbH", projectNo: "P-1", gross: 1302736.74, hasDraft: true },
+    ],
+    ...open,
+  });
+});
+
+test("the list opens without the instance's status and shows German amounts", async ({ page, request }) => {
+  const violations = await watchCsp(page);
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  await page.goto("/p2plus/");
+  await expect(page.getByRole("link", { name: "X-2026-AR-21001" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "1.302.736,74" })).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(asked.filter((p) => p === "/api/status" || p === "/api/config")).toEqual([]);
+  expect(violations).toEqual([]);
+  expect((await calls(request)).length).toBe(0);
+});
+
+test("without the licence feature the list says so", async ({ page, request }) => {
+  await mock(request, { "GET /p2plus/status": { licensed: false, database: "unchecked", problem: null }, "GET /p2plus/invoices": { __status: 403, error: "The licence does not include the P2Plus editor (feature p2plus)." } });
+  await page.goto("/p2plus/");
+  await expect(page.getByText("The licence of this installation does not include the P2Plus editor.")).toBeVisible();
+});
+
+test("a deduction left out is recalculated by the service and saved", async ({ page, request }) => {
+  const changedDraft = { ...draft, deductions: [{ ...draft.deductions[0], included: false }], totals: totals(0) };
+  await mock(request, { "POST /p2plus/recalculate": changedDraft, "PUT /p2plus/draft": { ...changedDraft, version: 1 } });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await expect(page.getByRole("heading", { name: "Schlussrechnung 12C21001" })).toBeVisible();
+  await expect(page.getByText("Deducts an earlier invoice: shown below as its own block")).toBeVisible();
+  await expect(page.getByText("The remaining amount matches the P2Plus booking.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "No changes" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" }).uncheck();
+  await expect(page.getByText("The remaining amount differs from the P2Plus booking.")).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  const sent = (await calls(request)).filter((c) => c.method === "PUT");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].body.deductions[0].included).toBe(false);
+});
+
+test("a save another window made first is reported, not overwritten", async ({ page, request }) => {
+  await mock(request, {
+    "POST /p2plus/recalculate": draft,
+    "PUT /p2plus/draft": { __status: 409, error: "This invoice was saved in another window. Reload it to see that version.", version: 2 },
+  });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await page.getByLabel("Title").fill("Schlussrechnung neu");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("This invoice was saved in another window.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+});
+
+test("a number that is no number is marked and not sent", async ({ page, request }) => {
+  await mock(request, { "POST /p2plus/recalculate": draft });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  const quantity = page.getByLabel("Quantity of position 1");
+  await quantity.fill("zwei");
+  await quantity.blur();
+  await expect(quantity).toHaveAttribute("aria-invalid", "true");
+  await page.waitForTimeout(500);
+  expect((await calls(request)).filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
+test("the editor has no accessibility violations", async ({ page }) => {
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await expect(page.getByRole("heading", { name: "Schlussrechnung 12C21001" })).toBeVisible();
+  const result = await new AxeBuilder({ page }).analyze();
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+});
+
+test("an e-invoice is made from the saved version, and a refusal shows its reason", async ({ page, request }) => {
+  await mock(request, {
+    "POST /p2plus/recalculate": draft,
+    "PUT /p2plus/draft": { ...draft, version: 1, buyerReference: "991-1" },
+    "GET /p2plus/check": { zugferd: { ok: true, problems: [], warnings: [] }, xrechnung: { ok: false, problems: ["XRechnung needs BT-49."], warnings: [] } },
+    "GET /p2plus/einvoice": { __status: 422, error: "XRechnung needs BT-49.", problems: ["XRechnung needs BT-49."], warnings: [] },
+  });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await page.getByLabel("Leitweg-ID / buyer reference").fill("991-1");
+  await page.getByRole("button", { name: "XRechnung" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "XRechnung needs BT-49." })).toBeVisible();
+  const sent = await calls(request);
+  expect(sent.filter((c) => c.method === "PUT")).toHaveLength(1);
+  await expect(page.getByText("ZUGFeRD: ready")).toBeVisible();
+  await expect(page.getByText("XRechnung: not ready")).toBeVisible();
+});
+
+test("the last printed version opens in its own tab", async ({ page }) => {
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await page.getByRole("tab", { name: "Last printed: As sent" }).click();
+  await expect(page.locator("iframe.pdf-frame")).toHaveAttribute("src", /reference\?no=X-2026-AR-21001&which=sent/);
+});
+
+test("a long text, a position from the order and a free one are sent with the save; an added one can go again", async ({ page, request }) => {
+  await mock(request, { "POST /p2plus/recalculate": draft, "PUT /p2plus/draft": { ...draft, version: 1 } });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await page.getByLabel("Long text of position 1").fill("zweigeschossig\nBruttofläche: 3.031 m²");
+  await page.getByLabel("Add a position from the order").selectOption({ label: "2. N01 Zusatzleistung (250,00)" });
+  await expect(page.getByLabel("Text of position 4", { exact: true })).toHaveValue("N01 Zusatzleistung");
+  await expect(page.getByLabel("Add a position from the order")).toHaveCount(0);
+  await page.getByRole("button", { name: "Position", exact: true }).click();
+  await page.getByLabel("Text of position 5", { exact: true }).fill("Regiearbeiten");
+  await page.getByRole("button", { name: "Remove position 4" }).click();
+  await expect(page.getByLabel("Text of position 4", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove position 1" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save" }).click();
+  const put = (await calls(request)).filter((c) => c.method === "PUT").at(-1)!;
+  const sent = typeof put.body === "string" ? JSON.parse(put.body) : put.body;
+  expect(sent.positions[0].description).toBe("zweigeschossig\nBruttofläche: 3.031 m²");
+  expect(sent.positions.map((p: { position: number; source: string }) => `${p.position}:${p.source}`)).toEqual(["1:p2plus", "2:p2plus", "3:p2plus", "5:manual"]);
+});
