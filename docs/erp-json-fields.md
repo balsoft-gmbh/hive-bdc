@@ -102,7 +102,7 @@ Without these keys the receiver's validator rejects the invoice, and the Hive BD
 | `quantity` | BT-129 | |
 | `unit` | BT-130 | UN/ECE Rec 20 code (`C62`, `H87`, `HUR`, `KGM`, `SET`, ...) or `piece`, `stk`, `hour`, `kg`, `m`, `l`; anything else becomes `C62` with a warning |
 | `unitPrice` | BT-146 | net price per unit |
-| `vatRate`, `vatCategory` | BT-152, BT-151 | line VAT, else the header's. `E`, `Z`, `AE`, `K` and `G` have the rate 0: a header rate is not taken over, a different rate on the line is a warning and becomes 0. With `K` and no deliver-to address the buyer's country is the deliver-to country (BR-IC-12) |
+| `vatRate`, `vatCategory` | BT-152, BT-151 | line VAT, else the header's. A line without its own `vatCategory` takes the header's when it fits the line's rate (`S` needs a rate above 0; `E`, `Z`, `AE`, `K` and `G` need 0); otherwise 0 % gives `E` and any other rate `S`, and the log names the line. `E`, `Z`, `AE`, `K` and `G` have the rate 0: a header rate is not taken over, a different rate on the line is a warning and becomes 0. With `K` and no deliver-to address the buyer's country is the deliver-to country (BR-IC-12) |
 | `priceUnit`, `priceUnitPrice` | BT-149, BT-146 | AX price unit (for example 100) and the price per that quantity |
 
 ## All further terms

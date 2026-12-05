@@ -2,6 +2,13 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.15.2",
+      "date": "2026-12-05",
+      "changes": [
+        "The invoice VAT category (vatCategory, BT-118) is now the default for lines without their own, as the ERP guide describes. A reverse charge invoice that sets AE once on the invoice gets AE lines with the note \"Reverse charge\"; before, its 0 % lines were written as E \"Exempt from VAT\". A header category that does not fit a line's rate (S on a 0 % line, E on a 19 % line) is not forced on the line; the log names it."
+      ]
+    },
+    {
       "version": "1.15.1",
       "date": "2026-11-27",
       "changes": [

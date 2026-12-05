@@ -262,7 +262,7 @@ public static partial class InvoiceMapper
         foreach (var item in data.LineItems)
         {
             decimal rate = item.HasOwnVatRate ? item.VatRate : data.VatRate;
-            var category = ResolveCategory(item.VatCategory, rate, warn);
+            var category = LineCategory(item, data.VatCategory, rate, warn, info);
             rate = RateForCategory(category, rate, item.HasOwnVatRate, $"line '{item.Description}'", warn);
             var (lx, lunused) = InvoiceFieldAliases.ReadLine(item.Extra);
             foreach (var k in lunused) unusedLine.Add(k);
@@ -551,6 +551,29 @@ public static partial class InvoiceMapper
             warn?.Invoke($"vatCategory '{category}' is not a known UNTDID 5305 code; derived from the rate instead.");
         }
         return rate == 0m ? VatCategory.Exempt : VatCategory.StandardRate;
+    }
+
+    /// <summary>
+    /// BT-151 of a line: its own category; else the invoice's (BT-118) when that fits the line's rate (BR-S-05, BR-E-05,
+    /// BR-Z-05, BR-AE-05, BR-IC-05, BR-G-05); else derived from the rate. A header category never moves a line's own rate.
+    /// </summary>
+    private static VatCategory LineCategory(AxLineItem item, string? headerCategory, decimal rate, Action<string>? warn, Action<string>? info)
+    {
+        if (!string.IsNullOrWhiteSpace(item.VatCategory) || string.IsNullOrWhiteSpace(headerCategory))
+            return ResolveCategory(item.VatCategory, rate, warn);
+        var header = ResolveCategory(headerCategory, rate, warn);
+        if (!CodeExtensions.TryParseVatCategory(headerCategory.Trim(), out _)) return header;
+        bool fits = header switch
+        {
+            VatCategory.Exempt or VatCategory.ZeroRated or VatCategory.ReverseCharge
+                or VatCategory.IntraCommunitySupply or VatCategory.ExportOutsideEu => rate == 0m,
+            VatCategory.StandardRate => rate > 0m,
+            _ => true,
+        };
+        if (fits) return header;
+        var derived = ResolveCategory(null, rate, warn);
+        info?.Invoke($"line '{item.Description}': invoice VAT category (BT-118) {header.ToCode()} does not fit the rate {rate}; {derived.ToCode()} is written.");
+        return derived;
     }
 
     /// <summary>
