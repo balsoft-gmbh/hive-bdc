@@ -9,7 +9,11 @@ namespace Balsoft.Hive.BDC.P2Plus;
 public sealed record ContactView(string Name, string Phone, string Email);
 
 /// <summary>The bill-to address as fields, for the e-invoice (the printed recipient lines stay as they are).</summary>
-public sealed record AddressView(string Name, string Street, string Postcode, string City, string Country);
+public sealed record AddressView(string Name, string Street, string Postcode, string City, string Country)
+{
+    /// <summary>How many recipient lines the name fills (FIRMA1 and FIRMA2), so BT-44 takes the clerk's version of them.</summary>
+    public int NameLines { get; init; } = 1;
+}
 
 /// <summary>One position as P2Plus prints it.</summary>
 public sealed record PrintedPosition(
@@ -52,6 +56,12 @@ public sealed class InvoiceView
     public ContactView Contact { get; init; } = new("", "", "");
     public IReadOnlyList<PrintedPosition> Positions { get; init; } = [];
 
+    /// <summary>The printed number of the invoice this one corrects (AOURRECHNUNG), for BT-25; empty when none.</summary>
+    public string CorrectedInvoiceNo { get; init; } = "";
+
+    /// <summary>The date of the corrected invoice, for BT-26; null when P2Plus does not have that invoice.</summary>
+    public DateOnly? CorrectedInvoiceDate { get; init; }
+
     /// <summary>The P2Plus order key (AUFTRAG) the invoice belongs to; empty when it has none.</summary>
     public string OrderKey { get; init; } = "";
 
@@ -81,6 +91,8 @@ public static partial class P2PlusInvoiceMapper
         {
             InvoiceNo = r.Text("RECHNUNG"),
             NumberPrinted = NumberPrinted(r),
+            CorrectedInvoiceNo = CorrectedNumber(r, record.CorrectedInvoice),
+            CorrectedInvoiceDate = record.CorrectedInvoice?.Date("DATUM"),
             Plant = r.Text("AOWERK"),
             Kind = KindOf(r.Text("ART")),
             Date = r.Date("DATUM"),
@@ -100,8 +112,7 @@ public static partial class P2PlusInvoiceMapper
             Gross = r.Amount("BRUTTO"),
             Subject = r.RawText("AOBETREFF").Split('\n').Select(P2PlusRow.Collapse).Where(x => x.Length > 0).ToList(),
             Recipient = AddressLines(billTo),
-            BuyerAddress = billTo is null ? new("", "", "", "", "")
-                : new AddressView(billTo.Text("FIRMA1"), billTo.Text("STRASSE"), billTo.Text("PLZ"), billTo.Text("ORT"), CountryCode(billTo.Text("LAND"))),
+            BuyerAddress = billTo is null ? new("", "", "", "", "") : BuyerAddress(billTo),
             OnSite = new ContactView(onSiteName, record.RepresentativeAddress?.Text("TELEFON") ?? "",
                 record.RepresentativeAddress?.Text("EMAIL") ?? ""),
             Contact = new ContactView(record.ContactAddress?.Text("NAME") ?? "", record.ContactAddress?.Text("TELEFON") ?? "",
@@ -234,6 +245,24 @@ public static partial class P2PlusInvoiceMapper
         var invoiced = invoice.Date("DATUM");
         return actual is { } a && invoiced is { } i && a <= i ? a : null;
     }
+
+    private static string CorrectedNumber(P2PlusRow invoice, P2PlusRow? corrected)
+    {
+        if (corrected is null) return invoice.Text("AOURRECHNUNG");
+        string printed = NumberPrinted(corrected);
+        return printed.Length > 0 ? printed : corrected.Text("RECHNUNG");
+    }
+
+    /// <summary>The buyer's name: P2Plus keeps it in FIRMA1 and FIRMA2 (FIRMA2 is sometimes a department).</summary>
+    public static string BuyerName(P2PlusRow a) => string.Join(" ", NameParts(a));
+
+    private static List<string> NameParts(P2PlusRow a) => new[] { a.Text("FIRMA1"), a.Text("FIRMA2") }.Where(n => n.Length > 0).ToList();
+
+    private static AddressView BuyerAddress(P2PlusRow a)
+        => new(BuyerName(a), a.Text("STRASSE"), a.Text("PLZ"), a.Text("ORT"), CountryCode(a.Text("LAND")))
+        {
+            NameLines = Math.Max(1, NameParts(a).Count),
+        };
 
     public static IReadOnlyList<string> AddressLines(P2PlusRow? a)
     {

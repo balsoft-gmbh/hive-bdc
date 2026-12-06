@@ -66,7 +66,22 @@
 .editor-table tr.excluded textarea,
 .editor-table tr.excluded input {
   color: var(--muted);
-  background: var(--canvas);
+  background-color: var(--canvas);
+}
+.editor-table {
+  --row-control: 34px;
+}
+.editor-table td textarea,
+.editor-table td input:not([type="checkbox"]) {
+  min-height: var(--row-control);
+}
+.editor-table td.static {
+  line-height: var(--row-control);
+}
+.editor-table td.static input[type="checkbox"] {
+  vertical-align: middle;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 .editor-table .text-cell {
   min-width: 320px;
@@ -232,10 +247,10 @@
 .position-actions select {
   font: inherit;
   font-size: 13px;
-  padding: 7px 10px;
+  padding: 7px 38px 7px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--text);
   max-width: 520px;
 }

@@ -42,6 +42,8 @@ internal sealed class Galley
     public List<(double Top, double Bottom)> Keep { get; } = new();
     /// <summary>Hard page breaks (y positions).</summary>
     public List<double> Breaks { get; } = new();
+    /// <summary>Tables with header rows: a page that starts inside the table draws the header range again on top.</summary>
+    public List<(double TableTop, double TableBottom, double HeaderTop, double HeaderBottom)> Repeats { get; } = new();
     public double Height { get; set; }
 
     public void AddShifted(Galley other, double dx, double dy)
@@ -51,6 +53,7 @@ internal sealed class Galley
         Lines.AddRange(other.Lines.Select(i => i.Shift(dx, dy)));
         Keep.AddRange(other.Keep.Select(k => (k.Top + dy, k.Bottom + dy)));
         Breaks.AddRange(other.Breaks.Select(b => b + dy));
+        Repeats.AddRange(other.Repeats.Select(r => (r.TableTop + dy, r.TableBottom + dy, r.HeaderTop + dy, r.HeaderBottom + dy)));
     }
 }
 
@@ -559,6 +562,18 @@ internal sealed class DocxLayout
             if (model.CantSplit || model.HeightRule == 'e') g.Keep.Add((rowTop, rowTop + heights[r]));
             rowTop += heights[r];
             if (r == 0) firstBottom = rowTop;
+        }
+
+        // Word repeats header rows of top-level tables only; nested tables keep them where they are.
+        int headerRows = t.Rows.TakeWhile(row => row.Header).Count();
+        if (_depth == 0 && headerRows > 0 && headerRows < rows.Count)
+        {
+            double headerBottom = y + heights.Take(headerRows).Sum();
+            double rowEnd = headerBottom + heights[headerRows];
+            double firstLine = g.Keep.Where(k => k.Top >= headerBottom - 0.01 && k.Bottom <= rowEnd + 0.01)
+                .Select(k => k.Bottom).DefaultIfEmpty(rowEnd).Min();
+            g.Keep.Add((y, firstLine));   // the header never stands alone at the foot of a page
+            g.Repeats.Add((y, rowTop, y, headerBottom));
         }
         return (rowTop, firstBottom);
     }

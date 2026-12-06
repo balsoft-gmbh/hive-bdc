@@ -154,3 +154,64 @@ test("a long text, a position from the order and a free one are sent with the sa
   expect(sent.positions[0].description).toBe("zweigeschossig\nBruttofläche: 3.031 m²");
   expect(sent.positions.map((p: { position: number; source: string }) => `${p.position}:${p.source}`)).toEqual(["1:p2plus", "2:p2plus", "3:p2plus", "5:manual"]);
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`every drop-down of the editor shows one arrow in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("hivebdc-theme", t), theme);
+    await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+    await expect(page.getByRole("combobox", { name: "Add a position from the order" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const looks = await page.locator("select").evaluateAll((all) => all.map((s) => {
+      const c = getComputedStyle(s);
+      return { name: s.getAttribute("aria-label"), image: c.backgroundImage !== "none", repeat: c.backgroundRepeat, padRight: parseFloat(c.paddingRight) };
+    }));
+    expect(looks.length).toBeGreaterThan(0);
+    for (const l of looks) expect(l, l.name ?? "select").toMatchObject({ image: true, repeat: "no-repeat" });
+    for (const l of looks) expect(l.padRight, l.name ?? "select").toBeGreaterThanOrEqual(38);
+  });
+}
+test("the subtitle names the buyer with both P2Plus name lines", async ({ page, request }) => {
+  const twoLines = { ...printed, recipient: ["Musteramt für", "Liegenschaftsverwaltung", "Weg 1"], buyerAddress: { ...printed.buyerAddress, name: "Musteramt für Liegenschaftsverwaltung" } };
+  await mock(request, { "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], printed: twoLines } });
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await expect(page.getByText("X-2026-AR-21001 of 10.03.2026 · Musteramt für Liegenschaftsverwaltung")).toBeVisible();
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`the plain values of a position row line up with its inputs in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("hivebdc-theme", t), theme);
+    await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+    const price = page.getByRole("textbox", { name: "Unit price of position 1" });
+    await expect(price).toBeVisible();
+    const box = (await price.boundingBox())!;
+    const inputMiddle = box.y + box.height / 2;
+    const row = page.locator("tr", { has: price });
+    const middles = await row.locator("td.static").evaluateAll((cells) => cells.map((td) => {
+      const box = td.querySelector("input");
+      const r = document.createRange();
+      if (!box) r.selectNodeContents(td.firstChild!);
+      const b = box ? box.getBoundingClientRect() : r.getBoundingClientRect();
+      return { text: box ? "checkbox" : td.textContent, middle: b.y + b.height / 2 };
+    }));
+    expect(middles.length).toBe(4);
+    for (const m of middles) expect(Math.abs(m.middle - inputMiddle), m.text ?? "").toBeLessThanOrEqual(2);
+  });
+}
+for (const theme of ["light", "dark"]) {
+  test(`a correction shows the invoice it corrects in the ${theme} theme`, async ({ page, request }) => {
+    const correction = { ...printed, kind: "correction", correctedInvoiceNo: "12C20001", correctedInvoiceDate: "2025-12-01" };
+    await mock(request, { "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], printed: correction } });
+    await page.addInitScript((t) => localStorage.setItem("hivebdc-theme", t), theme);
+    await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+    const fact = page.locator(".editor-fact", { hasText: "Corrects" });
+    await expect(fact).toContainText("12C20001 of 01.12.2025");
+    const [label, value] = await fact.evaluate((el) => [el.querySelector("span")!, el.querySelector("strong")!].map((n) => getComputedStyle(n).color));
+    expect(label).not.toBe(value);
+  });
+}
+
+test("an invoice without a corrected one shows no Corrects line", async ({ page }) => {
+  await page.goto("/p2plus/invoice/?no=X-2026-AR-21001");
+  await expect(page.getByRole("heading", { name: "Schlussrechnung 12C21001" })).toBeVisible();
+  await expect(page.locator(".editor-fact", { hasText: "Corrects" })).toHaveCount(0);
+});

@@ -270,7 +270,7 @@ function Editor() {
       <PageHeading
         eyebrow={`P2PLUS · ${kindLabel(p.kind).toUpperCase()}`}
         title={`${draft.title} ${p.numberPrinted}`}
-        description={`${p.invoiceNo} of ${germanDay(p.date)} · ${p.recipient[0] ?? p.customerNo}`}
+        description={`${p.invoiceNo} of ${germanDay(p.date)} · ${p.buyerAddress?.name || p.recipient[0] || p.customerNo}`}
         actions={
           <>
             {answer.saved && (
@@ -378,6 +378,9 @@ function Editor() {
           <Fact label="Debtor" value={p.debtorNo} />
           <Fact label="Serial numbers" value={p.serialRange} />
           <Fact label="Posting period" value={germanDay(p.postingDate)} />
+          {p.correctedInvoiceNo && (
+            <Fact label="Corrects" value={p.correctedInvoiceDate ? `${p.correctedInvoiceNo} of ${germanDay(p.correctedInvoiceDate)}` : p.correctedInvoiceNo} />
+          )}
           <Fact label="On site" value={p.onSite.name} />
           <Fact label="Contact" value={p.contact.name} />
         </div>
@@ -413,7 +416,7 @@ function Editor() {
               {draft.positions.map((pos, i) => (
                 <Fragment key={`${pos.position}-${i}`}>
                 <tr className={pos.included ? "" : "excluded"}>
-                  <td>
+                  <td className="static">
                     <input
                       type="checkbox"
                       aria-label={`Position ${pos.position} on the invoice`}
@@ -421,7 +424,7 @@ function Editor() {
                       onChange={() => update(togglePosition(draft, i))}
                     />
                   </td>
-                  <td>
+                  <td className="static">
                     {pos.position}
                     {pos.source !== "p2plus" && (
                       <button className="icon-button" aria-label={`Remove position ${pos.position}`} title="Remove the added position" onClick={() => update(removePosition(draft, i))}>
@@ -449,8 +452,8 @@ function Editor() {
                   <td>
                     <NumberField money label={`Unit price of position ${pos.position}`} value={pos.unitPrice} onCommit={(v) => update(editPosition(draft, i, { unitPrice: v }))} />
                   </td>
-                  <td className="num nowrap">{money(pos.total)}</td>
-                  <td className="num">{amount(pos.vatRate)}</td>
+                  <td className="num nowrap static">{money(pos.total)}</td>
+                  <td className="num static">{amount(pos.vatRate)}</td>
                 </tr>
                 {(pos.included || pos.description) && !pos.rule && (
                   <tr className={`description-row ${pos.included ? "" : "excluded"}`}>

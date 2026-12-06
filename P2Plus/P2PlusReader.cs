@@ -54,10 +54,10 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
 {
     internal const string SearchSql = """
         SELECT TOP (@top) R.RECHNUNG, R.AOWERK, R.AOZIELGRP, R.AOPRODGRP, R.ART, R.DATUM, R.PROJEKT, R.BRUTTO,
-               A.FIRMA1
+               A.FIRMA1, A.FIRMA2
         FROM dbo.RECHNUNG R
         LEFT JOIN dbo.ADRESSE A ON A.ADRESSE = COALESCE(NULLIF(LTRIM(RTRIM(R.RECHNUNGADR)), ''), R.ADRESSE)
-        WHERE @text = '' OR R.RECHNUNG LIKE @like OR R.PROJEKT LIKE @like OR R.AUFTRAG LIKE @like OR A.FIRMA1 LIKE @like
+        WHERE @text = '' OR R.RECHNUNG LIKE @like OR R.PROJEKT LIKE @like OR R.AUFTRAG LIKE @like OR A.FIRMA1 LIKE @like OR A.FIRMA2 LIKE @like
         ORDER BY R.DATUM DESC, R.RECHNUNG DESC
         """;
 
@@ -86,7 +86,7 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
         var hits = new List<InvoiceSummary>();
         foreach (var r in await RowsAsync(cmd, ct))
             hits.Add(new InvoiceSummary(r.Text("RECHNUNG"), P2PlusInvoiceMapper.NumberPrinted(r),
-                P2PlusInvoiceMapper.KindOf(r.Text("ART")), r.Date("DATUM"), r.Text("FIRMA1"), r.Text("PROJEKT"), r.Amount("BRUTTO")));
+                P2PlusInvoiceMapper.KindOf(r.Text("ART")), r.Date("DATUM"), P2PlusInvoiceMapper.BuyerName(r), r.Text("PROJEKT"), r.Amount("BRUTTO")));
         return hits;
     }
 
@@ -110,9 +110,13 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
             if (await OneAsync(conn, InvoiceSql, number, ct) is { } earlier) referenced[number] = earlier;
         }
 
+        string original = invoice.Text("AOURRECHNUNG");
+        var corrected = original.Length > 0 ? await OneAsync(conn, InvoiceSql, original, ct) : null;
+
         return new P2PlusInvoiceRecord
         {
             Invoice = invoice,
+            CorrectedInvoice = corrected,
             Positions = positions,
             Order = await OneAsync(conn, OrderSql, invoice.Text("AUFTRAG"), ct),
             BillTo = billTo,

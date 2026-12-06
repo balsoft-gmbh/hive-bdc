@@ -62,6 +62,8 @@ internal sealed class RowModel
     public double Height;
     public char HeightRule = 'a';
     public bool CantSplit;
+    /// <summary>tblHeader: repeated at the top of every page the table continues on (leading rows only, as in Word).</summary>
+    public bool Header;
     public int GridBefore;
     public Margins? CellMargins;
     public BorderSet? Borders;
@@ -414,6 +416,7 @@ internal sealed class DocxModel
             row.HeightRule = Attr(h, "hRule") switch { "exact" => 'e', "auto" => 'a', _ => row.Height > 0 ? 'l' : 'a' };
         }
         row.CantSplit = Child(trPr, "cantSplit") is { } cs && Toggle(cs);
+        row.Header = Child(trPr, "tblHeader") is { } th && Toggle(th);
         row.GridBefore = int.TryParse(Attr(Child(trPr, "gridBefore"), "val"), out int gb) ? gb : 0;
         if (Child(tr, "tblPrEx") is { } ex)
         {

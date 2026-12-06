@@ -56,6 +56,160 @@ public class DocxPdfRendererTests
         Assert.All(cuts, c => Assert.DoesNotContain(g.Keep, k => k.Top < c.To - 0.01 && k.Bottom > c.To + 0.01 && c.To < 300));
     }
 
+    // ── Header rows, unsplittable positions and column room (design 2026-12-06-p2plus-corrected-invoice-reference.md) ──
+
+    [Fact]
+    public void EveryPageThePositionsContinueOnRepeatsTheColumnHeader()
+    {
+        var c = WordTestDocuments.Filled();
+        for (int i = 3; i <= 80; i++)
+            c.Lines.Add(new() { ["BT-126"] = $"{i}", ["BT-153"] = $"Position {i}", ["BT-154"] = "Beschreibung\nzweite Zeile",
+                ["BT-129"] = "1", ["BT-130"] = "LS", ["BT-146"] = "10,00", ["BT-152"] = "19", ["BT-131"] = "10,00" });
+        var pages = PageText(WordTestDocuments.Build(c));
+        Assert.True(pages.Count >= 3, $"pages: {pages.Count}");
+        foreach (var page in pages.Where(p => p.Contains("Position ")))
+            Assert.Contains("Pos.BezeichnungMengeEinheitEinzelpreisUSt %Gesamt", page);
+    }
+
+    [Fact]
+    public void PagesInsideATableWithHeaderRowsLeaveRoomForTheRepeatedHeader()
+    {
+        var g = new Galley { Height = 400 };
+        for (double y = 0; y < 400; y += 10) g.Keep.Add((y, y + 10));
+        g.Repeats.Add((20, 400, 20, 40));                 // table from 20, header rows 20 to 40
+        var cuts = DocxPdfRenderer.Paginate(g, _ => 0, _ => 100);
+        Assert.Equal((0d, 100d), cuts[0]);
+        Assert.Equal((100d, 180d), cuts[1]);              // 100 minus the 20 pt header
+        Assert.Equal(DocxPdfRenderer.RepeatAt(g, 100, 100), (20d, 400d, 20d, 40d));
+        Assert.Null(DocxPdfRenderer.RepeatAt(g, 30, 100));     // still inside the header itself
+        Assert.Null(DocxPdfRenderer.RepeatAt(g, 100, 30));     // header taller than half the page: not repeated
+    }
+
+    private static Table HeaderTable(int rows, Func<int, OpenXmlElement[]>? cell = null, bool borders = false)
+    {
+        var props = new TableProperties(new TableWidth { Width = "5000", Type = TableWidthUnitValues.Dxa });
+        if (borders) props.Append(new TableBorders(new TopBorder { Val = BorderValues.Single, Size = 4 }, new BottomBorder { Val = BorderValues.Single, Size = 4 },
+            new InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 }));
+        var t = new Table(props, new TableGrid(new GridColumn { Width = "5000" }));
+        t.Append(new TableRow(new TableRowProperties(new TableHeader()), new TableCell(new Paragraph(new Run(new Text("Kopf"))))));
+        for (int i = 0; i < rows; i++)
+            t.Append(new TableRow(new TableCell(cell?.Invoke(i) ?? new OpenXmlElement[] { new Paragraph(new Run(new Text($"Zeile {i};"))) })));
+        return t;
+    }
+
+    private static Galley LayoutOf(byte[] docx)
+    {
+        using var wd = WordprocessingDocument.Open(new MemoryStream(docx), false);
+        var model = DocxModel.Read(wd);
+        return new DocxLayout(model.DefaultTab, model.CompatibilityMode).Layout(model.Body, model.MarginLeft, model.PageWidth - model.MarginLeft - model.MarginRight);
+    }
+
+    [Fact]
+    public void TheRepeatedHeaderCarriesNoTextOfTheFirstBodyRow()
+    {
+        var pages = PageText(Document(body => body.Append(HeaderTable(150))));
+        Assert.True(pages.Count >= 2);
+        Assert.StartsWith("Kopf", pages[1]);
+        Assert.DoesNotContain("Zeile 0;", pages[1]);
+        int firstOnPage2 = int.Parse(pages[1]["KopfZeile ".Length..pages[1].IndexOf(';')]);
+        Assert.Contains($"Zeile {firstOnPage2 - 1};", pages[0]);   // nothing skipped, nothing doubled
+    }
+
+    [Fact]
+    public void TheRepeatedHeaderKeepsItsOwnBordersOnly()
+    {
+        var g = LayoutOf(Document(body => body.Append(HeaderTable(150, borders: true))));
+        var r = Assert.Single(g.Repeats);
+        var horizontal = g.Lines.Where(l => Math.Abs(l.Top - l.Bottom) < 0.01).ToList();
+        Assert.Contains(horizontal, l => Math.Abs(l.Top - r.HeaderTop) < 0.01 && DocxPdfRenderer.InBand(l, r.HeaderTop, r.HeaderBottom));
+        Assert.Contains(horizontal, l => Math.Abs(l.Top - r.HeaderBottom) < 0.01 && DocxPdfRenderer.InBand(l, r.HeaderTop, r.HeaderBottom));
+        Assert.False(DocxPdfRenderer.InBand(new LineItem(0, r.HeaderBottom, 0, r.HeaderBottom + 20, 1, PdfSharp.Drawing.XColors.Black, "single"),
+            r.HeaderTop, r.HeaderBottom));   // a vertical border of the first body row
+    }
+
+    [Fact]
+    public void AFirstRowTallerThanAPageIsStillCutBetweenLines()
+    {
+        var g = LayoutOf(Document(body => body.Append(HeaderTable(3, i => i == 0
+            ? Enumerable.Range(0, 120).Select(n => (OpenXmlElement)new Paragraph(new Run(new Text($"Absatz {n}")))).ToArray()
+            : new OpenXmlElement[] { new Paragraph(new Run(new Text($"Zeile {i};"))) }))));
+        var cuts = DocxPdfRenderer.Paginate(g, _ => 0, _ => 700);
+        Assert.True(cuts.Count >= 2);
+        var lines = g.Content.OfType<TextItem>().ToList();
+        foreach (var (_, to) in cuts.Take(cuts.Count - 1))
+            Assert.DoesNotContain(lines, t => t.Top < to - 0.01 && t.Bottom > to + 0.01);
+    }
+
+    [Fact]
+    public void AHeaderTallerThanHalfAPageIsNotRepeatedAndRendersWithoutError()
+    {
+        var bytes = Document(body =>
+        {
+            var t = HeaderTable(150);
+            var header = t.Elements<TableRow>().First();
+            header.TableRowProperties!.Append(new TableRowHeight { Val = 9000U, HeightType = HeightRuleValues.Exact });
+            body.Append(t);
+        });
+        var result = Render(bytes);
+        Assert.True(result.Pages >= 2);
+        var pages = PageText(bytes);
+        Assert.False(pages[1].StartsWith("Kopf"));
+    }
+
+    [Fact]
+    public void HeaderRowsOfANestedTableAreNotRepeated()
+    {
+        var g = LayoutOf(Document(body => body.Append(new Table(
+            new TableProperties(new TableWidth { Width = "6000", Type = TableWidthUnitValues.Dxa }), new TableGrid(new GridColumn { Width = "6000" }),
+            new TableRow(new TableCell(HeaderTable(150), new Paragraph()))))));
+        Assert.Empty(g.Repeats);
+    }
+
+    [Fact]
+    public void ATableWithoutHeaderRowsRepeatsNothing()
+    {
+        var bytes = Document(body =>
+        {
+            var t = new Table(new TableProperties(new TableWidth { Width = "5000", Type = TableWidthUnitValues.Dxa }), new TableGrid(new GridColumn { Width = "5000" }));
+            for (int i = 0; i < 120; i++) t.Append(new TableRow(new TableCell(new Paragraph(new Run(new Text($"Zeile {i}"))))));
+            body.Append(t);
+        });
+        var pages = PageText(bytes);
+        Assert.True(pages.Count >= 2);
+        Assert.StartsWith("Zeile ", pages[1]);
+        Assert.DoesNotContain("Zeile 0Zeile", pages[1]);
+    }
+
+    [Fact]
+    public void TemplatePositionRowsDoNotSplitAcrossPages()
+    {
+        using var doc = WordprocessingDocument.Open(new MemoryStream(WordTestDocuments.Build(WordTestDocuments.Filled())), false);
+        var positions = doc.MainDocumentPart!.Document.Descendants<Table>().Single(t => t.InnerText.Contains("Einzelpreis"));
+        var rows = positions.Descendants<TableRow>().Where(r => r.Descendants<SdtAlias>().Any(a => a.Val == "BT-153 Bezeichnung")).ToList();
+        Assert.NotEmpty(rows);
+        Assert.All(rows, r => Assert.NotNull(r.TableRowProperties?.GetFirstChild<CantSplit>()));
+    }
+
+    [Fact]
+    public void AmountsInTheMillionsAndTheLongestTotalLabelStayOnOneLine()
+    {
+        var c = WordTestDocuments.Filled();
+        c.Lines[0]["BT-146"] = "12.345.678,90";
+        c.Lines[0]["BT-131"] = "12.345.678,90";
+        c.Fields["BT-109"] = "10.607.228,15";
+        c.Fields["BT-112"] = "12.622.601,50";
+        c.Fields["BT-113"] = "10.296.718,17";
+        c.Fields["BT-115"] = "2.325.883,33";
+        using var wd = WordprocessingDocument.Open(new MemoryStream(WordTestDocuments.Build(c)), false);
+        var model = DocxModel.Read(wd);
+        var g = new DocxLayout(model.DefaultTab, model.CompatibilityMode).Layout(model.Body, model.MarginLeft, model.PageWidth - model.MarginLeft - model.MarginRight);
+        var lines = g.Content.OfType<TextItem>().Select(t => t.Text.Trim()).ToList();
+        Assert.Equal(2, lines.Count(t => t == "12.345.678,90"));
+        Assert.Contains("10.607.228,15 EUR", lines);
+        Assert.Contains("10.296.718,17 EUR", lines);
+        Assert.Contains("abzüglich geleistete Zahlungen", lines);
+    }
+
     [Fact]
     public void HardPageBreakStartsANewPage()
     {

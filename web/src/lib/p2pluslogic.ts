@@ -42,6 +42,8 @@ export type InvoiceView = {
   contact: Contact;
   positions: PrintedPosition[];
   orderKey: string;
+  correctedInvoiceNo?: string;
+  correctedInvoiceDate?: string | null;
   orderPositions: PrintedPosition[];
 };
 

@@ -20,25 +20,25 @@ public sealed class P2PlusEditorTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { /* best effort */ }
     }
 
-    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m) => P2PlusRow.Of(
+    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null) => P2PlusRow.Of(
         ("RECHNUNG", no + "   "), ("AOWERK", "12"), ("AOZIELGRP", "C"), ("AOPRODGRP", ""), ("ART", art),
-        ("DATUM", new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
+        ("DATUM", date ?? new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
         ("RECHNUNGADR", ""), ("ADRESSE", "K100"), ("AUFTRAG", "M-2025-AB-10001"), ("IHREBESTELLUNG", "PO 7"),
         ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", null), ("FIRMA", "F1"),
         ("NETTOERLOES", 100m), ("USTPREIS", 19m), ("BRUTTO", gross), ("AOBETREFF", "Line one\r\n  Line   two\r\n\r\n"),
-        ("VERTRETER", "V1"), ("PERSONAL", "S1"));
+        ("VERTRETER", "V1"), ("PERSONAL", "S1"), ("AOURRECHNUNG", original));
 
     private static P2PlusRow Position(int pos, decimal total, string article = "ART1", string reference = "", decimal rate = 19m) => P2PlusRow.Of(
         ("POSITION", pos), ("NAME", $" Item  {pos} "), ("MENGE", 1m), ("VKME", "Stück"), ("STKERLOES", total), ("ERLOES", total),
         ("UST", rate), ("USTPREIS", Math.Round(total * rate / 100m, 2)), ("ARTIKEL", article), ("TEXT", reference));
 
     private static P2PlusInvoiceRecord Record(P2PlusRow? invoice = null, IReadOnlyList<P2PlusRow>? positions = null,
-        Dictionary<string, P2PlusRow>? referenced = null, DateTime? accepted = null) => new()
+        Dictionary<string, P2PlusRow>? referenced = null, DateTime? accepted = null, P2PlusRow? billTo = null) => new()
     {
         Invoice = invoice ?? Invoice(),
         Positions = positions ?? [Position(2, 40m), Position(1, 60m)],
         Order = P2PlusRow.Of(("AUFTRAG", "M-2025-AB-10001"), ("AOWERK", "1"), ("AOZIELGRP", "1C"), ("AOPRODGRP", "M")),
-        BillTo = P2PlusRow.Of(("ADRESSE", "K100"), ("FIRMA", "F1"), ("FIRMA1", "Example GmbH "), ("FIRMA2", ""), ("ANREDE", "Herr"),
+        BillTo = billTo ?? P2PlusRow.Of(("ADRESSE", "K100"), ("FIRMA", "F1"), ("FIRMA1", "Example GmbH "), ("FIRMA2", ""), ("ANREDE", "Herr"),
             ("VORNAME", "Max"), ("NACHNAME", "Muster"), ("FIRMA3", "Bau"), ("STRASSE", "Weg 1"), ("AOINDZONE", ""), ("LAND", "D"),
             ("PLZ", "12345"), ("ORT", "Stadt")),
         Company = P2PlusRow.Of(("FIRMA", "F1"), ("DEBITORKONTO", "30001")),
@@ -478,6 +478,162 @@ public sealed class P2PlusEditorTests : IDisposable
     [InlineData("m²", "MTK")]
     [InlineData("Satz", "C62")]
     public void UnitsBecomeUneceCodes(string unit, string code) => Assert.Equal(code, EInvoiceExport.UnitCode(unit));
+
+    // ── Buyer name (design 2026-12-06-p2plus-buyer-name-and-row-alignment.md, N1 to N6) ──────────
+
+    private static P2PlusRow BillTo(string firma1, string firma2, string firma3 = "") => P2PlusRow.Of(("ADRESSE", "K200"), ("FIRMA", "F1"),
+        ("FIRMA1", firma1), ("FIRMA2", firma2), ("ANREDE", ""), ("FIRMA3", firma3), ("STRASSE", "Weg 1"), ("AOINDZONE", ""),
+        ("LAND", "D"), ("PLZ", "12345"), ("ORT", "Stadt"));
+
+    private static (InvoiceView Printed, ReworkDraft Draft) WithBuyer(P2PlusRow billTo)
+    {
+        var printed = P2PlusInvoiceMapper.Map(Record(billTo: billTo));
+        return (printed, ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(StringComparer.OrdinalIgnoreCase)));
+    }
+
+    private static string BuyerName(InvoiceView printed, ReworkDraft draft)
+        => EInvoiceExport.Content(Ready(draft), printed, Seller, EInvoiceExport.XRechnung).Fields["BT-44"];
+
+    [Theory]
+    [InlineData("Musteramt für", "Liegenschaftsverwaltung", "", "Musteramt für Liegenschaftsverwaltung")]
+    [InlineData("Example GmbH", "", "", "Example GmbH")]
+    [InlineData("Beispielbetrieb Land", "Rechnungsstelle", "", "Beispielbetrieb Land Rechnungsstelle")]
+    [InlineData("Musteramt für", "Liegenschaftsverwaltung", "Vergabestelle", "Musteramt für Liegenschaftsverwaltung")]
+    public void TheBuyerNameJoinsBothP2PlusNameLines(string firma1, string firma2, string firma3, string expected)
+    {
+        var (printed, draft) = WithBuyer(BillTo(firma1, firma2, firma3));
+        Assert.Equal(expected, printed.BuyerAddress.Name);
+        Assert.Equal(expected, BuyerName(printed, draft));
+    }
+
+    [Fact]
+    public void TheListSearchesAndShowsBothNameLines()
+    {
+        Assert.Contains("A.FIRMA2 LIKE @like", P2PlusReader.SearchSql);
+        Assert.Contains("A.FIRMA1, A.FIRMA2", P2PlusReader.SearchSql);
+        Assert.Equal("Musteramt für Liegenschaftsverwaltung", P2PlusInvoiceMapper.BuyerName(BillTo("Musteramt für", "Liegenschaftsverwaltung")));
+    }
+
+    [Fact]
+    public void TheClerksNameLinesWinInTheBuyerName()
+    {
+        var (printed, draft) = WithBuyer(BillTo("Musteramt für", "Liegenschaftsverwaltung"));
+        draft.Recipient[0] = "MLV";
+        draft.Recipient[1] = "Abteilung Nord";
+        Assert.Equal("MLV Abteilung Nord", BuyerName(printed, draft));
+    }
+
+    [Fact]
+    public void WithoutRecipientLinesTheBuyerNameComesFromP2Plus()
+    {
+        var (printed, draft) = WithBuyer(BillTo("Musteramt für", "Liegenschaftsverwaltung"));
+        draft.Recipient.Clear();
+        Assert.Equal("Musteramt für Liegenschaftsverwaltung", BuyerName(printed, draft));
+    }
+
+    // ── Corrected invoice (design 2026-12-06-p2plus-corrected-invoice-reference.md, C1 to C4) ─────
+
+    private static (InvoiceView Printed, ReworkDraft Draft) Correction(string art, string? original, P2PlusRow? corrected)
+    {
+        var record = Record(Invoice(art: art, original: original ?? ""));
+        record = new P2PlusInvoiceRecord
+        {
+            Invoice = record.Invoice, Positions = record.Positions, Order = record.Order, BillTo = record.BillTo, Company = record.Company,
+            Representative = record.Representative, RepresentativeAddress = record.RepresentativeAddress, ContactAddress = record.ContactAddress,
+            Project = record.Project, SerialNumbers = record.SerialNumbers, CorrectedInvoice = corrected,
+        };
+        var printed = P2PlusInvoiceMapper.Map(record);
+        return (printed, ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(StringComparer.OrdinalIgnoreCase)));
+    }
+
+    private static IReadOnlyDictionary<string, string> Fields(InvoiceView printed, ReworkDraft draft)
+        => EInvoiceExport.Content(Ready(draft), printed, Seller, EInvoiceExport.XRechnung).Fields;
+
+    [Fact]
+    public void ACorrectionNamesThePrintedNumberAndDateOfTheInvoiceItCorrects()
+    {
+        var (printed, draft) = Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)));
+        Assert.Equal(P2PlusInvoiceMapper.NumberPrinted(Invoice("M-2026-AR-21000", art: "R")), printed.CorrectedInvoiceNo);
+        Assert.Equal(new DateOnly(2026, 6, 12), printed.CorrectedInvoiceDate);
+        var f = Fields(printed, draft);
+        Assert.Equal("384", f["BT-3"]);
+        Assert.Equal(printed.CorrectedInvoiceNo, f["BT-25"]);
+        Assert.Equal(printed.CorrectedInvoiceDate!.Value.ToString("yyyy-MM-dd"), f["BT-26"]);
+    }
+
+    [Fact]
+    public void TheCorrectedInvoiceReachesTheXRechnung()
+    {
+        var (printed, draft) = Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)));
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.XRechnung);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        var xml = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(r.File!));
+        System.Xml.Linq.XNamespace ram = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100";
+        var reference = Assert.Single(xml.Descendants(ram + "InvoiceReferencedDocument"));
+        Assert.Equal(printed.CorrectedInvoiceNo, reference.Element(ram + "IssuerAssignedID")?.Value);
+        Assert.Contains("20260612", reference.ToString());
+    }
+
+    [Fact]
+    public void TheBlankWordTemplateHasNoCorrectionRow()
+    {
+        using var ms = new MemoryStream();
+        Balsoft.Hive.BDC.Documents.Word.WordTemplateBuilder.Write(ms);
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
+        Assert.DoesNotContain("Korrektur zu Rechnung", doc.MainDocumentPart!.Document.InnerText);
+    }
+
+    [Fact]
+    public void TheReferenceBlockGivesLeitwegIdAndAddressTheRoomOfTwentyCharacters()
+    {
+        using var ms = new MemoryStream();
+        Balsoft.Hive.BDC.Documents.Word.WordTemplateBuilder.Write(ms);
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
+        var grid = doc.MainDocumentPart!.Document.Descendants<DocumentFormat.OpenXml.Wordprocessing.Table>()
+            .Single(t => t.InnerText.Contains("E-Rechnungsadresse"))
+            .GetFirstChild<DocumentFormat.OpenXml.Wordprocessing.TableGrid>()!
+            .Elements<DocumentFormat.OpenXml.Wordprocessing.GridColumn>().Select(c => int.Parse(c.Width!.Value!)).ToList();
+        Assert.Equal(9500, grid.Sum());
+        Assert.True(grid[1] >= 2900, $"left value column {grid[1]} twips: a 20-character Leitweg-ID wraps mid-word below 2900");
+        Assert.True(grid[0] >= 2650, $"left label column {grid[0]} twips: 'Leitweg-ID / Ihre Referenz:' wraps below 2650");
+
+        var contact = doc.MainDocumentPart!.Document.Descendants<DocumentFormat.OpenXml.Wordprocessing.Table>()
+            .First(t => t.InnerText.Contains("Ansprechpartner"))
+            .GetFirstChild<DocumentFormat.OpenXml.Wordprocessing.TableGrid>()!
+            .Elements<DocumentFormat.OpenXml.Wordprocessing.GridColumn>().Select(c => int.Parse(c.Width!.Value!)).ToList();
+        Assert.Equal(9500, contact.Sum());
+        Assert.True(contact[1] - 1700 >= 3000, $"contact value room {contact[1] - 1700} twips: a 28-character mail address wraps below 3000");
+    }
+
+    [Fact]
+    public void AnOriginalInvoiceMissingInP2PlusKeepsItsNumberWithoutDate()
+    {
+        var (printed, draft) = Correction("G", "M-2026-AR-99999", null);
+        var f = Fields(printed, draft);
+        Assert.Equal("M-2026-AR-99999", f["BT-25"]);
+        Assert.False(f.ContainsKey("BT-26"));
+    }
+
+    [Fact]
+    public void WithoutAnOriginalInvoiceThereIsNoPrecedingReference()
+    {
+        var (printed, draft) = Correction("G", null, null);
+        Assert.Equal("", printed.CorrectedInvoiceNo);
+        Assert.False(Fields(printed, draft).ContainsKey("BT-25"));
+    }
+
+    [Fact]
+    public void AnOrdinaryInvoiceWithAnOriginalAlsoNamesIt()
+    {
+        var (printed, draft) = Correction("R", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R"));
+        var f = Fields(printed, draft);
+        Assert.Equal("380", f["BT-3"]);
+        Assert.Equal(printed.CorrectedInvoiceNo, f["BT-25"]);
+    }
+
+    [Fact]
+    public void TheReaderLoadsTheOriginalInvoiceWithTheInvoiceStatement()
+        => Assert.Contains(P2PlusReader.InvoiceSql, P2PlusReader.Statements);
 
     [Fact]
     public void DeductionsBecomeThePaidAmountAndTheNote()

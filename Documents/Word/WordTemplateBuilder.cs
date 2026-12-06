@@ -85,29 +85,33 @@ public static class WordTemplateBuilder
 
         var body = new Body();
         body.Append(
-            Table(new[] { 5200, 4300 },
-                Row(Cell(5200,
+            Table(new[] { AddressColumn, ContactColumn },
+                Row(Cell(AddressColumn,
                         Para(Small(Seller("BT-27") + " · " + Seller("BT-35") + " · " + Seller("BT-38") + " " + Seller("BT-37"))),
                         Para(),
                         Para(Field("BT-44", "BT-44 Käufer Name", V("BT-44"))),
                         Para(Field("BT-50", "BT-50 Käufer Straße", V("BT-50"))),
                         Para(Field("BT-53", "BT-53 Käufer PLZ", V("BT-53")), Plain(" "), Field("BT-52", "BT-52 Käufer Ort", V("BT-52"))),
                         Para(Field("BT-55", "BT-55 Käufer Land", V("BT-55").Length > 0 ? V("BT-55") : "DE"))),
-                    Cell(4300,
+                    Cell(ContactColumn,
                         Info("Datum:", Date("BT-2", "BT-2 Rechnungsdatum", V("BT-2"))),
                         Info("Projekt:", Field("BT-11", "BT-11 Projektnummer", V("BT-11"))),
                         Info("Ansprechpartner:", Field("BT-41", "BT-41 Ansprechpartner", Seller("BT-41"))),
                         Info("Telefon:", Field("BT-42", "BT-42 Telefon", Seller("BT-42"))),
                         Info("E-Mail:", Field("BT-43", "BT-43 E-Mail", Seller("BT-43")))))),
             Para(),
-            Table(new[] { 2600, 2150, 2600, 2150 },
-                Row(InfoCell("Leitweg-ID / Ihre Referenz:", 2600), ValueCell(Field("BT-10", "BT-10 Käuferreferenz", V("BT-10")), 2150),
-                    InfoCell("Bestellnummer:", 2600), ValueCell(Field("BT-13", "BT-13 Bestellnummer", V("BT-13")), 2150)),
-                Row(InfoCell("Leistungszeitraum von:", 2600), ValueCell(Date("BT-73", "BT-73 Leistungszeitraum von", V("BT-73")), 2150),
-                    InfoCell("bis:", 2600), ValueCell(Date("BT-74", "BT-74 Leistungszeitraum bis", V("BT-74")), 2150)),
-                Row(InfoCell("E-Rechnungsadresse:", 2600), ValueCell(Field("BT-49", "BT-49 E-Rechnungsadresse Käufer", V("BT-49")), 2150),
-                    InfoCell("E-Rechnung:", 2600), ValueCell(Drop(WordInvoiceReader.FormatTag, "E-Rechnung Format", Formats,
-                        V(WordInvoiceReader.FormatTag).Length > 0 ? V(WordInvoiceReader.FormatTag) : "xrechnung"), 2150))),
+            Table(new[] { InfoLabelLeft, InfoValueLeft, InfoLabelRight, InfoValueRight }, new OpenXmlElement?[] {
+                Row(InfoCell("Leitweg-ID / Ihre Referenz:", InfoLabelLeft), ValueCell(Field("BT-10", "BT-10 Käuferreferenz", V("BT-10")), InfoValueLeft),
+                    InfoCell("Bestellnummer:", InfoLabelRight), ValueCell(Field("BT-13", "BT-13 Bestellnummer", V("BT-13")), InfoValueRight)),
+                V("BT-25").Length == 0 ? null
+                    : Row(InfoCell("Korrektur zu Rechnung:", InfoLabelLeft), ValueCell(Field("BT-25", "BT-25 Vorausgegangene Rechnung", V("BT-25")), InfoValueLeft),
+                        InfoCell("vom:", InfoLabelRight), ValueCell(Date("BT-26", "BT-26 Datum der vorausgegangenen Rechnung", V("BT-26")), InfoValueRight)),
+                Row(InfoCell("Leistungszeitraum von:", InfoLabelLeft), ValueCell(Date("BT-73", "BT-73 Leistungszeitraum von", V("BT-73")), InfoValueLeft),
+                    InfoCell("bis:", InfoLabelRight), ValueCell(Date("BT-74", "BT-74 Leistungszeitraum bis", V("BT-74")), InfoValueRight)),
+                Row(InfoCell("E-Rechnungsadresse:", InfoLabelLeft), ValueCell(Field("BT-49", "BT-49 E-Rechnungsadresse Käufer", V("BT-49")), InfoValueLeft),
+                    InfoCell("E-Rechnung:", InfoLabelRight), ValueCell(Drop(WordInvoiceReader.FormatTag, "E-Rechnung Format", Formats,
+                        V(WordInvoiceReader.FormatTag).Length > 0 ? V(WordInvoiceReader.FormatTag) : "xrechnung"), InfoValueRight)),
+            }.OfType<OpenXmlElement>().ToArray()),
             Para(),
             BlockField("BT-22", "BT-22 Bemerkung", V("BT-22")),
             Para(),
@@ -145,7 +149,7 @@ public static class WordTemplateBuilder
 
     private static Table LinesTable(WordInvoiceContent content)
     {
-        int[] w = { 700, 3900, 900, 1000, 1200, 700, 1100 };
+        int[] w = LineColumns;
         var table = Table(w,
             Row(true, Head("Pos.", w[0]), Head("Bezeichnung", w[1]), Head("Menge", w[2], right: true), Head("Einheit", w[3]),
                 Head("Einzelpreis", w[4], right: true), Head("USt %", w[5], right: true), Head("Gesamt", w[6], right: true)));
@@ -170,6 +174,7 @@ public static class WordTemplateBuilder
                 ValueCell(Field("BT-146", "BT-146 Einzelpreis", L("BT-146")), w[4], right: true),
                 ValueCell(Field("BT-152", "BT-152 USt-Satz", L("BT-152")), w[5], right: true),
                 ValueCell(Field("BT-131", "BT-131 Positionsbetrag", L("BT-131")), w[6], right: true));
+            row.PrependChild(new TableRowProperties(new CantSplit()));
             section.GetFirstChild<SdtContentRow>()!.Append(new SdtRow(
                 new SdtProperties(new SdtId { Val = NextId() }, new W15.SdtRepeatedSectionItem()),
                 new SdtContentRow(row)));
@@ -184,7 +189,7 @@ public static class WordTemplateBuilder
     /// </summary>
     private static Table Totals(Func<string, string> v)
     {
-        var table = Table(new[] { 5400, 2300, 1800 },
+        var table = Table(TotalColumns,
             TotalRow("Nettobetrag", Field("BT-109", "BT-109 Nettobetrag", v("BT-109")), Plain(" EUR"), bold: true),
             TotalRow(null, Field("BT-110", "BT-110 Umsatzsteuer", v("BT-110")), Plain(" EUR"), vatLabel: v("BT-119")),
             TotalRow("Gesamtbetrag", Field("BT-112", "BT-112 Gesamtbetrag", v("BT-112")), Plain(" "),
@@ -203,13 +208,13 @@ public static class WordTemplateBuilder
         var labelPara = label is not null
             ? Para(bold ? Bold(label) : Plain(label))
             : Para(Plain("USt. "), Field("BT-119", "BT-119 USt-Satz", vatLabel ?? "19"), Plain(" %"));
-        var valueCell = new TableCell(Width(1800), Para(JustificationValues.Right, amount, suffix));
+        var valueCell = new TableCell(Width(TotalColumns[2]), Para(JustificationValues.Right, amount, suffix));
         if (currency is not null) valueCell.GetFirstChild<Paragraph>()!.Append(currency);
         if (topBorder)
             valueCell.TableCellProperties!.Append(new TableCellBorders(
                 new TopBorder { Val = BorderValues.Single, Size = 6, Color = "000000" },
                 new BottomBorder { Val = BorderValues.Double, Size = 4, Color = "000000" }));
-        return Row(new TableCell(Width(5400), Para()), new TableCell(Width(2300), labelPara), valueCell);
+        return Row(new TableCell(Width(TotalColumns[0]), Para()), new TableCell(Width(TotalColumns[1]), labelPara), valueCell);
     }
 
     // ── content controls ────────────────────────────────────────────────────
@@ -292,8 +297,20 @@ public static class WordTemplateBuilder
         return p;
     }
 
+    // Positions: unit price and total hold "12.345.678,90"; totals hold that amount with " EUR" and the longest label
+    // "abzüglich geleistete Zahlungen" on one line.
+    internal static readonly int[] LineColumns = { 600, 3200, 900, 900, 1600, 700, 1600 };
+    internal static readonly int[] TotalColumns = { 3700, 3300, 2500 };
+
+    // Address and contact block: the contact column holds a full mail address after its 1700 twips label tab.
+    internal const int AddressColumn = 4700, ContactColumn = 4800;
+
+    // Reference block under the address: the left values carry Leitweg-IDs and e-invoice addresses, so they get the room.
+    internal const int InfoLabelLeft = 2650, InfoValueLeft = 2900, InfoLabelRight = 1650, InfoValueRight = 2300;
+
     private static Paragraph Info(string label, OpenXmlElement value)
-        => new(new ParagraphProperties(new Tabs(new TabStop { Val = TabStopValues.Left, Position = 1700 })),
+        => new(new ParagraphProperties(new Tabs(new TabStop { Val = TabStopValues.Left, Position = 1700 }),
+                new Indentation { Left = "1700", Hanging = "1700" }),
             TextRun(label), new Run(new TabChar()), value);
 
     private static Table Table(int[] widths, params OpenXmlElement[] rows)

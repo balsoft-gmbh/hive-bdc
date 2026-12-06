@@ -87,7 +87,14 @@ the reasons are listed above the tabs.
 - VAT is computed per rate from the line amounts, as EN 16931 requires; it can differ by a cent from the VAT P2Plus
   stored line by line.
 - Type code: correction 384, an invoice that deducts earlier ones 877, prepayment 875, otherwise 380.
+- Corrected invoice (BT-25, BT-26): P2Plus names the original invoice in `AOURRECHNUNG`. Its printed number and
+  date go into the e-invoice and the PDF prints them as "Korrektur zu Rechnung ... vom ..." (XRechnung BR-DE-26 wants
+  this on every 384). When P2Plus does not have that invoice, its number is used without a date. The editor shows it
+  as "Corrects" in the header.
 - Units: Stück H87, none LS (lump sum), others mapped where known, else C62.
+- Buyer name (BT-44): the recipient lines that hold the P2Plus name (FIRMA1 and FIRMA2, so one or two), joined with
+  a space; a clerk's edit of those lines wins. FIRMA2 is sometimes a department ("Rechnungsstelle"), which then
+  follows the name; FIRMA3 is not part of it. The address (BT-50, BT-52, BT-53, BT-55) comes from P2Plus.
 - Buyer reference (Leitweg-ID, BT-10), the buyer's e-invoice address (BT-49) and the payment due date (BT-9) are not
   in P2Plus; the clerk types them. XRechnung needs the first two.
 - The seller is not in P2Plus either. It comes from the settings, per plant (AOWERK) or `*` for all plants:

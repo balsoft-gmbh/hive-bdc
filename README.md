@@ -315,8 +315,8 @@ XML keeps the full totals and lowers only the amount due.
 
 **PDF.** A PDF with the same name next to the `.docx` is used as it is. Otherwise Hive BDC renders the document with
 its own renderer (PDFsharp): page size and margins, header and footer, paragraphs with tab stops and line spacing,
-tables including nested tables, merged cells, borders and shading, inline images, content controls, `PAGE` and
-`NUMPAGES`. Text boxes, shapes, floating images, text columns, lists and embedded objects are not drawn: such a
+tables including nested tables, merged cells, borders and shading, header rows repeated on every page a table
+continues on, rows that may not break across pages, inline images, content controls, `PAGE` and `NUMPAGES`. Text boxes, shapes, floating images, text columns, lists and embedded objects are not drawn: such a
 document goes to `error\` unless a PDF is saved with it. Fonts come from the server's font folder. Where Arial,
 Helvetica, Times New Roman, Times, Courier New, Courier, Calibri or Cambria is not installed (an Azure instance runs on
 Linux), Hive BDC uses the free font with the same character widths that it carries inside the service (Liberation

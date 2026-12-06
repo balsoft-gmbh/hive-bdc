@@ -75,6 +75,15 @@ public static class DocxPdfRenderer
 
             double top = BodyTop(i), bottom = BodyBottom(i);
             var (from, to) = cuts[i];
+            if (i > 0 && RepeatAt(body, from, bottom - top) is { } repeat)
+            {
+                double hh = repeat.HeaderBottom - repeat.HeaderTop;
+                var hs = gfx.Save();
+                gfx.IntersectClip(new XRect(0, top - 1, model.PageWidth, hh + 1.5));
+                Draw(gfx, body, 0, top - repeat.HeaderTop, repeat.HeaderTop, repeat.HeaderBottom, ctx, band: true);
+                gfx.Restore(hs);
+                top += hh;
+            }
             var state = gfx.Save();
             gfx.IntersectClip(new XRect(0, top - 1, model.PageWidth, bottom - top + 2));
             Draw(gfx, body, 0, top - from, from, to, ctx);
@@ -111,7 +120,9 @@ public static class DocxPdfRenderer
         double pos = 0;
         for (int page = 0; page < 1000; page++)
         {
-            double room = Math.Max(bottom(page) - top(page), 10);
+            double full = bottom(page) - top(page);
+            double repeated = page > 0 && RepeatAt(body, pos, full) is { } r ? r.HeaderBottom - r.HeaderTop : 0;
+            double room = Math.Max(full - repeated, 10);
             double limit = pos + room;
             double? hard = body.Breaks.Where(b => b > pos + Eps && b <= limit + Eps).Select(b => (double?)b).Min();
             double cut;
@@ -130,11 +141,30 @@ public static class DocxPdfRenderer
         return cuts;
     }
 
+    /// <summary>
+    /// The table with header rows that a page starting at <paramref name="y"/> continues; none when its header would
+    /// take more than half of the page's <paramref name="room"/> (Word then leaves the header out as well).
+    /// </summary>
+    internal static (double TableTop, double TableBottom, double HeaderTop, double HeaderBottom)? RepeatAt(Galley g, double y, double room)
+    {
+        foreach (var r in g.Repeats)
+            if (r.HeaderBottom <= y + Eps && y < r.TableBottom - Eps && r.HeaderBottom - r.HeaderTop <= room / 2) return r;
+        return null;
+    }
+
+    /// <summary>A border belongs to a repeated header band: horizontal ones on its edges too, vertical ones only inside.</summary>
+    internal static bool InBand(Item line, double from, double to)
+        => Math.Abs(line.Top - line.Bottom) < Eps
+            ? line.Top >= from - Eps && line.Top <= to + Eps
+            : line.Bottom > from + Eps && line.Top < to - Eps;
+
     private static bool IsSafe(Galley g, double y) => !g.Keep.Any(k => k.Top < y - Eps && k.Bottom > y + Eps);
 
-    private static void Draw(XGraphics gfx, Galley g, double dx, double dy, double from, double to, PageContext ctx)
+    /// <param name="band">A repeated header band: text and shading strictly inside [from, to); borders on its edges included.</param>
+    private static void Draw(XGraphics gfx, Galley g, double dx, double dy, double from, double to, PageContext ctx, bool band = false)
     {
         bool Visible(Item i) => i.Bottom > from + Eps && i.Top < to - Eps;
+        bool LineVisible(Item i) => band ? InBand(i, from, to) : Visible(i);
         bool Starts(Item i) => i.Top >= from - Eps && i.Top < to - Eps;
 
         foreach (var item in g.Back.Where(Visible).Cast<RectItem>())
@@ -185,7 +215,7 @@ public static class DocxPdfRenderer
             }
         }
 
-        foreach (var line in g.Lines.Where(Visible).Cast<LineItem>())
+        foreach (var line in g.Lines.Where(LineVisible).Cast<LineItem>())
         {
             var pen = new XPen(line.Color, line.Width)
             {

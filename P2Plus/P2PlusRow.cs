@@ -76,6 +76,9 @@ public sealed class P2PlusInvoiceRecord
     /// <summary>The positions of the invoice's order (AUFTRAGPOS), offered to the clerk as positions to add.</summary>
     public IReadOnlyList<P2PlusRow> OrderPositions { get; init; } = [];
 
+    /// <summary>The invoice this one corrects (AOURRECHNUNG); null when it has none or P2Plus does not have it.</summary>
+    public P2PlusRow? CorrectedInvoice { get; init; }
+
     /// <summary>The invoices that deduction lines of this invoice name, by invoice number (case-insensitive).</summary>
     public IReadOnlyDictionary<string, P2PlusRow> ReferencedInvoices { get; init; }
         = new Dictionary<string, P2PlusRow>(StringComparer.OrdinalIgnoreCase);

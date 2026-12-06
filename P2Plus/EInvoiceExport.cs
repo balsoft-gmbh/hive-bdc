@@ -48,12 +48,15 @@ public static class EInvoiceExport
         Set("BT-9", Iso(draft.DueDate));
         Set("BT-10", draft.BuyerReference);
         Set("BT-11", printed.ProjectNo);
+        Set("BT-25", printed.CorrectedInvoiceNo);
+        if (printed.CorrectedInvoiceNo.Length > 0) Set("BT-26", Iso(printed.CorrectedInvoiceDate));
         Set("BT-13", draft.YourOrder);
         Set("BT-49", draft.BuyerEInvoiceAddress);
         Set(WordInvoiceReader.FormatTag, format == Zugferd ? Zugferd : XRechnung);
 
         var a = printed.BuyerAddress;
-        Set("BT-44", draft.Recipient.FirstOrDefault(l => l.Trim().Length > 0) ?? a.Name);
+        var nameLines = draft.Recipient.Select(l => l.Trim()).Where(l => l.Length > 0).Take(a.NameLines).ToList();
+        Set("BT-44", nameLines.Count > 0 ? string.Join(" ", nameLines) : a.Name);
         Set("BT-50", a.Street);
         Set("BT-53", a.Postcode);
         Set("BT-52", a.City);
