@@ -39,9 +39,9 @@ public static class BankAccountSamples
         {
           "documentType": "SalesInvoice", "documentNumber": "RE-2026-0101", "eInvoiceType": "XRechnung", "invoiceTypeCode": "{{typeCode}}",
           "issueDate": "2026-11-19", "dueDate": "2026-12-19", "currency": "EUR", "vatRate": "19",
-          "buyerReference": "04011000-12345-34", "paymentReference": "RE-2026-0101",
+          "buyerReference": "04011000-12345-03", "paymentReference": "RE-2026-0101",
           "senderName": "Muster Lieferant GmbH", "senderStreet": "Musterweg 1", "senderPostcode": "50667", "senderCity": "Köln",
-          "senderCountry": "DE", "senderVatId": "DE123456789", "senderEmail": "rechnung@lieferant.example", "senderPhone": "+49 221 123456",
+          "senderCountry": "DE", "senderVatId": "DE123456788", "senderAdditionalLegalInformation": "Sitz Berlin, Amtsgericht Charlottenburg HRB 000000",  "senderEmail": "rechnung@lieferant.example", "senderPhone": "+49 221 123456",
           "recipientName": "Beispiel Kunde AG", "recipientStreet": "Beispielstr. 2", "recipientPostcode": "10115", "recipientCity": "Berlin",
           "recipientCountry": "DE", "recipientEmail": "eingang@kunde.example",
           {{(bank.Length == 0 ? "" : bank + ",")}}

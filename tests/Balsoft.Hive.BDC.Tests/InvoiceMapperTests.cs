@@ -149,7 +149,7 @@ public class InvoiceMapperTests
 
     // What the minimal fixture lacks for a clean XRechnung pre-flight (BR-DE-3/4/6/7/8/9/15, PEPPOL R010/R020).
     private const string XRechnungComplete = """
-        , "buyerReference": "04011000-12345-67", "senderStreet": "Weg 1", "senderPostcode": "10115", "senderCity": "Berlin",
+        , "buyerReference": "04011000-12345-03", "senderStreet": "Weg 1", "senderPostcode": "10115", "senderCity": "Berlin",
         "senderEmail": "rechnung@example.com", "senderPhone": "+49 30 000000", "recipientPostcode": "20095", "recipientCity": "Hamburg",
         "recipientEmail": "ap@example.com"
         """;
@@ -376,7 +376,7 @@ public class InvoiceMapperTests
         {
           "documentType": "SalesInvoice", "documentNumber": "2026000001", "eInvoiceType": "XRechnung",
           "issueDate": "2026-09-22", "dueDate": "2026-10-22", "currency": "EUR", "vatRate": "19",
-          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456789",
+          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456788",
           "recipientName": "Balsoft", "recipientCountry": "DE", "bankIban": "DE89370400440532013000",
           "lineItems": {{lines}}{{extraJson}}
         }

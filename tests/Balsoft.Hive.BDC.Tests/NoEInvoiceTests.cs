@@ -65,10 +65,10 @@ public sealed class NoEInvoiceTests : IDisposable
             "documentType": "SalesInvoice", "dataAreaId": "1000", "documentNumber": "2026000042", "invoiceNumber": "2026000042",
             "eInvoiceType": "{{eInvoiceType}}", "environment": "Dev", "invoiceTypeCode": "380",
             "issueDate": "2026-11-20", "dueDate": "2026-12-20", "currency": "EUR", "vatRate": "19.00",
-            "senderName": "Muster Lieferant GmbH", "senderCountry": "DE", "senderVatId": "DE123456789", "senderStreet": "Weg 1",
+            "senderName": "Muster Lieferant GmbH", "senderCountry": "DE", "senderVatId": "DE123456788", "senderStreet": "Weg 1",
             "senderPostcode": "10115", "senderCity": "Berlin", "senderPhone": "+49 30 000000",
             "recipientName": "Beispiel Kunde GmbH", "recipientCountry": "DE", "recipientPostcode": "20095", "recipientCity": "Hamburg",
-            "recipientStreet": "Hafenstr. 2", "customerNumber": "K-1000", "buyerReference": "04011000-12345-67", "bankIban": "DE89370400440532013000",
+            "recipientStreet": "Hafenstr. 2", "customerNumber": "K-1000", "buyerReference": "04011000-12345-03", "bankIban": "DE89370400440532013000",
             "netAmount": "105.00", "taxAmount": "19.95", "grossAmount": "124.95",
             "lineItems": [
               { "lineId": "1", "description": "Beratung", "quantity": "1.00", "unit": "piece", "unitPrice": "100.00", "vatRate": "19.00", "vatCategory": "S" },

@@ -104,7 +104,7 @@ public class En16931TermsTests
           "issueDate": "2026-11-25", "dueDate": "2027-03-25", "currency": "EUR", "vatRate": "0.00", "vatCategory": "K",
           "vatNote": "Steuerfreie innergem. Lieferung", "buyerReference": "4400000001", "reference": "4400000001",
           "senderName": "Muster Lieferant GmbH", "senderStreet": "Werkstr. 1\n", "senderPostcode": "10115", "senderCity": "Berlin",
-          "senderCountry": "DE", "senderVatId": "DE123456789", "senderEmail": "info@example.com", "senderPhone": "030 000",
+          "senderCountry": "DE", "senderVatId": "DE123456788", "senderEmail": "info@example.com", "senderPhone": "030 000",
           "senderContactName": "Muster, Erika", "senderContactEmail": "erika.muster@example.com",
           "recipientName": "Kunde Sp. z o.o.", "recipientStreet": "UL. PRZYKLADOWA 5", "recipientPostcode": "00-001",
           "recipientCity": "WARSZAWA", "recipientCountry": "PL", "recipientVatId": "PL1234567890", "recipientEmail": "ap@example.org",
@@ -169,11 +169,11 @@ public class En16931TermsTests
         {
           "documentType": "SalesInvoice", "eInvoiceType": "XRechnung", "invoiceNumber": "RE-2026-0001", "invoiceTypeCode": "380",
           "issueDate": "2026-11-20", "dueDate": "2026-12-20", "currency": "EUR", "vatRate": "19", "vatCategory": "S",
-          "buyerReference": "04011000-12345-67", "senderName": "Muster Lieferant GmbH", "senderStreet": "Weg 1",
-          "senderPostcode": "10115", "senderCity": "Berlin", "senderCountry": "DE", "senderVatId": "DE123456789",
+          "buyerReference": "04011000-12345-03", "senderName": "Muster Lieferant GmbH", "senderStreet": "Weg 1",
+          "senderPostcode": "10115", "senderCity": "Berlin", "senderCountry": "DE", "senderVatId": "DE123456788",
           "senderTaxId": "11/111/11111", "senderEmail": "rechnung@example.com", "senderPhone": "+49 30 000000", "senderId": "S-1",
           "recipientName": "Kunde AG", "recipientStreet": "Platz 2", "recipientPostcode": "20095", "recipientCity": "Hamburg",
-          "recipientCountry": "DE", "recipientVatId": "DE987654321", "recipientEmail": "ap@example.org", "recipientId": "K-1",
+          "recipientCountry": "DE", "recipientVatId": "DE987654328", "recipientEmail": "ap@example.org", "recipientId": "K-1",
           "bankIban": "DE89370400440532013000", "bankSwift": "COBADEFFXXX", "bankAccountHolder": "Muster Lieferant GmbH",
           "notes": "Allgemeiner Hinweis", "notesSubjectCode": "AAI",
           "invoiceNotes": [ { "text": "Zweiter Hinweis", "subjectCode": "SUR" } ],
@@ -518,7 +518,7 @@ public class En16931TermsTests
         {
           "documentType": "SalesInvoice", "documentNumber": "2026000001", "eInvoiceType": "XRechnung",
           "issueDate": "2026-09-22", "dueDate": "2026-10-22", "currency": "EUR", "vatRate": "19",
-          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456789",
+          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456788",
           "recipientName": "Kunde", "recipientCountry": "DE",
           "lineItems": [ { "description": "A", "quantity": "2", "unit": "piece", "unitPrice": "150.00"{{lineExtra}} } ]{{extra}}
         }

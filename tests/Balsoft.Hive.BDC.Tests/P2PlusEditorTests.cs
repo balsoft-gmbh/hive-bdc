@@ -451,7 +451,7 @@ public sealed class P2PlusEditorTests : IDisposable
     private static readonly Dictionary<string, string> Seller = new()
     {
         ["BT-27"] = "Beispiel Modulbau GmbH", ["BT-35"] = "Werkstraße 1", ["BT-38"] = "12345", ["BT-37"] = "Musterstadt",
-        ["BT-40"] = "DE", ["BT-31"] = "DE123456789", ["BT-32"] = "12/345/67890", ["BT-84"] = "DE02120300000000202051",
+        ["BT-40"] = "DE", ["BT-31"] = "DE123456788", ["BT-32"] = "12/345/67890", ["BT-84"] = "DE02120300000000202051",
         ["BT-86"] = "BYLADEM1001",
     };
 

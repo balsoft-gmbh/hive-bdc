@@ -523,10 +523,10 @@ public sealed class PdfCompressorTests : IDisposable
         {
           "documentType": "SalesInvoice", "dataAreaId": "1000", "documentNumber": "2026000001", "eInvoiceType": "ZUGFeRD",
           "issueDate": "2026-09-22", "dueDate": "2026-10-22", "currency": "EUR", "vatRate": "19",
-          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456789", "senderStreet": "Weg 1",
+          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456788", "senderStreet": "Weg 1",
           "senderPostcode": "10115", "senderCity": "Berlin", "senderEmail": "rechnung@example.com", "senderPhone": "+49 30 000000",
           "recipientName": "Balsoft", "recipientCountry": "DE", "recipientPostcode": "20095", "recipientCity": "Hamburg",
-          "recipientEmail": "ap@example.com", "buyerReference": "04011000-12345-67", "bankIban": "DE89370400440532013000",
+          "recipientEmail": "ap@example.com", "buyerReference": "04011000-12345-03", "bankIban": "DE89370400440532013000",
           "lineItems": [ { "description": "Beratung", "quantity": "2", "unit": "piece", "unitPrice": "150.00" } ]
         }
         """;

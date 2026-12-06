@@ -18,10 +18,10 @@ public sealed class MapperReviewTests
         {
           "documentType": "SalesInvoice", "documentNumber": "2026000001", "eInvoiceType": "XRechnung", "invoiceTypeCode": "{{typeCode}}",
           "issueDate": "2026-09-22", "dueDate": "2026-10-22", "currency": "EUR", "vatRate": "19",
-          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456789", "senderStreet": "Weg 1",
-          "senderPostcode": "10115", "senderCity": "Berlin", "senderPhone": "+49 30 000000", "senderEmail": "rechnung@example.com",
+          "senderName": "Muster Lieferant", "senderCountry": "DE", "senderVatId": "DE123456788", "senderStreet": "Weg 1",
+          "senderPostcode": "10115", "senderCity": "Berlin", "senderAdditionalLegalInformation": "Sitz Berlin, Amtsgericht Charlottenburg HRB 000000", "senderPhone": "+49 30 000000", "senderEmail": "rechnung@example.com",
           "recipientName": "Kunde", "recipientCountry": "{{buyerCountry}}", "recipientPostcode": "20095", "recipientCity": "Hamburg",
-          "recipientEmail": "ap@example.org", "buyerReference": "04011000-12345-67", "bankIban": "DE89370400440532013000",
+          "recipientEmail": "ap@example.org", "buyerReference": "04011000-12345-03", "bankIban": "DE89370400440532013000",
           "lineItems": [ { "description": "A", "quantity": "2", "unit": "piece", "unitPrice": "150.00"{{lineExtra}} } ]{{extra}}
         }
         """;
@@ -265,7 +265,7 @@ public sealed class MapperReviewTests
     [Fact]
     public void ALeitwegIdInReferenceIsNoPurchaseOrder()
     {
-        var doc = AxDocument.Parse(DocJson().Replace("\"buyerReference\": \"04011000-12345-67\",", "\"reference\": \"991-12345-67\","));
+        var doc = AxDocument.Parse(DocJson().Replace("\"buyerReference\": \"04011000-12345-03\",", "\"reference\": \"991-12345-67\","));
         var inv = InvoiceMapper.Map(doc);
         Assert.Equal("991-12345-67", inv.BuyerReference);
         Assert.Null(inv.PurchaseOrderReference);
