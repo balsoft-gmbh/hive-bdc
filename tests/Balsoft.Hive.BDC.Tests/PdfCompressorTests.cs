@@ -76,17 +76,21 @@ internal static class TestPdf
         return output.ToArray();
     }
 
-    /// <summary>One page drawing image /Im1 at each of the given sizes in points.</summary>
+    /// <summary>One page drawing image /Im1 at each of the given sizes in points, and "Rechnung" in Helvetica (not embedded).</summary>
     public static List<(string, byte[]?)> ImagePage(int width, int height, params double[] placedPoints)
+        => ImagePage(width, height, text: true, placedPoints);
+
+    /// <summary>Without text the page uses no font, so a hybrid built on it can pass PDF/A.</summary>
+    public static List<(string, byte[]?)> ImagePage(int width, int height, bool text, params double[] placedPoints)
     {
         var content = new StringBuilder();
         foreach (double size in placedPoints) content.Append($"q {size} 0 0 {size} 20 20 cm /Im1 Do Q\n");
-        content.Append("BT /F1 12 Tf 40 800 Td (Rechnung) Tj ET\n");
+        if (text) content.Append("BT /F1 12 Tf 40 800 Td (Rechnung) Tj ET\n");
         return new List<(string, byte[]?)>
         {
             ("<< /Type /Catalog /Pages 2 0 R >>", null),
             ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>", null),
-            ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>", null),
+            ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >>" + (text ? " /Font << /F1 6 0 R >>" : "") + " >> /Contents 4 0 R >>", null),
             ("<< /Filter /FlateDecode >>", Flate(Encoding.ASCII.GetBytes(content.ToString()))),
             ($"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode >>",
                 Flate(Rgb(width, height))),

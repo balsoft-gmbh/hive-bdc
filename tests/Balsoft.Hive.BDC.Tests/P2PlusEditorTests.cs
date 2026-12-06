@@ -628,6 +628,29 @@ public sealed class P2PlusEditorTests : IDisposable
     }
 
     [Fact]
+    public void WritesTheP2PlusPartOfTheReleaseCorpus()
+    {
+        if (EInvoiceCorpusTests.Folder is not { } folder) return;
+        Directory.CreateDirectory(folder);
+        var seller = new Dictionary<string, string>(Seller) { ["BT-31"] = "DE123456788", ["BT-30"] = "HRB 12345", ["BT-33"] = "Sitz Musterstadt, Geschäftsführer Max Muster" };
+        var cases = new[]
+        {
+            ("p2plus-invoice", WithBuyer(BillTo("Musteramt für", "Liegenschaftsverwaltung"))),
+            ("p2plus-correction", Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)))),
+        };
+        foreach (var (name, (printed, draft)) in cases)
+        {
+            Ready(draft).BuyerReference = "04011000-12345-03";
+            foreach (var (format, ext) in new[] { (EInvoiceExport.XRechnung, "xml"), (EInvoiceExport.Zugferd, "pdf") })
+            {
+                var r = EInvoiceExport.EInvoice(draft, printed, seller, format);
+                Assert.True(r.Ok, string.Join("\n", r.Problems));
+                File.WriteAllBytes(Path.Combine(folder, $"{name}_{format}.{ext}"), r.File!);
+            }
+        }
+    }
+
+    [Fact]
     public void TheBlankWordTemplateHasNoLegalLine()
     {
         using var ms = new MemoryStream();

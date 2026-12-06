@@ -826,7 +826,13 @@ and published from Balsoft's own build server, never from GitHub.
 - Every e-invoice runs through the library's pre-flight check (EN 16931 and XRechnung
   rules with their official ids, e.g. `[BR-DE-15]`, `[PEPPOL-EN16931-R010]`). Findings
   are logged as warnings and the document is still written, so a gap in the ERP data
-  is visible in the log without stopping delivery.
+  is visible in the log without stopping delivery. Since library 1.2.3 it also warns
+  where receivers' validators do beyond the rules: a VAT identifier with wrong check
+  digits (`HIVE-03`), a Leitweg-ID with wrong check digits (`HIVE-04`) and a seller
+  without register or legal details, BT-30 and BT-33 (`HIVE-05`).
+- Before every release the e-invoices the corpus writes (`EInvoiceCorpusTests`: the
+  AX fixtures under `tests/.../Parity`, the P2Plus editor) must pass the KoSIT validator
+  and Mustang, the engines receivers and public validation portals use.
 
 ### Pending input and delivery recovery
 

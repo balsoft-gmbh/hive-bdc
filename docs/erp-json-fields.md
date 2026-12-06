@@ -69,6 +69,11 @@ Without these keys the receiver's validator rejects the invoice, and the Hive BD
 | `deliveryCity`, `deliveryPostcode` | BT-77, BT-78 | only when a deliver-to address is sent, BR-DE-10, BR-DE-11 | optional |
 | `vatNote` | BT-120 | the exemption reason for VAT category E, AE, K, G or O; without it Hive BDC writes the category's default ("Exempt from VAT", "Reverse charge", "Intra-community supply", "Export outside the EU", "Not subject to VAT") | the same |
 
+Further pre-flight warnings that receivers' validators give as well: `HIVE-03` when `senderVatId` or `recipientVatId`
+fails its country's check digits, `HIVE-04` when `buyerReference` or a scheme 0204 `buyerElectronicAddress` has the
+shape of a Leitweg-ID but wrong check digits, `HIVE-05` when the export carries neither the seller's commercial
+register (BT-30) nor the legal information (BT-33, e.g. registered office, register court, managing directors).
+
 ## Core fields
 
 | Key | BT | Notes |
