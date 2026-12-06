@@ -102,8 +102,13 @@ the reasons are listed above the tabs.
 ```json
 { "HiveBDC": { "P2Plus": { "Sellers": { "*": {
   "BT-27": "Company GmbH", "BT-35": "Street 1", "BT-38": "12345", "BT-37": "City", "BT-40": "DE",
-  "BT-31": "DE123456789", "BT-32": "12/345/67890", "BT-84": "DE02120300000000202051", "BT-86": "BYLADEM1001" } } } } }
+  "BT-31": "DE123456789", "BT-32": "12/345/67890", "BT-84": "DE02120300000000202051", "BT-86": "BYLADEM1001",
+  "BT-30": "HRB 12345", "BT-33": "Sitz City, Amtsgericht City HRB 12345, Geschäftsführer Name" } } } } }
 ```
+
+  BT-30 (commercial register) and BT-33 (registered office, register court, managing directors) are optional for
+  the e-invoice but a GmbH has to print them (§ 35a GmbHG); when set, the PDF footer prints them and the e-invoice
+  carries them. Validators such as Valitool warn when both are missing.
 
   Without an entry the PDF says the seller is missing and no e-invoice is made. Contact (BT-41 to BT-43) is the
   clerk P2Plus names on the invoice unless the entry sets it.

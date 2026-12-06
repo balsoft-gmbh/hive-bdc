@@ -81,6 +81,13 @@ public static class WordTemplateBuilder
                     Cell(3100,
                         Para(Small("IBAN: "), Field("BT-84", "BT-84 IBAN", Seller("BT-84"), locked: true, size: 14)),
                         Para(Small("BIC: "), Field("BT-86", "BT-86 BIC", Seller("BT-86"), locked: true, size: 14))))));
+        if (V("BT-30").Length > 0 || V("BT-33").Length > 0)
+            footer.Footer.Append(Para(new OpenXmlElement?[] {
+                V("BT-30").Length == 0 ? null : Small("Handelsregister: "),
+                V("BT-30").Length == 0 ? null : Field("BT-30", "BT-30 Handelsregister", V("BT-30"), locked: true, size: 14),
+                V("BT-30").Length == 0 || V("BT-33").Length == 0 ? null : Small(" · "),
+                V("BT-33").Length == 0 ? null : Field("BT-33", "BT-33 Rechtliche Angaben", V("BT-33"), locked: true, size: 14),
+            }.OfType<OpenXmlElement>().ToArray()));
         string footerId = main.GetIdOfPart(footer);
 
         var body = new Body();

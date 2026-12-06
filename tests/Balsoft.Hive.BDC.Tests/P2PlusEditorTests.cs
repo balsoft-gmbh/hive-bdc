@@ -583,6 +583,59 @@ public sealed class P2PlusEditorTests : IDisposable
         Assert.DoesNotContain("Korrektur zu Rechnung", doc.MainDocumentPart!.Document.InnerText);
     }
 
+    // ── Seller legal details (design 2026-12-06-p2plus-seller-legal-details.md, S1 to S4) ───────
+
+    private static readonly System.Xml.Linq.XNamespace Ram = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100";
+
+    private static (System.Xml.Linq.XElement Seller, string Footer) SellerParty(Dictionary<string, string> seller)
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, seller, EInvoiceExport.XRechnung);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        var xml = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(r.File!));
+        using var ms = new MemoryStream();
+        Balsoft.Hive.BDC.Documents.Word.WordTemplateBuilder.Write(ms, EInvoiceExport.Content(Ready(draft), printed, seller, EInvoiceExport.XRechnung));
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
+        return (xml.Descendants(Ram + "SellerTradeParty").Single(), string.Concat(doc.MainDocumentPart!.FooterParts.Select(f => f.Footer.InnerText)));
+    }
+
+    [Fact]
+    public void TheSellersRegisterAndLegalDetailsReachTheEInvoiceAndTheFooter()
+    {
+        var seller = new Dictionary<string, string>(Seller) { ["BT-30"] = "HRB 12345", ["BT-33"] = "Sitz Musterstadt, Geschäftsführer Max Muster" };
+        var (party, footer) = SellerParty(seller);
+        Assert.Equal("HRB 12345", party.Element(Ram + "SpecifiedLegalOrganization")?.Element(Ram + "ID")?.Value);
+        Assert.Equal("Sitz Musterstadt, Geschäftsführer Max Muster", party.Element(Ram + "Description")?.Value);
+        Assert.Contains("Handelsregister: HRB 12345 · Sitz Musterstadt, Geschäftsführer Max Muster", footer);
+    }
+
+    [Fact]
+    public void WithoutLegalDetailsNothingIsAddedAndNoSampleIsPrinted()
+    {
+        var (party, footer) = SellerParty(Seller);
+        Assert.Null(party.Element(Ram + "SpecifiedLegalOrganization"));
+        Assert.Null(party.Element(Ram + "Description"));
+        Assert.DoesNotContain("Handelsregister", footer);
+    }
+
+    [Fact]
+    public void OnlyLegalDetailsLeaveOutTheRegisterLabel()
+    {
+        var (party, footer) = SellerParty(new Dictionary<string, string>(Seller) { ["BT-33"] = "Sitz Musterstadt" });
+        Assert.Equal("Sitz Musterstadt", party.Element(Ram + "Description")?.Value);
+        Assert.DoesNotContain("Handelsregister", footer);
+        Assert.Contains("Sitz Musterstadt", footer);
+    }
+
+    [Fact]
+    public void TheBlankWordTemplateHasNoLegalLine()
+    {
+        using var ms = new MemoryStream();
+        Balsoft.Hive.BDC.Documents.Word.WordTemplateBuilder.Write(ms);
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
+        Assert.DoesNotContain("Handelsregister", string.Concat(doc.MainDocumentPart!.FooterParts.Select(f => f.Footer.InnerText)));
+    }
+
     [Fact]
     public void TheReferenceBlockGivesLeitwegIdAndAddressTheRoomOfTwentyCharacters()
     {
