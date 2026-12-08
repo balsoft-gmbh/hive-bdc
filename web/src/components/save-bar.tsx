@@ -1,4 +1,5 @@
 "use client";
+import { clock as clockOf } from "@/lib/format";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CheckCircle2 } from "lucide-react";
@@ -103,7 +104,7 @@ export function drop() {
   emit();
 }
 
-const clock = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const clock = () => clockOf(new Date());
 
 /** The draft for a page: kept in step with GET /config, and the page renders again on every change. */
 export function useDraft() {

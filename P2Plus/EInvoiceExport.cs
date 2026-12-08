@@ -128,8 +128,9 @@ public static class EInvoiceExport
     }
 
     /// <summary>ZUGFeRD (PDF with the XML inside) or XRechnung (XML). Refused, with the reasons, when a check fails.</summary>
+    /// <param name="carrier">The PDF the ZUGFeRD XML goes into (the company's letterhead); null: Hive BDC's own layout.</param>
     public static ExportResult EInvoice(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format,
-        bool produce = true)
+        bool produce = true, Func<ExportResult>? carrier = null)
     {
         var problems = new List<string>();
         var warnings = new List<string>();
@@ -157,17 +158,29 @@ public static class EInvoiceExport
         if (format == XRechnung)
             return new ExportResult(EInvoiceGenerator.BuildCiiXml(invoice, profile), stem + ".xml", "application/xml", problems, warnings);
 
-        var rendered = Render(docx, printed);
-        if (rendered.Unsupported.Count > 0)
-            return new ExportResult(null, "", "", rendered.Unsupported.Select(u => "The PDF cannot draw: " + u).ToList(), warnings);
+        byte[] carrierPdf;
+        if (carrier is not null)
+        {
+            var printedPdf = carrier();
+            warnings.AddRange(printedPdf.Warnings);
+            if (printedPdf.File is null) return new ExportResult(null, "", "", printedPdf.Problems, warnings);
+            carrierPdf = printedPdf.File;
+        }
+        else
+        {
+            var rendered = Render(docx, printed);
+            if (rendered.Unsupported.Count > 0)
+                return new ExportResult(null, "", "", rendered.Unsupported.Select(u => "The PDF cannot draw: " + u).ToList(), warnings);
+            carrierPdf = rendered.Pdf;
+        }
         string folder = Path.Combine(Path.GetTempPath(), "hivebdc-p2plus-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
-            string carrier = Path.Combine(folder, "carrier.pdf");
+            string carrierFile = Path.Combine(folder, "carrier.pdf");
             string output = Path.Combine(folder, "zugferd.pdf");
-            File.WriteAllBytes(carrier, rendered.Pdf);
-            EInvoiceGenerator.WriteZugferd(invoice, profile, carrier, output, warnings.Add);
+            File.WriteAllBytes(carrierFile, carrierPdf);
+            EInvoiceGenerator.WriteZugferd(invoice, profile, carrierFile, output, warnings.Add);
             return new ExportResult(File.ReadAllBytes(output), stem + ".pdf", "application/pdf", problems, warnings);
         }
         catch (InvalidOperationException ex)

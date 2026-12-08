@@ -86,4 +86,11 @@ public sealed class P2PlusInvoiceRecord
 
 /// <summary>One hit of the invoice search.</summary>
 public sealed record InvoiceSummary(
-    string InvoiceNo, string NumberPrinted, string Kind, DateOnly? Date, string Customer, string ProjectNo, decimal Gross);
+    string InvoiceNo, string NumberPrinted, string Kind, DateOnly? Date, string Customer, string ProjectNo, decimal Gross)
+{
+    /// <summary>The issuing plant (AOWERK), which with the printed number decides the company.</summary>
+    public string Plant { get; init; } = "";
+}
+
+/// <summary>A P2Plus customer offered as the buyer of an invoice made in Hive BDC.</summary>
+public sealed record CustomerHit(string CustomerNo, string Name, IReadOnlyList<string> Recipient, AddressView Address);

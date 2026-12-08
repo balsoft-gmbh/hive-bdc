@@ -1,5 +1,7 @@
 // What the Updates tab shows (boards P3 to P6), without the DOM so node can test it.
 
+import { day } from "./format";
+
 /** GET /service/updates (Hosting/SelfUpdate.cs Describe); every part but the version can be missing. */
 export type UpdateStep = { name: string; state: string; at?: string; detail?: string };
 export type UpdateCheck = { name: string; state: string; at?: string; detail?: string };
@@ -38,10 +40,10 @@ function parts(iso: string | undefined, zone: string | undefined, withSeconds: b
   return Object.fromEntries(list.map((p) => [p.type, p.value])) as Record<string, string>;
 }
 
-/** "18.11.2026 16:34" in the instance's time zone. */
+/** "18.11.2026 16:34" in the instance's time zone, in the user's date format. */
 export function whenText(iso: string | undefined, zone: string | undefined) {
   const p = parts(iso, zone, false);
-  return p ? `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}` : "";
+  return p ? `${day(`${p.year}-${p.month}-${p.day}`)} ${p.hour}:${p.minute}` : "";
 }
 
 /** "16:31:04" in the instance's time zone. */

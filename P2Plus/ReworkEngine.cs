@@ -16,6 +16,12 @@ public sealed class DraftPosition
     /// <summary>The long text printed under the position (BT-154). P2Plus rarely has it; the clerk types it.</summary>
     public string Description { get; set; } = "";
 
+    /// <summary>
+    /// The long text's lines as P2Plus sets them (alignment, tab stops, blank lines). The print takes each line's format
+    /// from here by its text, so an edited description keeps the layout of the lines it still has.
+    /// </summary>
+    public List<DescriptionLine> DescriptionLayout { get; set; } = [];
+
     /// <summary>Where the position comes from: <see cref="ReworkEngine.FromP2Plus"/>, <see cref="ReworkEngine.FromOrder"/> or <see cref="ReworkEngine.Manual"/>.</summary>
     public string Source { get; set; } = ReworkEngine.FromP2Plus;
 
@@ -27,6 +33,14 @@ public sealed class DraftPosition
 
     /// <summary>Set by the editor when quantity, price or rate changed; total and VAT are then recalculated.</summary>
     public bool Edited { get; set; }
+}
+
+/// <summary>A contact printed in the header (P2Plus proposes it, the clerk may change it).</summary>
+public sealed class DraftContact
+{
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string Email { get; set; } = "";
 }
 
 /// <summary>A payment received on an earlier invoice, typed in by the clerk (P2Plus holds no payment receipts).</summary>
@@ -99,6 +113,13 @@ public sealed class ReworkDraft
     public DateOnly? DueDate { get; set; }
     public List<string> Subject { get; set; } = [];
     public List<string> Recipient { get; set; } = [];
+
+    /// <summary>The clerk's initials printed after the invoice date ("14.04.2026/sci"); empty prints the date alone.</summary>
+    public string Initials { get; set; } = "";
+
+    /// <summary>The contacts printed in the header; null on a draft saved before they were editable (the P2Plus ones print).</summary>
+    public DraftContact? OnSite { get; set; }
+    public DraftContact? Contact { get; set; }
     public List<DraftPosition> Positions { get; set; } = [];
     public List<DeductionBlock> Deductions { get; set; } = [];
     public DraftTotals Totals { get; set; } = new();
@@ -131,16 +152,19 @@ public static class ReworkEngine
             YourReference = printed.YourReference,
             Subject = printed.Subject.ToList(),
             Recipient = printed.Recipient.ToList(),
+            OnSite = new DraftContact { Name = printed.OnSite.Name, Phone = printed.OnSite.Phone, Email = printed.OnSite.Email },
+            Contact = new DraftContact { Name = printed.Contact.Name, Phone = printed.Contact.Phone, Email = printed.Contact.Email },
         };
 
         foreach (var p in printed.Positions)
         {
             bool deduction = IsDeduction(p);
+            var (description, layout) = deduction ? ("", []) : ProposedText(p, previous, printed.OrderPositions);
             draft.Positions.Add(new DraftPosition
             {
                 Position = p.Position, Text = p.Text, Quantity = p.Quantity, Unit = p.Unit, UnitPrice = p.UnitPrice,
                 Total = p.Total, VatRate = p.VatRate, Vat = p.Vat, ArticleNo = p.ArticleNo,
-                Description = deduction ? "" : p.Reference.Length > 0 ? p.Reference : DescriptionFrom(previous, p.Text),
+                Description = description, DescriptionLayout = layout,
                 Included = !deduction, Rule = deduction ? "R1" : null,
             });
         }
@@ -166,9 +190,27 @@ public static class ReworkEngine
         return draft;
     }
 
-    /// <summary>Recalculates edited positions and all totals; the booking is the P2Plus gross amount.</summary>
+    /// <summary>
+    /// The long text a position starts with: its own P2Plus text, else the clerk's text from the newest saved rework of
+    /// the same order, else the long text of the order position it comes from.
+    /// </summary>
+    private static (string Description, List<DescriptionLine> Layout) ProposedText(PrintedPosition p, ReworkDraft? previous,
+        IReadOnlyList<PrintedPosition> orderPositions)
+    {
+        if (p.Reference.Length > 0) return (PrintedText(p), p.ReferenceLines.ToList());
+        string carried = DescriptionFrom(previous, p.Text);
+        if (carried.Length > 0) return (carried, LayoutFrom(previous, p.Text));
+        var order = p.OrderPosition > 0 ? orderPositions.FirstOrDefault(o => o.Position == p.OrderPosition) : null;
+        return order is { Reference.Length: > 0 } ? (PrintedText(order), order.ReferenceLines.ToList()) : ("", []);
+    }
+
+    /// <summary>
+    /// Recalculates edited positions and all totals; the booking is the P2Plus gross amount. An Anzahlung line (R1) is a
+    /// deduction block and never counts as a position, also in a draft saved before it was hidden.
+    /// </summary>
     public static void Recalculate(ReworkDraft draft, decimal bookedGross)
     {
+        foreach (var p in draft.Positions.Where(p => p.Rule == "R1")) p.Included = false;
         foreach (var p in draft.Positions.Where(p => p.Edited || p.Source != FromP2Plus))
         {
             p.Total = Round(p.Quantity * p.UnitPrice);
@@ -205,24 +247,42 @@ public static class ReworkEngine
     }
 
     /// <summary>
+    /// The long text as the clerk starts from it: P2Plus's lines with the blank lines it has before and after the text,
+    /// because the print shows them (they set the spacing); the clerk removes what should not print.
+    /// </summary>
+    public static string PrintedText(PrintedPosition p)
+        => p.ReferenceLines.Count > 0 ? string.Join("\n", p.ReferenceLines.Select(l => l.Text)) : p.Reference;
+
+    /// <summary>The line layout that goes with <see cref="DescriptionFrom"/>.</summary>
+    public static List<DescriptionLine> LayoutFrom(ReworkDraft? earlier, string text)
+    {
+        string key = text.Trim();
+        if (earlier is null || key.Length == 0) return [];
+        return earlier.Positions.FirstOrDefault(p => p.Description.Trim().Length > 0
+            && string.Equals(p.Text.Trim(), key, StringComparison.OrdinalIgnoreCase))?.DescriptionLayout.ToList() ?? [];
+    }
+
+    /// <summary>
     /// What is wrong with the positions the editor sends: a P2Plus position must exist in P2Plus with that number,
     /// numbers are unique, texts stay within <see cref="MaxDescription"/>. Empty when the draft can be saved.
     /// </summary>
-    public static List<string> CheckPositions(ReworkDraft draft, InvoiceView printed)
+    public static List<EditorMessage> CheckPositions(ReworkDraft draft, InvoiceView printed)
     {
-        var problems = new List<string>();
+        var problems = new List<EditorMessage>();
         var known = printed.Positions.Select(p => p.Position).ToHashSet();
         foreach (var p in draft.Positions)
         {
             if (p.Source is not (FromP2Plus or FromOrder or Manual))
-                problems.Add($"Position {p.Position}: unknown source '{p.Source}'.");
+                problems.Add(new("positionSource", $"Position {p.Position}: unknown source '{p.Source}'.", ("position", $"{p.Position}"), ("source", p.Source)));
             else if (p.Source == FromP2Plus && !known.Contains(p.Position))
-                problems.Add($"Position {p.Position} is not on invoice {printed.InvoiceNo} in P2Plus.");
+                problems.Add(new("positionNotInP2Plus", $"Position {p.Position} is not on invoice {printed.InvoiceNo} in P2Plus.", ("position", $"{p.Position}"), ("number", printed.InvoiceNo)));
+            if (p.Rule == "R1" && p.Included)
+                problems.Add(new("deductionAsPosition", $"Position {p.Position} deducts an earlier invoice and cannot be a position on the invoice.", ("position", $"{p.Position}")));
             if (p.Description.Length > MaxDescription)
-                problems.Add($"Position {p.Position}: the text is longer than {MaxDescription} characters.");
+                problems.Add(new("positionTooLong", $"Position {p.Position}: the text is longer than {MaxDescription} characters.", ("position", $"{p.Position}"), ("max", $"{MaxDescription}")));
         }
         foreach (var twice in draft.Positions.GroupBy(p => p.Position).Where(g => g.Count() > 1))
-            problems.Add($"Position number {twice.Key} is used twice.");
+            problems.Add(new("positionTwice", $"Position number {twice.Key} is used twice.", ("position", $"{twice.Key}")));
         return problems;
     }
 

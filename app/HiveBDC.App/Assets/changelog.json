@@ -2,6 +2,21 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.16.0",
+      "date": "2026-12-08",
+      "changes": [
+        "New licence feature p2plus: Invoices in the web console for companies that bill from P2Plus. Hive BDC reads the invoice from the P2Plus SQL Server database (read only), proposes the rework and saves it locally: down payment lines become deduction blocks with the earlier invoice's number and date, payments are typed per block, and the remaining amount is compared with the P2Plus booking (a difference warns, it never blocks).",
+        "The PDF prints in the company's own Word letterhead; ZUGFeRD and XRechnung are made from the saved version. A correction names the invoice it corrects (BT-25, BT-26).",
+        "Position long texts come from P2Plus (also when it stores them as a Word document), from the last saved invoice of the same order, or from the order position. Positions can be added from the order or by hand; down payment lines show only as deduction blocks and never count twice.",
+        "New invoices can be made in Hive BDC: each company has its own seller data, letterhead and gapless number range, the buyer comes from the P2Plus address book. Roles decide who reads, writes, issues and edits after issue, from Entra app roles when sign-in is on.",
+        "One console: the instance pages and the invoices share one menu with the company in the sidebar; Companies is a list with its own edit page.",
+        "My settings: language (English or German), time zone, number and date format, theme and start page, kept on the server for a signed-in user.",
+        "The Word template carries the seller's commercial register (BT-30) and legal details (BT-33) when they are set.",
+        "E-invoice library 1.2.3: the pre-flight check warns about VAT identifiers and Leitweg-IDs with a wrong check digit and missing seller legal details (HIVE-03 to HIVE-05).",
+        "The console answers only requests addressed to 127.0.0.1, localhost or [::1] on its port and refuses writes from another origin."
+      ]
+    },
+    {
       "version": "1.15.1",
       "date": "2026-11-27",
       "changes": [

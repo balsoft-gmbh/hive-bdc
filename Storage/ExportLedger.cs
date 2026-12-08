@@ -30,10 +30,13 @@ public sealed class ExportLedger : IStateStore
         _log = log;
     }
 
-    /// <summary>Default database path: %ProgramData%\HiveBDC\hive.db.</summary>
-    public static string DefaultDbPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "HiveBDC", "hive.db");
+    /// <summary>
+    /// Default database path: %ProgramData%\HiveBDC\hive.db, or hive.db in HIVEBDC_DATA_DIR when that is set (a dev
+    /// instance on a Mac, where the common data folder is not writable).
+    /// </summary>
+    public static string DefaultDbPath => Environment.GetEnvironmentVariable("HIVEBDC_DATA_DIR") is { Length: > 0 } dataDir
+        ? Path.Combine(dataDir, "hive.db")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "HiveBDC", "hive.db");
 
     /// <summary>Open (creating the file + schema if absent). Never throws — a broken ledger just no-ops.</summary>
     public static ExportLedger CreateIfMissing(ILogger log, string? dbPath = null)

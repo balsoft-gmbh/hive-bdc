@@ -19,7 +19,7 @@
     <AssemblyTitle>Hive BDC</AssemblyTitle>
     <Company>Balsoft GmbH</Company>
     <Copyright>© Balsoft GmbH</Copyright>
-    <Version>1.15.1</Version>
+    <Version>1.16.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

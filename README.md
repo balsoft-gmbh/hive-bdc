@@ -389,7 +389,7 @@ certificate and carries **features**:
 - `einvoice` — XRechnung / ZUGFeRD generation (the EInvoice handler)
 - `documents` — PDF dispatch of every other document type (the Pdf handler)
 - `sharepoint` — SharePoint upload
-- `p2plus`: the P2Plus invoice editor (`HiveBDC --editor`, [docs/p2plus-editor.md](docs/p2plus-editor.md)); not part of the default set
+- `p2plus`: the invoice editor with its P2Plus connector (`HiveBDC --editor`, [docs/p2plus-editor.md](docs/p2plus-editor.md)); not part of the default set
 
 The licence **warns** in the dashboard as expiry approaches; after expiry there
 is a **7-day grace** period; past grace (or with no/invalid licence)

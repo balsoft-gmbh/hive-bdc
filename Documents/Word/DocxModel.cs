@@ -13,7 +13,8 @@ internal sealed record TextStyle(string Font, double Size, bool Bold, bool Itali
 internal abstract record Inline;
 internal sealed record TextInline(string Text, TextStyle Style) : Inline;
 internal sealed record TabInline(TextStyle Style) : Inline;
-internal sealed record BreakInline(bool Page) : Inline;
+/// <summary>A line or page break; <paramref name="Style"/> is its run's, which sets the height of a line that holds only the break.</summary>
+internal sealed record BreakInline(bool Page, TextStyle? Style = null) : Inline;
 internal sealed record ImageInline(byte[] Data, double Width, double Height) : Inline;
 internal sealed record FieldInline(string Kind, TextStyle Style) : Inline;
 
@@ -284,8 +285,8 @@ internal sealed class DocxModel
             {
                 case "t": output.Add(new TextInline(e.InnerText, style)); break;
                 case "tab" or "ptab": output.Add(new TabInline(style)); break;
-                case "br": output.Add(new BreakInline(Attr(e, "type") == "page")); break;
-                case "cr": output.Add(new BreakInline(false)); break;
+                case "br": output.Add(new BreakInline(Attr(e, "type") == "page", style)); break;
+                case "cr": output.Add(new BreakInline(false, style)); break;
                 case "noBreakHyphen": output.Add(new TextInline("-", style)); break;
                 case "sym": output.Add(new TextInline(Symbol(Attr(e, "char")), style)); break;
                 case "drawing": Drawing(e, output); break;

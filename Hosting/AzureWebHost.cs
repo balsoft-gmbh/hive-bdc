@@ -91,12 +91,15 @@ public sealed class AzureWebHost : BackgroundService
     private readonly Func<BDCOptions> _options;
     private readonly HttpsInbound _inbound;
     private readonly ConsoleSite _console;
+    private readonly IUserSettingsStore? _settings;
     private bool _warnedSignInOff;
 
     public AzureWebHost(LocalStatusServer api, ILogger log, string version, InstanceTenant? tenant = null,
-        Func<bool>? signInEnabled = null, IPEndPoint? listen = null, Func<BDCOptions>? options = null, ConsoleSite? console = null)
+        Func<bool>? signInEnabled = null, IPEndPoint? listen = null, Func<BDCOptions>? options = null, ConsoleSite? console = null,
+        IUserSettingsStore? settings = null)
     {
         _api = api;
+        _settings = settings;
         _console = console ?? new ConsoleSite(ConsoleSite.DefaultRoot);
         _options = options ?? (() => new BDCOptions());
         _inbound = new HttpsInbound(log);
@@ -221,6 +224,25 @@ public sealed class AzureWebHost : BackgroundService
             body = await reader.ReadToEndAsync(http.RequestAborted);
         var query = http.Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
         var call = new ApiCall(http.Request.Method, apiPath, query, body) { User = user.Name };
+        // A user's own settings need any role of the instance, never Administrator (design 2026-12-06-user-settings.md).
+        string settingsKey = $"appservice:{user.TenantId?.ToLowerInvariant()}:{user.Name.ToLowerInvariant()}";
+        if (path == "/me/settings" && ApiRoles.Allows(user.Roles, ApiRoles.Viewer))
+        {
+            if (!HttpMethods.IsPut(http.Request.Method) || _settings is null)
+            {
+                await Write(http, _settings is null ? 404 : 405, new { error = "Settings are saved with PUT." });
+                return;
+            }
+            var (settings, code, args) = UserSettings.Parse(body);
+            if (settings is null)
+            {
+                await Write(http, 400, new { error = $"This setting is not allowed: {string.Join(", ", args!.Values)}.", code, args });
+                return;
+            }
+            _settings.Put(settingsKey, settings);
+            await Write(http, 200, settings);
+            return;
+        }
         string needed = ApiRoles.Needed(call);
         if (!ApiRoles.Allows(user.Roles, needed))
         {
@@ -241,6 +263,8 @@ public sealed class AzureWebHost : BackgroundService
                     canRetry = ApiRoles.Allows(user.Roles, ApiRoles.Operator),
                     canChange = ApiRoles.Allows(user.Roles, ApiRoles.Administrator),
                     version = _version,
+                    settings = _settings?.Get(settingsKey),
+                    settingsStored = _settings is not null,
                 });
                 return;
             }

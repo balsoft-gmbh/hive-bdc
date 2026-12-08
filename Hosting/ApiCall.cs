@@ -12,8 +12,19 @@ public sealed class ApiCall(string method, string path, IReadOnlyDictionary<stri
 
     public string Body { get; } = body;
 
+    /// <summary>The body as sent, for file uploads (an image, a .docx); empty where the host passes text only.</summary>
+    public byte[] RawBody { get; init; } = [];
+
+    /// <summary>Extra response headers a handler sets (the editor's print warnings).</summary>
+    public Dictionary<string, string> ResponseHeaders { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Header(string name, string value) => ResponseHeaders[name] = value;
+
     /// <summary>The signed-in user (Azure web host); null for the local dashboard.</summary>
     public string? User { get; set; }
+
+    /// <summary>The app roles of the signed-in Entra user; null when the host has no Entra sign-in (the editor's local mode).</summary>
+    public IReadOnlyCollection<string>? Roles { get; set; }
 
     public int Status { get; private set; } = 200;
 

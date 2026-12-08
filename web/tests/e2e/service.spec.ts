@@ -323,7 +323,7 @@ test("the Updates tab offers the new version as facts, with Update now as the on
   await expect(page.locator(".service-notes li")).toHaveText(["DocuWare date fields take German dates.", "The test run names the SharePoint column it could not fill."]);
   await expect(page.getByText("Documents wait in their source during the restart, and 1.9.0 stays ready to return to.")).toBeVisible();
   await expect(panelHeading(page, "Installed")).toBeVisible();
-  await expect(fact(page, "Last looked")).toHaveText("19.11.2026 07:01");
+  await expect(fact(page, "Last looked")).toHaveText("19/11/2026 07:01");
   await expect(history(page).getByRole("row")).toHaveCount(2);
   await expect(history(page)).toContainText("Running");
   await expect(page.getByRole("button", { name: "Update now" })).toHaveClass(/\bprimary\b/);
@@ -352,7 +352,7 @@ test("Tonight at 22:00 plans the update and Cancel the plan takes it back", asyn
   await expect(page.getByRole("button", { name: "Tonight at 22:00" })).toBeVisible();
   await mock(request, { "GET /service/updates": scheduled() });
   await page.getByRole("button", { name: "Tonight at 22:00" }).click();
-  await expect(fact(page, "Planned")).toHaveText("19.11.2026 22:00 by Anna Weber");
+  await expect(fact(page, "Planned")).toHaveText("19/11/2026 22:00 by Anna Weber");
   await expect(page.getByRole("button", { name: "Cancel the plan" })).toHaveClass(/\bsecondary\b/);
   await onePrimaryAtMost(page);
   await mock(request, { "GET /service/updates": offer() });
@@ -514,7 +514,7 @@ test("a stopped update shows what happened in a calm panel, copies the details a
   await expect(page.locator(".service-banner")).toHaveCount(0);
   await expect(panelHeading(page, "Update to 1.9.1")).toBeVisible();
   await expect(panel(page, "Update to 1.9.1").locator(".badge")).toHaveText("Stopped");
-  await expect(fact(page, "When")).toHaveText("19.11.2026 16:31");
+  await expect(fact(page, "When")).toHaveText("19/11/2026 16:31");
   await expect(fact(page, "By")).toHaveText("Anna Weber");
   const steps = page.getByRole("list", { name: "Steps of the update" }).getByRole("listitem");
   await expect(steps.nth(1)).toContainText("Signature does not match");
@@ -556,7 +556,7 @@ test("a finished update shows its checks, and Return to the previous version ask
   await page.goto("/service/?tab=updates");
   await opened(page);
   await expect(panel(page, "Hive BDC 1.9.1").locator(".badge")).toHaveText("Running");
-  await expect(fact(page, "Since")).toHaveText("19.11.2026 16:34");
+  await expect(fact(page, "Since")).toHaveText("19/11/2026 16:34");
   await expect(fact(page, "What happened")).toHaveText("Updated from 1.9.0.");
   await expect(fact(page, "Kept for return")).toHaveText("1.9.0");
   const checks = page.getByRole("region", { name: "Checks after the restart" });

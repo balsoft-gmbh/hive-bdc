@@ -1,0 +1,456 @@
+import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { calls, mock, watchCsp } from "./helpers";
+
+// Invoices made in Hive BDC next to the P2Plus ones (design 2026-12-06-p2plus-new-invoices.md): the source tag, the
+// P2Plus connector per company (C1, C4), the languages (L1, L3) and the roles. Synthetic data only.
+
+const seller = { "BT-27": "Muster Bau GmbH", "BT-35": "Musterweg 1", "BT-38": "12345", "BT-37": "Musterstadt", "BT-40": "DE" };
+const companies = {
+  editable: true,
+  problems: [],
+  companies: [
+    {
+      code: "MB",
+      name: "Muster Bau GmbH",
+      match: ["12C"],
+      connectors: ["p2plus"],
+      seller,
+      layout: "",
+      numberPattern: "",
+      layoutFound: false,
+      problems: [],
+    },
+    {
+      code: "HO",
+      name: "Holding GmbH",
+      match: [],
+      connectors: [],
+      seller: { "BT-27": "Holding GmbH" },
+      layout: "",
+      numberPattern: "B{yy}{MM}/{nn}",
+      layoutFound: false,
+      problems: [],
+    },
+  ],
+};
+const totals = {
+  positionsNet: 100,
+  positionsVat: 19,
+  deductionsNet: 0,
+  deductionsVat: 0,
+  remainingNet: 100,
+  remainingVat: 19,
+  remainingGross: 119,
+  bookedGross: 119,
+  difference: 0,
+  warning: null,
+};
+const draft = {
+  shape: 1,
+  invoiceNo: "NEW-1",
+  version: 0,
+  title: "Rechnung",
+  date: "2026-12-06",
+  postingDate: null,
+  acceptanceDate: null,
+  yourOrder: "",
+  yourReference: "",
+  buyerReference: "",
+  buyerEInvoiceAddress: "",
+  dueDate: null,
+  subject: [],
+  recipient: ["Kunde AG"],
+  initials: "",
+  onSite: null,
+  contact: null,
+  positions: [
+    {
+      position: 1,
+      text: "Beratung",
+      quantity: 1,
+      unit: "Std",
+      unitPrice: 100,
+      total: 100,
+      vatRate: 19,
+      vat: 19,
+      articleNo: "",
+      description: "",
+      source: "manual",
+      included: true,
+      rule: null,
+      edited: true,
+    },
+  ],
+  deductions: [],
+  totals,
+};
+const own = {
+  shape: 1,
+  id: "NEW-1",
+  company: "HO",
+  kind: "invoice",
+  number: "",
+  status: "draft",
+  customerNo: "",
+  projectNo: "",
+  buyer: { name: "Kunde AG", street: "", postcode: "", city: "", country: "DE", nameLines: 1 },
+  correctedNumber: "",
+  correctedDate: null,
+  draft,
+  version: 1,
+  issue: 0,
+  createdBy: "clerk",
+  createdAt: "2026-12-06T15:00:00Z",
+  issuedBy: "",
+  issuedAt: "",
+  changes: [],
+};
+const answer = {
+  invoice: own,
+  company: { code: "HO", name: "Holding GmbH", numberPattern: "B{yy}{MM}/{nn}" },
+  companyProblems: [],
+  versions: [],
+  may: { write: true, issue: true, editIssued: false },
+  p2plus: false,
+};
+const me = { user: "clerk", signedIn: false, read: true, write: true, issue: true, editIssued: false, manageCompanies: true, p2plus: true };
+const rows = [
+  {
+    invoiceNo: "X-2026-AR-21001",
+    numberPrinted: "12C21001",
+    kind: "invoice",
+    date: "2026-03-10",
+    customer: "Example GmbH",
+    projectNo: "P-1",
+    gross: 714,
+    hasDraft: false,
+    company: "MB",
+    source: "p2plus",
+    id: "",
+    status: "",
+  },
+  {
+    invoiceNo: "",
+    numberPrinted: "",
+    kind: "invoice",
+    date: "2026-12-06",
+    customer: "Kunde AG",
+    projectNo: "",
+    gross: 119,
+    hasDraft: false,
+    company: "MB",
+    source: "hive",
+    id: "NEW-9",
+    status: "draft",
+  },
+  {
+    invoiceNo: "H-2026-0001",
+    numberPrinted: "H-2026-0001",
+    kind: "prepayment",
+    date: "2026-12-01",
+    customer: "Kunde AG",
+    projectNo: "",
+    gross: 238,
+    hasDraft: false,
+    company: "MB",
+    source: "hive",
+    id: "NEW-8",
+    status: "issued",
+  },
+];
+
+test.beforeEach(async ({ request, page }) => {
+  // These tests read amounts and dates as the invoice prints them: the German format, whatever the language.
+  await page.addInitScript(() => localStorage.setItem("hivebdc.settings", JSON.stringify({ format: "de" })));
+  await request.post("/__mock/reset");
+  await mock(request, {
+    "GET /me": { name: "Clerk", roles: [], canRetry: false, canChange: false, version: "9.9.9", mode: "editor", signIn: "local", user: "clerk" },
+    "GET /invoices/me": me,
+    "GET /p2plus/status": { licensed: true, database: "reachable", problem: null },
+    "GET /invoices": rows,
+    "GET /invoices/companies": companies,
+    "GET /invoices/own": answer,
+  });
+});
+
+test("every invoice shows its source: P2Plus or Invoice, and a Hive BDC draft its state", async ({ page }) => {
+  const violations = await watchCsp(page);
+  await page.goto("/invoices/");
+  const p2plus = page.getByRole("row").filter({ hasText: "X-2026-AR-21001" });
+  await expect(p2plus.locator(".source-tag")).toHaveText("P2Plus");
+  const draftRow = page.getByRole("row").filter({ hasText: "Kunde AG" }).filter({ hasText: "119,00" });
+  await expect(draftRow.locator(".source-tag")).toHaveText("Invoice");
+  await expect(draftRow.getByRole("link", { name: "Draft" })).toHaveAttribute("href", "/invoices/own/?id=NEW-9");
+  await expect(page.getByRole("row").filter({ hasText: "H-2026-0001" }).getByText("Issued")).toBeVisible();
+  await expect(p2plus.getByRole("link", { name: "X-2026-AR-21001" })).toHaveAttribute("href", "/invoices/p2plus/?no=X-2026-AR-21001");
+  expect(violations).toEqual([]);
+  const axe = await new AxeBuilder({ page }).include("main").analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+});
+
+test("a company without the P2Plus connector never asks P2Plus and has no Unassigned (C1)", async ({ page, request }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  await mock(request, {
+    "GET /invoices/companies": { ...companies, companies: [companies.companies[1]] },
+    "GET /invoices": [rows[2]],
+    "GET /invoices/me": { ...me, p2plus: false },
+  });
+  await page.goto("/invoices/");
+  await expect(page.getByRole("heading", { name: "Invoices of Holding GmbH" })).toBeVisible();
+  await expect(page.getByText("Make, issue and keep the company's invoices.")).toBeVisible();
+  await expect(page.getByLabel("Search invoices")).toHaveAttribute("placeholder", "Number, customer, project, date, amount or Draft");
+  expect(asked).not.toContain("/api/p2plus/status");
+  await page.getByRole("button", { name: "Company: Holding GmbH" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Unassigned" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByText("P2PLUS")).toHaveCount(0);
+});
+
+test("a new invoice is made for the chosen company and opens as a draft", async ({ page, request }) => {
+  await mock(request, { "POST /invoices/own": answer });
+  await page.goto("/invoices/");
+  await page.getByRole("button", { name: "Company: Muster Bau GmbH" }).click();
+  await page.getByRole("menuitemradio", { name: "Holding GmbH" }).click();
+  await page.getByRole("button", { name: "New invoice" }).click();
+  await page.getByLabel("Kind").selectOption("prepayment");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/invoices\/own\/\?id=NEW-1$/);
+  const sent = (await calls(request)).find((c) => c.method === "POST" && c.path === "/invoices/own");
+  expect(sent?.body).toEqual({ company: "HO", kind: "prepayment" });
+  await expect(page.getByRole("heading", { name: /Rechnung \(draft\)/ })).toBeVisible();
+  await expect(page.getByRole("heading").getByText("Invoice", { exact: true })).toBeVisible();
+  // Holding has no P2Plus connector: the buyer is typed, not searched in P2Plus.
+  await expect(page.getByLabel("Search P2Plus customers")).toHaveCount(0);
+});
+
+test("a refused issue lists its problems in the chosen language (L3)", async ({ page, request }) => {
+  await mock(request, {
+    "POST /invoices/own/issue": {
+      __status: 400,
+      error: "The buyer's address (street, postcode, city) is missing. Odd new problem.",
+      messages: [
+        { code: "buyerAddress", text: "The buyer's address (street, postcode, city) is missing.", args: {} },
+        { code: "print", text: "Odd new problem.", args: {} },
+      ],
+    },
+  });
+  await page.addInitScript(() => localStorage.setItem("hivebdc.language", "de"));
+  page.on("dialog", (d) => void d.accept());
+  await page.goto("/invoices/own/?id=NEW-1");
+  await page.getByRole("button", { name: "Ausstellen" }).click();
+  await expect(page.getByText("Die Anschrift des Käufers (Straße, PLZ, Ort) fehlt.")).toBeVisible();
+  await expect(page.getByText("Odd new problem.")).toBeVisible();
+});
+
+test("the language switches in My settings and stays; the account menu has no language list (L2)", async ({ page }) => {
+  await page.goto("/invoices/");
+  await expect(page.getByRole("heading", { name: "Invoices of Muster Bau GmbH" })).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).first().click();
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "My settings" }).click();
+  await page.getByRole("combobox", { name: "Language" }).selectOption("de");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "Rechnungen" }).click();
+  await expect(page.getByRole("heading", { name: "Rechnungen von Muster Bau GmbH" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Firmen" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Rechnungen von Muster Bau GmbH" })).toBeVisible();
+  const axe = await new AxeBuilder({ page }).include("main").analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+});
+
+test("a German browser starts in German, and a language that no longer exists falls back (L2)", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "de-DE" });
+  const page = await context.newPage();
+  await page.goto("/invoices/");
+  await expect(page.getByRole("heading", { name: "Rechnungen von Muster Bau GmbH" })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("hivebdc.language", "xx"));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Rechnungen von Muster Bau GmbH" })).toBeVisible();
+  await context.close();
+});
+
+test("a user without write sees no New invoice, and one without companies no Save (roles)", async ({ page, request }) => {
+  await mock(request, { "GET /invoices/me": { ...me, write: false, issue: false, manageCompanies: false } });
+  await page.goto("/invoices/");
+  await expect(page.getByRole("heading", { name: "Invoices of Muster Bau GmbH" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New invoice" })).toHaveCount(0);
+  await page.goto("/invoices/companies/");
+  await expect(page.getByText("Your account may not change companies")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New company" })).toHaveCount(0);
+});
+
+test("Companies is a list: one row per company with its range, letterhead and state; search narrows it", async ({ page }) => {
+  await page.goto("/invoices/companies/");
+  const grid = page.getByRole("region", { name: "Companies" });
+  await expect(grid.getByRole("link", { name: "Muster Bau GmbH" })).toHaveAttribute("href", "/invoices/companies/edit/?code=MB");
+  await expect(grid.getByRole("link", { name: "Holding GmbH" })).toBeVisible();
+  await expect(grid.getByText(/B\{yy\}\{MM\}\/\{nn\}\s+\(B\d{4}\/01\)/)).toBeVisible();
+  await expect(page.getByText("2 companies")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Holding GmbH" })).toHaveCount(0);
+  await page.getByLabel("Search").fill("hold");
+  await expect(grid.getByRole("link", { name: "Muster Bau GmbH" })).toHaveCount(0);
+  await expect(page.getByText("1 company")).toBeVisible();
+  await page.getByLabel("Search").fill("nobody");
+  await expect(page.getByText("No company matches.")).toBeVisible();
+});
+
+test("a click on a company opens its edit page; Save sends the whole list with only that company changed", async ({ page, request }) => {
+  await mock(request, { "PUT /invoices/companies": companies });
+  await page.goto("/invoices/companies/");
+  await page.getByRole("link", { name: "Holding GmbH" }).click();
+  await expect(page).toHaveURL(/\/invoices\/companies\/edit\/\?code=HO$/);
+  await expect(page.getByRole("heading", { name: "Holding GmbH" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: /breadcrumb/i }).getByText("Holding GmbH")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeDisabled();
+  await expect(page.getByLabel(/P2Plus invoices \(number prefix/)).toHaveCount(0);
+  await expect(page.getByText(/^Next number: B\d{4}\/01$/)).toBeVisible();
+  await page.getByLabel("Number range (Hive BDC invoices)").fill("B{yy}{MM}/{nn");
+  await expect(page.getByText("Use {yyyy}, {yy}, {MM} and one counter such as {nnnn}.")).toBeVisible();
+  await page.getByLabel("Number range (Hive BDC invoices)").fill("HB{yyyy}-{nnn}");
+  await page.getByRole("checkbox", { name: /P2Plus connector/ }).check();
+  await page.getByLabel(/P2Plus invoices \(number prefix/).fill("17C");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved. The invoice list and the print follow the new list.")).toBeVisible();
+  const put = (await calls(request)).find((c) => c.method === "PUT" && c.path === "/invoices/companies");
+  expect(put!.body.map((c: { code: string }) => c.code)).toEqual(["MB", "HO"]);
+  const sentHolding = put!.body.find((c: { code: string }) => c.code === "HO");
+  expect(sentHolding.numberPattern).toBe("HB{yyyy}-{nnn}");
+  expect(sentHolding.connectors).toEqual(["p2plus"]);
+  expect(sentHolding.match).toEqual(["17C"]);
+  expect(sentHolding).not.toHaveProperty("matchText");
+  expect(sentHolding).not.toHaveProperty("problems");
+  expect(put!.body.find((c: { code: string }) => c.code === "MB")).toEqual(
+    expect.objectContaining({ connectors: ["p2plus"], match: companies.companies[0].match }),
+  );
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/invoices\/companies\/$/);
+});
+
+test("New company opens an empty edit page and adds the company to the list", async ({ page, request }) => {
+  await mock(request, { "PUT /invoices/companies": companies });
+  await page.goto("/invoices/companies/");
+  await page.getByRole("button", { name: "New company" }).click();
+  await expect(page).toHaveURL(/\/invoices\/companies\/edit\/\?new=1$/);
+  await expect(page.getByRole("heading", { name: "New company" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete company" })).toHaveCount(0);
+  await page.getByLabel("Code", { exact: true }).fill("NB");
+  await page.getByLabel("Name", { exact: true }).fill("Neubau GmbH");
+  await page.getByRole("button", { name: "Save" }).click();
+  const put = (await calls(request)).find((c) => c.method === "PUT" && c.path === "/invoices/companies");
+  expect(put!.body.map((c: { code: string }) => c.code)).toEqual(["MB", "HO", "NB"]);
+});
+
+test("Delete asks first, sends the list without the company and goes back to the list (case 5)", async ({ page, request }) => {
+  await mock(request, { "PUT /invoices/companies": { ...companies, companies: [] } });
+  await page.goto("/invoices/companies/edit/?code=HO");
+  await page.getByRole("button", { name: "Delete company" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Delete the company Holding GmbH?", { exact: false })).toBeVisible();
+  await dialog.getByRole("button", { name: /Cancel/ }).click();
+  expect((await calls(request)).some((c) => c.method === "PUT")).toBe(false);
+  await page.getByRole("button", { name: "Delete company" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Continue" })
+    .click();
+  await expect(page).toHaveURL(/\/invoices\/companies\/$/);
+  const put = (await calls(request)).find((c) => c.method === "PUT" && c.path === "/invoices/companies");
+  expect(put!.body.map((c: { code: string }) => c.code)).toEqual(["MB"]);
+});
+
+test("an edit page of a company that is gone says so and links back (case 2)", async ({ page }) => {
+  await page.goto("/invoices/companies/edit/?code=GONE");
+  await expect(page.getByText("There is no company GONE (any more).")).toBeVisible();
+  await page.getByRole("link", { name: "All companies" }).click();
+  await expect(page.getByRole("heading", { name: "Companies", exact: true })).toBeVisible();
+});
+
+test("a read-only user sees the list and the values, without New, Save or Delete (case 4)", async ({ page, request }) => {
+  await mock(request, { "GET /invoices/me": { ...me, manageCompanies: false } });
+  await page.goto("/invoices/companies/");
+  await expect(page.getByRole("link", { name: "Holding GmbH" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New company" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Holding GmbH" }).click();
+  await expect(page.getByLabel("Code", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Save/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete company" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "All companies" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the Companies list and edit page pass the accessibility check in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("hivebdc-theme", t), theme);
+    for (const path of ["/invoices/companies/", "/invoices/companies/edit/?code=MB"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const axe = await new AxeBuilder({ page }).include("main").analyze();
+      expect(axe.violations.map((v) => v.id)).toEqual([]);
+    }
+  });
+}
+
+for (const [from, to] of [
+  ["/p2plus/", "/invoices/"],
+  ["/p2plus/invoice/?no=X-2026-AR-21001", "/invoices/p2plus/?no=X-2026-AR-21001"],
+  ["/p2plus/companies/", "/invoices/companies/"],
+] as const) {
+  test(`an old bookmark ${from} opens ${to} (C4)`, async ({ page }) => {
+    await page.goto(from);
+    await expect(page).toHaveURL(new RegExp(to.replace(/[?/]/g, "\\$&") + "$"));
+  });
+}
+
+test("an issued invoice is read only and offers its kept files, XRechnung only when it was made", async ({ page, request }) => {
+  const issued = { ...own, number: "B2612/01", status: "issued", issue: 1, issuedBy: "clerk", issuedAt: "2026-12-06T15:00:00Z" };
+  const version = { issue: 1, at: "2026-12-06T15:00:00Z", by: "clerk", reason: "", number: "B2612/01", zugferd: true, xrechnung: true, notes: "" };
+  await mock(request, { "GET /invoices/own": { ...answer, invoice: issued, versions: [version] } });
+  await page.goto("/invoices/own/?id=NEW-1");
+  await expect(page.getByRole("heading", { name: /Rechnung B2612\/01/ })).toBeVisible();
+  await expect(page.getByText("This invoice is issued and read only.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "XRechnung" }).first()).toHaveAttribute("href", "/api/invoices/own/file?id=NEW-1&v=1&format=xrechnung");
+  await expect(page.getByRole("region", { name: "Issued versions" }).getByRole("link", { name: "ZUGFeRD" })).toBeVisible();
+  await expect(page.getByLabel("Text of position 1", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Issue" })).toHaveCount(0);
+
+  await mock(request, {
+    "GET /invoices/own": {
+      ...answer,
+      invoice: issued,
+      versions: [{ ...version, xrechnung: false, notes: "XRechnung was not made: BT-10 is empty." }],
+    },
+  });
+  await page.reload();
+  await expect(page.getByText("XRechnung was not made: BT-10 is empty.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "XRechnung" })).toHaveCount(0);
+});
+
+test("problems from the service read in German: a refused save and a company's setup (L3)", async ({ page, request }) => {
+  const problem = {
+    code: "companyRangesOverlap",
+    text: "The number ranges of Muster Bau GmbH (R{yyyy}-{nnnn}) and Holding GmbH (R{yyyy}-{nnnn}) can give the same number.",
+    args: { a: "Muster Bau GmbH", patternA: "R{yyyy}-{nnnn}", b: "Holding GmbH", patternB: "R{yyyy}-{nnnn}" },
+  };
+  const noLayout = { code: "companyNoLayout", text: "Company HO has no layout; set its letterhead on the Companies page.", args: { company: "HO" } };
+  await mock(request, {
+    "GET /invoices/companies": {
+      ...companies,
+      companies: companies.companies.map((c) => (c.code === "HO" ? { ...c, problems: [noLayout.text], messages: [noLayout] } : c)),
+    },
+    "PUT /invoices/companies": { __status: 400, error: problem.text, problems: [problem.text], messages: [problem] },
+  });
+  await page.addInitScript(() => localStorage.setItem("hivebdc.language", "de"));
+  await page.goto("/invoices/companies/");
+  await expect(page.getByRole("row", { name: /Holding GmbH/ }).getByText("Bitte prüfen")).toBeVisible();
+  await page.getByRole("link", { name: "Holding GmbH" }).click();
+  await expect(page.getByText("Firma HO hat kein Layout; hinterlegen Sie den Briefbogen auf der Seite Firmen.")).toBeVisible();
+  await page.getByLabel("Nummernkreis (Hive-BDC-Rechnungen)").fill("R{yyyy}-{nnnn}");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(
+    page.getByText("Die Nummernkreise von Muster Bau GmbH (R{yyyy}-{nnnn}) und Holding GmbH (R{yyyy}-{nnnn}) können dieselbe Nummer ergeben."),
+  ).toBeVisible();
+  await expect(page.getByText("can give the same number")).toHaveCount(0);
+  await expect(page.getByLabel("Nummernkreis (Hive-BDC-Rechnungen)")).toHaveValue("R{yyyy}-{nnnn}");
+});

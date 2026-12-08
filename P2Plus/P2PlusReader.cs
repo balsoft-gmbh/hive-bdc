@@ -20,6 +20,15 @@ public sealed class P2PlusOptions
     /// </summary>
     public Dictionary<string, Dictionary<string, string>> Sellers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The issuing companies (seller data, letterhead, which invoices); replaces <see cref="Sellers"/> when set.</summary>
+    public List<P2PlusCompany> Companies { get; set; } = [];
+
+    /// <summary>The local mode's users per role value (<see cref="EditorRoles"/>); ignored when <see cref="SignIn"/> is set.</summary>
+    public Dictionary<string, List<string>> Roles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Entra sign-in for the editor; its app roles then decide what a user may do.</summary>
+    public Hosting.SignInOptions SignIn { get; set; } = new();
+
     /// <summary>A folder of earlier printed invoices as PDF, named {invoice}.pdf or {invoice}.{version}.pdf; empty for none.</summary>
     public string ReferenceFolder { get; set; } = "";
 
@@ -44,6 +53,10 @@ public interface IP2PlusSource
     Task<P2PlusInvoiceRecord?> LoadAsync(string invoiceNo, CancellationToken ct);
 
     Task PingAsync(CancellationToken ct);
+
+    /// <summary>Customers by number, name, postcode or city, for the buyer of an invoice made in Hive BDC.</summary>
+    Task<IReadOnlyList<CustomerHit>> SearchCustomersAsync(string text, int top, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<CustomerHit>>([]);
 }
 
 /// <summary>
@@ -52,13 +65,44 @@ public interface IP2PlusSource
 /// </summary>
 public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
 {
+    /// <summary>
+    /// The invoice list: the text matches every column the list shows. Printed number as
+    /// <see cref="P2PlusInvoiceMapper.NumberPrinted"/> builds it (@compact: the text without spaces), kind by ART (@art),
+    /// date as dd.MM.yyyy, customer over both name lines, project, gross by its digits (@digits: "302.647,58" is
+    /// 30264758), and the order.
+    /// </summary>
     internal const string SearchSql = """
         SELECT TOP (@top) R.RECHNUNG, R.AOWERK, R.AOZIELGRP, R.AOPRODGRP, R.ART, R.DATUM, R.PROJEKT, R.BRUTTO,
                A.FIRMA1, A.FIRMA2
         FROM dbo.RECHNUNG R
         LEFT JOIN dbo.ADRESSE A ON A.ADRESSE = COALESCE(NULLIF(LTRIM(RTRIM(R.RECHNUNGADR)), ''), R.ADRESSE)
-        WHERE @text = '' OR R.RECHNUNG LIKE @like OR R.PROJEKT LIKE @like OR R.AUFTRAG LIKE @like OR A.FIRMA1 LIKE @like OR A.FIRMA2 LIKE @like
+        CROSS APPLY (SELECT REPLACE(RTRIM(R.RECHNUNG), '-', '.') AS Dotted) N
+        CROSS APPLY (SELECT ISNULL(RTRIM(R.AOWERK), '') + ISNULL(RTRIM(R.AOZIELGRP), '') + ISNULL(RTRIM(R.AOPRODGRP), '') +
+            CASE WHEN PARSENAME(N.Dotted, 4) IS NULL OR ISNULL(PARSENAME(N.Dotted, 2), '') = '' THEN ISNULL(RTRIM(R.RECHNUNG), '')
+                 WHEN PARSENAME(N.Dotted, 2) = 'AR' THEN RIGHT(PARSENAME(N.Dotted, 1), 5)
+                 ELSE LEFT(PARSENAME(N.Dotted, 2), 1) + RIGHT(PARSENAME(N.Dotted, 1), 4) END AS Printed) P
+        WHERE @text = '' OR R.RECHNUNG LIKE @like OR P.Printed LIKE @compact OR R.PROJEKT LIKE @like OR R.AUFTRAG LIKE @like
+           OR A.FIRMA1 LIKE @like OR A.FIRMA2 LIKE @like OR (ISNULL(RTRIM(A.FIRMA1), '') + ' ' + ISNULL(RTRIM(A.FIRMA2), '')) LIKE @like
+           OR CONVERT(varchar(10), R.DATUM, 104) LIKE @like
+           OR (@art <> '' AND R.ART = @art)
+           OR (@digits <> '' AND CONVERT(varchar(20), CAST(FLOOR(ABS(R.BRUTTO)) AS bigint))
+               + RIGHT('0' + CONVERT(varchar(2), CAST(ROUND(ABS(R.BRUTTO) * 100, 0) AS bigint) % 100), 2) LIKE @digits)
         ORDER BY R.DATUM DESC, R.RECHNUNG DESC
+        """;
+
+    /// <summary>
+    /// The buyer search: addresses that are customers or were billed, not blocked. The columns are named because ADRESSE
+    /// also holds a password column, which is never read.
+    /// </summary>
+    internal const string CustomerSearchSql = """
+        SELECT TOP (@top) A.ADRESSE, A.FIRMA1, A.FIRMA2, A.FIRMA3, A.ANREDE, A.VORNAME, A.NACHNAME, A.STRASSE, A.AOINDZONE,
+               A.PLZ, A.ORT, A.LAND
+        FROM dbo.ADRESSE A
+        WHERE A.GESPERRT = 0
+          AND (ISNULL(A.KUNDE, 0) <> 0 OR EXISTS (SELECT 1 FROM dbo.RECHNUNG R WHERE R.ADRESSE = A.ADRESSE OR R.RECHNUNGADR = A.ADRESSE))
+          AND (A.ADRESSE LIKE @like OR A.FIRMA1 LIKE @like OR A.FIRMA2 LIKE @like
+               OR (ISNULL(RTRIM(A.FIRMA1), '') + ' ' + ISNULL(RTRIM(A.FIRMA2), '')) LIKE @like OR A.PLZ LIKE @like OR A.ORT LIKE @like)
+        ORDER BY A.FIRMA1, A.ADRESSE
         """;
 
     internal const string InvoiceSql = "SELECT * FROM dbo.RECHNUNG WHERE RECHNUNG = @key";
@@ -72,7 +116,7 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
     internal const string SerialsSql = "SELECT SERIENNR, STATUS FROM dbo.SNK WHERE AUFTRAG = @key";
     internal const string OrderPositionsSql = "SELECT * FROM dbo.AUFTRAGPOS WHERE AUFTRAG = @key ORDER BY POSITION";
 
-    internal static IEnumerable<string> Statements => [SearchSql, InvoiceSql, PositionsSql, OrderSql, AddressSql, CompanySql,
+    internal static IEnumerable<string> Statements => [SearchSql, CustomerSearchSql, InvoiceSql, PositionsSql, OrderSql, AddressSql, CompanySql,
         RepresentativeSql, StaffSql, ProjectSql, SerialsSql, OrderPositionsSql];
 
     public async Task<IReadOnlyList<InvoiceSummary>> SearchAsync(string text, int top, CancellationToken ct)
@@ -83,11 +127,29 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
         cmd.Parameters.AddWithValue("@top", Math.Clamp(top, 1, 200));
         Text(cmd, "@text", text);
         Text(cmd, "@like", "%" + EscapeLike(text) + "%");
+        Text(cmd, "@compact", "%" + EscapeLike(text.Replace(" ", "").ToUpperInvariant()) + "%");
+        Text(cmd, "@art", ArtFor(text));
+        string digits = AmountDigits(text);
+        Text(cmd, "@digits", digits.Length == 0 ? "" : "%" + digits + "%");
         var hits = new List<InvoiceSummary>();
         foreach (var r in await RowsAsync(cmd, ct))
             hits.Add(new InvoiceSummary(r.Text("RECHNUNG"), P2PlusInvoiceMapper.NumberPrinted(r),
-                P2PlusInvoiceMapper.KindOf(r.Text("ART")), r.Date("DATUM"), P2PlusInvoiceMapper.BuyerName(r), r.Text("PROJEKT"), r.Amount("BRUTTO")));
+                P2PlusInvoiceMapper.KindOf(r.Text("ART")), r.Date("DATUM"), P2PlusInvoiceMapper.BuyerName(r), r.Text("PROJEKT"), r.Amount("BRUTTO"))
+            { Plant = r.Text("AOWERK") });
         return hits;
+    }
+
+    public async Task<IReadOnlyList<CustomerHit>> SearchCustomersAsync(string text, int top, CancellationToken ct)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0) return [];
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = Command(conn, CustomerSearchSql);
+        cmd.Parameters.AddWithValue("@top", Math.Clamp(top, 1, 50));
+        Text(cmd, "@like", "%" + EscapeLike(text) + "%");
+        return (await RowsAsync(cmd, ct))
+            .Select(r => new CustomerHit(r.Text("ADRESSE"), P2PlusInvoiceMapper.BuyerName(r), P2PlusInvoiceMapper.AddressLines(r), P2PlusInvoiceMapper.BuyerAddress(r)))
+            .ToList();
     }
 
     public async Task<P2PlusInvoiceRecord?> LoadAsync(string invoiceNo, CancellationToken ct)
@@ -138,6 +200,27 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
 
     internal static string ReadOnlyConnection(string connection)
         => new SqlConnectionStringBuilder(connection) { ApplicationIntent = ApplicationIntent.ReadOnly }.ConnectionString;
+
+    /// <summary>The ART of the kind the list shows, when the text is (the start of) its word: "corr" finds corrections.</summary>
+    internal static string ArtFor(string text)
+    {
+        string t = text.Trim();
+        if (t.Length < 3) return "";
+        foreach (var (art, word) in new[] { ("A", "Prepayment"), ("R", "Invoice"), ("G", "Correction") })
+            if (word.StartsWith(t, StringComparison.OrdinalIgnoreCase)) return art;
+        return "";
+    }
+
+    /// <summary>
+    /// The digits of an amount as the list shows it ("1.302.736,74", "736,7", "302.647"), for matching the gross; empty
+    /// when the text holds anything else.
+    /// </summary>
+    internal static string AmountDigits(string text)
+    {
+        string t = text.Trim().TrimStart('-').Replace("€", "").Trim();
+        if (t.Length == 0 || !t.Any(char.IsAsciiDigit) || t.Any(c => !char.IsAsciiDigit(c) && c != '.' && c != ',')) return "";
+        return new string(t.Where(char.IsAsciiDigit).ToArray());
+    }
 
     internal static string EscapeLike(string text)
         => text.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");

@@ -1,11 +1,13 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { changedTexts, contactOf, describeMatch, parseMatch, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView } from '../src/lib/p2pluslogic';
 import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
 const draft = (): ReworkDraft => ({
   shape: 1, invoiceNo: 'M-2026-AR-21001', version: 0, title: 'Schlussrechnung', date: '2026-03-10', postingDate: null,
   acceptanceDate: null, yourOrder: '', yourReference: '', buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
+  initials: '', onSite: null, contact: null,
   positions: [{ position: 1, text: 'Item', quantity: 1, unit: 'Stück', unitPrice: 100, total: 100, vatRate: 19, vat: 19, articleNo: 'A', description: '', source: 'p2plus', included: true, rule: null, edited: false }],
   deductions: [{ invoiceNo: 'M-2025-AR-20001', numberPrinted: '12C20001', kind: 'prepayment', date: null, net: 50, vat: 9.5, gross: 59.5, included: true, payments: [{ date: '2025-12-01', amount: 30 }, { date: null, amount: 29.5 }], unresolved: false }],
   totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
@@ -33,7 +35,9 @@ test('dates go both ways and impossible days are refused', () => {
   assert.equal(parseGermanDay('28.08.2026'), '2026-08-28');
   assert.equal(parseGermanDay('1.3.26'), '2026-03-01');
   assert.equal(parseGermanDay('31.02.2026'), null);
-  assert.equal(parseGermanDay('2026-08-28'), null);
+  assert.equal(parseGermanDay('2026-08-28'), '2026-08-28');
+  assert.equal(parseGermanDay('28/08/2026'), '2026-08-28');
+  assert.equal(parseGermanDay('2026-02-31'), null);
 });
 
 test('an edited position is marked so the service recalculates it', () => {
@@ -76,3 +80,40 @@ test('only added positions can be removed, and order positions already on the in
   const printed = { orderPositions: [op(' item '), op('N02'), op('  ')] } as unknown as Parameters<typeof orderPositionsToOffer>[0];
   assert.deepEqual(orderPositionsToOffer(printed, draft()).map((o) => o.text), ['N02']);
 });
+
+test('the switcher keeps a stored company while it exists, else takes the first, and Unassigned stays chosen', () => {
+  const companies = [{ code: 'MB' }, { code: 'OT' }];
+  assert.equal(selectedCompany('ot', companies), 'OT');
+  assert.equal(selectedCompany('GONE', companies), 'MB');
+  assert.equal(selectedCompany(null, companies), 'MB');
+  assert.equal(selectedCompany(UNASSIGNED, companies), UNASSIGNED);
+  assert.equal(selectedCompany('MB', []), UNASSIGNED);
+});
+
+test('the match list is read from what the user typed and described in words', () => {
+  assert.deepEqual(parseMatch(' 17C, plant:12;17c,, * '), ['17C', 'plant:12', '*']);
+  assert.deepEqual(parseMatch(''), []);
+  assert.equal(describeMatch(['17C', 'plant:12', '*']), 'numbers 17C..., plant 12, every other invoice');
+  assert.equal(describeMatch([]), 'No invoices');
+});
+
+test('only changed fixed texts are sent', () => {
+  const before = [{ id: 'footer1/0', part: 'footer1', text: 'A' }, { id: 'footer1/1', part: 'footer1', text: 'B' }];
+  assert.deepEqual(changedTexts(before, { 'footer1/0': 'A', 'footer1/1': 'B2', 'body/9': 'x' }), { 'footer1/1': 'B2' });
+});
+
+test('sizes read as the page shows them', () => {
+  assert.equal(sizeLabel(512), '512 B');
+  assert.equal(sizeLabel(4628), '5 KB');
+  assert.equal(sizeLabel(2.5 * 1024 * 1024), '2,5 MB');
+});
+
+test('a contact edit starts from what P2Plus printed', () => {
+  const printed = { onSite: { name: 'Erika', phone: '0123', email: 'e@x.de' }, contact: { name: 'Office', phone: '', email: '' } } as unknown as InvoiceView;
+  const d = draft();
+  assert.deepEqual(contactOf(d, printed, 'onSite'), { name: 'Erika', phone: '0123', email: 'e@x.de' });
+  const edited = setContact(d, printed, 'onSite', { phone: '0999' });
+  assert.deepEqual(edited.onSite, { name: 'Erika', phone: '0999', email: 'e@x.de' });
+  assert.equal(edited.contact, null);
+});
+

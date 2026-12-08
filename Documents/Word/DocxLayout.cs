@@ -192,7 +192,9 @@ internal sealed class DocxLayout
                     list.Add(new Token { Kind = 't', Style = tab.Style, Font = tf, Ascent = ta, Descent = td });
                     break;
                 case BreakInline br:
-                    list.Add(new Token { Kind = br.Page ? 'p' : 'b' });
+                    var bt = new Token { Kind = br.Page ? 'p' : 'b', Style = br.Style };
+                    if (br.Style is { } bs) (bt.Ascent, bt.Descent) = Metrics(bt.Font = Font(bs));
+                    list.Add(bt);
                     break;
                 case ImageInline img:
                     list.Add(new Token { Kind = 'i', Image = img, Width = img.Width, Ascent = img.Height });
@@ -235,7 +237,15 @@ internal sealed class DocxLayout
         {
             switch (tok.Kind)
             {
-                case 'b': Finish(true, false); continue;
+                case 'b':
+                    // Word sets a line that holds only a line break in the break's font, not the paragraph mark's.
+                    if (tok.Style is not null && !current.Any(t => t.Kind is 'w' or 'i' or 'f' or 't'))
+                    {
+                        tok.X = cx;
+                        current.Add(tok);
+                    }
+                    Finish(true, false);
+                    continue;
                 case 'p': Finish(true, true); continue;
                 case 't':
                     var (stop, kind) = NextTab(props, x, left, cx);

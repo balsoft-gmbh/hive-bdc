@@ -19,8 +19,12 @@ public sealed class DraftStore
 
     private readonly string _connectionString;
 
+    /// <summary>The SQLite file; the invoices made in Hive BDC (<see cref="OwnInvoiceStore"/>) live in it too.</summary>
+    public string DbPath { get; }
+
     public DraftStore(string dbPath)
     {
+        DbPath = dbPath;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dbPath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
         using var conn = Open();

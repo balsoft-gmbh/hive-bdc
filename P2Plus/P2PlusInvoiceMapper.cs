@@ -18,7 +18,17 @@ public sealed record AddressView(string Name, string Street, string Postcode, st
 /// <summary>One position as P2Plus prints it.</summary>
 public sealed record PrintedPosition(
     int Position, string Text, decimal Quantity, string Unit, decimal UnitPrice, decimal Total, decimal VatRate,
-    decimal Vat, string ArticleNo, string Reference);
+    decimal Vat, string ArticleNo, string Reference)
+{
+    /// <summary>The long text line by line with each line's alignment and tab stops, blank lines kept (for the print).</summary>
+    public IReadOnlyList<DescriptionLine> ReferenceLines { get; init; } = [];
+
+    /// <summary>The order position an invoice position comes from (RECHNUNGPOS.AUFTRAGPOS); 0 when none.</summary>
+    public int OrderPosition { get; init; }
+}
+
+/// <summary>A printed line of a long text: its text (tabs kept), alignment (left, center, right, both) and tab stops in twips.</summary>
+public sealed record DescriptionLine(string Text, string Align, IReadOnlyList<LineTab> Tabs);
 
 /// <summary>The invoice as the P2Plus Word export prints it, before any rework.</summary>
 public sealed class InvoiceView
@@ -127,7 +137,8 @@ public static partial class P2PlusInvoiceMapper
     public static List<PrintedPosition> Positions(IEnumerable<P2PlusRow> rows) => rows
         .Select(p => new PrintedPosition(
             (int)p.Amount("POSITION"), p.Text("NAME"), p.Amount("MENGE"), p.Text("VKME"), p.Amount("STKERLOES"),
-            p.Amount("ERLOES"), p.Amount("UST"), p.Amount("USTPREIS"), p.Text("ARTIKEL"), LongText(p.RawText("TEXT"))))
+            p.Amount("ERLOES"), p.Amount("UST"), p.Amount("USTPREIS"), p.Text("ARTIKEL"), LongText(p.RawText("TEXT")))
+            { ReferenceLines = LongTextLines(p.RawText("TEXT")), OrderPosition = (int)p.Amount("AUFTRAGPOS") })
         .OrderBy(p => p.Position)
         .ToList();
 
@@ -145,6 +156,66 @@ public static partial class P2PlusInvoiceMapper
     }
 
     private static readonly XNamespace Word2003 = "http://schemas.microsoft.com/office/word/2003/wordml";
+
+    /// <summary>
+    /// The long text as printed lines: from a Word 2003 XML document each paragraph keeps its alignment and tab stops
+    /// (a line break inside a paragraph starts a line with the same format); plain text has no format. Line ends are
+    /// trimmed, blank lines kept, so the print shows the spacing P2Plus has.
+    /// </summary>
+    public static List<DescriptionLine> LongTextLines(string raw)
+    {
+        string trimmed = raw.TrimStart();
+        bool word = trimmed.StartsWith("<?xml", StringComparison.Ordinal) || trimmed.StartsWith("<w:wordDocument", StringComparison.Ordinal);
+        if (!word)
+        {
+            string plain = raw.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n', ' ');
+            return plain.Length == 0 ? [] : plain.Split('\n').Select(l => new DescriptionLine(l.TrimEnd(), "", [])).ToList();
+        }
+        XDocument doc;
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader(raw), settings);
+            doc = XDocument.Load(reader);
+        }
+        catch (XmlException)
+        {
+            return LongText(raw).Split('\n').Select(l => new DescriptionLine(l, "", [])).ToList();
+        }
+        var body = doc.Root?.Element(Word2003 + "body") ?? doc.Root;
+        var lines = new List<DescriptionLine>();
+        if (body is null) return lines;
+        foreach (var paragraph in body.Descendants(Word2003 + "p"))
+        {
+            var pPr = paragraph.Element(Word2003 + "pPr");
+            string align = pPr?.Element(Word2003 + "jc")?.Attribute(Word2003 + "val")?.Value switch
+            {
+                "center" => "center",
+                "right" => "right",
+                "both" or "distribute" => "both",
+                _ => "",
+            };
+            var tabs = pPr?.Element(Word2003 + "tabs")?.Elements(Word2003 + "tab")
+                .Select(t => (Val: t.Attribute(Word2003 + "val")?.Value ?? "left", Pos: int.TryParse(t.Attribute(Word2003 + "pos")?.Value, out int pos) ? pos : -1))
+                .Where(t => t.Pos >= 0 && t.Val != "clear")
+                .Select(t => new LineTab(t.Pos, t.Val is "right" or "center" or "decimal" ? t.Val : "left"))
+                .ToList() ?? [];
+            var line = new System.Text.StringBuilder();
+            foreach (var e in paragraph.Descendants())
+            {
+                if (e.Name == Word2003 + "t") line.Append(e.Value);
+                else if (e.Name == Word2003 + "tab" && e.Parent?.Name == Word2003 + "r") line.Append('\t');
+                else if (e.Name == Word2003 + "br")
+                {
+                    lines.Add(new DescriptionLine(line.ToString().TrimEnd(), align, tabs));
+                    line.Clear();
+                }
+            }
+            lines.Add(new DescriptionLine(line.ToString().TrimEnd(), align, tabs));
+        }
+        while (lines.Count > 0 && lines[^1].Text.Length == 0 && lines.Count > 1 && lines[^2].Text.Length == 0) lines.RemoveAt(lines.Count - 1);
+        return lines.All(l => l.Text.Trim().Length == 0) ? [] : lines;
+    }
 
     private static string WordXmlText(string xml)
     {
@@ -258,7 +329,7 @@ public static partial class P2PlusInvoiceMapper
 
     private static List<string> NameParts(P2PlusRow a) => new[] { a.Text("FIRMA1"), a.Text("FIRMA2") }.Where(n => n.Length > 0).ToList();
 
-    private static AddressView BuyerAddress(P2PlusRow a)
+    public static AddressView BuyerAddress(P2PlusRow a)
         => new(BuyerName(a), a.Text("STRASSE"), a.Text("PLZ"), a.Text("ORT"), CountryCode(a.Text("LAND")))
         {
             NameLines = Math.Max(1, NameParts(a).Count),

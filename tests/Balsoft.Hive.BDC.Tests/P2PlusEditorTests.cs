@@ -249,7 +249,7 @@ public sealed class P2PlusEditorTests : IDisposable
     public async Task WithoutTheFeatureEveryRouteButStatusIsRefused()
     {
         var api = Api(licensed: false);
-        Assert.Equal(403, (await Call(api, "GET", "/p2plus/invoices")).Status);
+        Assert.Equal(403, (await Call(api, "GET", "/invoices")).Status);
         Assert.Equal(403, (await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001")).Status);
         Assert.Equal(403, (await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-21001", "{}")).Status);
         var status = await Call(api, "GET", "/p2plus/status");
@@ -261,7 +261,7 @@ public sealed class P2PlusEditorTests : IDisposable
     public async Task AnUnreachableDatabaseAnswers503WithItsReason()
     {
         var api = Api(down: true);
-        var (status, body) = await Call(api, "GET", "/p2plus/invoices", "q=x");
+        var (status, body) = await Call(api, "GET", "/invoices", "q=x");
         Assert.Equal(503, status);
         Assert.Contains("not reachable", body!["error"]!.GetValue<string>());
         Assert.Equal("unreachable", (await Call(api, "GET", "/p2plus/status")).Body!["database"]!.GetValue<string>());
@@ -292,7 +292,7 @@ public sealed class P2PlusEditorTests : IDisposable
         var reopened = await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
         Assert.True(reopened.Body!["saved"]!.GetValue<bool>());
         Assert.Equal("Rechnung (überarbeitet)", reopened.Body["draft"]!["title"]!.GetValue<string>());
-        var list = await Call(api, "GET", "/p2plus/invoices");
+        var list = await Call(api, "GET", "/invoices");
         Assert.True(list.Body![0]!["hasDraft"]!.GetValue<bool>());
         Assert.True((await Call(api, "DELETE", "/p2plus/draft", "no=M-2026-AR-21001")).Body!["deleted"]!.GetValue<bool>());
     }
@@ -329,19 +329,19 @@ public sealed class P2PlusEditorTests : IDisposable
 
     // ── Host (failure cases 7, 12) ───────────────────────────────────────────────────────────────
 
-    private EditorWebHost Host()
+    private ConsoleWebHost Host()
     {
         string console = Path.Combine(_dir, "console");
         Directory.CreateDirectory(Path.Combine(console, "p2plus"));
         File.WriteAllText(Path.Combine(console, "index.html"), "<html>root</html>");
         File.WriteAllText(Path.Combine(console, "p2plus", "index.html"), "<html>editor</html>");
         File.WriteAllText(Path.Combine(_dir, "appsettings.json"), "{\"secret\":1}");
-        return new EditorWebHost(Api(), new ConsoleSite(console), NullLogger.Instance, "9.9.9", 0);
+        return new ConsoleWebHost(Api(), new ConsoleSite(console), NullLogger.Instance, "9.9.9", 0);
     }
 
     private const int EditorPort = 5090;
 
-    private static async Task<(int Status, string Body, string? Location)> Serve(EditorWebHost host, string path, IPAddress remote,
+    private static async Task<(int Status, string Body, string? Location)> Serve(ConsoleWebHost host, string path, IPAddress remote,
         string method = "GET", string? hostHeader = "127.0.0.1:5090", string? origin = null, string body = "")
     {
         var http = new DefaultHttpContext();
@@ -437,7 +437,7 @@ public sealed class P2PlusEditorTests : IDisposable
         var editor = await Serve(host, "/p2plus/", IPAddress.Loopback);
         Assert.Equal(200, editor.Status);
         Assert.Contains("editor", editor.Body);
-        Assert.Equal("/p2plus/", (await Serve(host, "/", IPAddress.Loopback)).Location);
+        Assert.Equal("/invoices/", (await Serve(host, "/", IPAddress.Loopback)).Location);
         var escape = await Serve(host, "/../appsettings.json", IPAddress.Loopback);
         Assert.Equal(404, escape.Status);
         Assert.DoesNotContain("secret", escape.Body);
@@ -504,6 +504,36 @@ public sealed class P2PlusEditorTests : IDisposable
         var (printed, draft) = WithBuyer(BillTo(firma1, firma2, firma3));
         Assert.Equal(expected, printed.BuyerAddress.Name);
         Assert.Equal(expected, BuyerName(printed, draft));
+    }
+
+    [Theory]
+    [InlineData("corr", "G")]
+    [InlineData("Invoice", "R")]
+    [InlineData("PREPAY", "A")]
+    [InlineData("in", "")]
+    [InlineData("11CG0042", "")]
+    public void AKindWordSearchesByItsArt(string text, string art) => Assert.Equal(art, P2PlusReader.ArtFor(text));
+
+    [Theory]
+    [InlineData("1.302.736,74", "130273674")]
+    [InlineData("302.647", "302647")]
+    [InlineData("-0,03 €", "003")]
+    [InlineData("11CG0042", "")]
+    [InlineData("Saved", "")]
+    [InlineData(" ", "")]
+    public void AnAmountAsShownIsSearchedByItsDigits(string text, string digits) => Assert.Equal(digits, P2PlusReader.AmountDigits(text));
+
+    [Fact]
+    public void TheListSearchCoversEveryShownColumn()
+    {
+        string sql = P2PlusReader.SearchSql;
+        Assert.Contains("P.Printed LIKE @compact", sql);                    // printed number, built as NumberPrinted builds it
+        Assert.Contains("WHEN PARSENAME(N.Dotted, 2) = 'AR' THEN RIGHT(PARSENAME(N.Dotted, 1), 5)", sql);
+        Assert.Contains("CONVERT(varchar(10), R.DATUM, 104) LIKE @like", sql);  // dd.MM.yyyy
+        Assert.Contains("R.ART = @art", sql);
+        Assert.Contains("LIKE @digits", sql);
+        Assert.Contains("R.PROJEKT LIKE @like", sql);
+        Assert.Contains("+ ' ' + ISNULL(RTRIM(A.FIRMA2), '')) LIKE @like", sql);   // a name over both lines
     }
 
     [Fact]
@@ -885,6 +915,60 @@ public sealed class P2PlusEditorTests : IDisposable
         Assert.Equal("zweigeschossig\nLänge: 51,03 m", draft.Positions[0].Description);
     }
 
+    private static P2PlusRow LinkedPosition(int pos, decimal total, int orderPos, string reference = "") => P2PlusRow.Of(
+        ("POSITION", pos), ("NAME", $" Item  {pos} "), ("MENGE", 1m), ("VKME", "Stück"), ("STKERLOES", total), ("ERLOES", total),
+        ("UST", 19m), ("USTPREIS", Math.Round(total * 0.19m, 2)), ("ARTIKEL", "TEXT"), ("TEXT", reference), ("AUFTRAGPOS", orderPos));
+
+    private static InvoiceView WithOrderTexts(params P2PlusRow[] invoicePositions)
+    {
+        var record = Record(positions: invoicePositions);
+        return P2PlusInvoiceMapper.Map(new P2PlusInvoiceRecord
+        {
+            Invoice = record.Invoice, Positions = record.Positions, Order = record.Order, BillTo = record.BillTo,
+            Company = record.Company,
+            OrderPositions = [Position(3, 500m, reference: "Haus A\r\nLänge: 10 m\r\n"), Position(4, 200m)],
+        });
+    }
+
+    [Fact]
+    public void AnEmptyInvoiceTextTakesTheLongTextOfItsOrderPosition()
+    {
+        var printed = WithOrderTexts(LinkedPosition(1, 500m, orderPos: 3), LinkedPosition(2, 200m, orderPos: 4),
+            LinkedPosition(5, 10m, orderPos: 0), LinkedPosition(6, 10m, orderPos: 9));
+        Assert.Equal(3, printed.Positions.Single(p => p.Position == 1).OrderPosition);
+        var draft = ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>());
+        Assert.Equal("Haus A\nLänge: 10 m", draft.Positions.Single(p => p.Position == 1).Description);
+        Assert.Equal("", draft.Positions.Single(p => p.Position == 2).Description);
+        Assert.Equal("", draft.Positions.Single(p => p.Position == 5).Description);
+        Assert.Equal("", draft.Positions.Single(p => p.Position == 6).Description);
+    }
+
+    [Fact]
+    public void TheInvoiceTextAndTheSavedReworkComeBeforeTheOrderText()
+    {
+        var printed = WithOrderTexts(LinkedPosition(1, 500m, orderPos: 3, reference: "own text"), LinkedPosition(2, 500m, orderPos: 3));
+        var previous = new ReworkDraft { Positions = [new DraftPosition { Text = "Item 2", Description = "clerk's text" }] };
+        var draft = ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(), previous);
+        Assert.Equal("own text", draft.Positions.Single(p => p.Position == 1).Description);
+        Assert.Equal("clerk's text", draft.Positions.Single(p => p.Position == 2).Description);
+    }
+
+    [Fact]
+    public void AnAnzahlungLineNeverCountsAsAPositionAndCannotBeSavedAsOne()
+    {
+        var (printed, draft) = Final(bookedGross: 0m);
+        decimal remaining = draft.Totals.RemainingGross;
+        foreach (var p in draft.Positions.Where(p => p.Rule == "R1")) p.Included = true;
+
+        var problems = ReworkEngine.CheckPositions(draft, printed);
+        Assert.Equal([3, 4, 5], problems.Where(m => m.Code == "deductionAsPosition").Select(m => int.Parse(m.Args["position"])).ToArray());
+
+        ReworkEngine.Recalculate(draft, printed.Gross);
+        Assert.All(draft.Positions.Where(p => p.Rule == "R1"), p => Assert.False(p.Included));
+        Assert.Equal(remaining, draft.Totals.RemainingGross);
+        Assert.Empty(ReworkEngine.CheckPositions(draft, printed));
+    }
+
     [Fact]
     public void TheOrderPositionsAreOfferedAndAnInvoiceWithoutOrderHasNone()
     {
@@ -923,10 +1007,10 @@ public sealed class P2PlusEditorTests : IDisposable
         draft.Positions.Add(new DraftPosition { Position = 10, Source = "import" });
         draft.Positions.Add(new DraftPosition { Position = 11, Source = ReworkEngine.Manual, Description = new string('x', ReworkEngine.MaxDescription + 1) });
         var problems = ReworkEngine.CheckPositions(draft, printed);
-        Assert.Contains(problems, m => m.Contains("Position 9 is not on invoice"));
-        Assert.Contains(problems, m => m.Contains("number 1 is used twice"));
-        Assert.Contains(problems, m => m.Contains("unknown source 'import'"));
-        Assert.Contains(problems, m => m.Contains("Position 11: the text is longer"));
+        Assert.Contains(problems, m => m.Code == "positionNotInP2Plus" && m.Args["position"] == "9" && m.Text.Contains("Position 9 is not on invoice"));
+        Assert.Contains(problems, m => m.Code == "positionTwice" && m.Args["position"] == "1" && m.Text.Contains("number 1 is used twice"));
+        Assert.Contains(problems, m => m.Code == "positionSource" && m.Args["source"] == "import" && m.Text.Contains("unknown source 'import'"));
+        Assert.Contains(problems, m => m.Code == "positionTooLong" && m.Args["position"] == "11" && m.Text.Contains("Position 11: the text is longer"));
     }
 
     [Fact]

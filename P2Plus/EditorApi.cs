@@ -4,9 +4,24 @@ using Balsoft.Hive.BDC.Hosting;
 namespace Balsoft.Hive.BDC.P2Plus;
 
 /// <summary>
-/// The P2Plus editor's API, behind the host's own access check:
-///   GET    /p2plus/status            licence and database state
-///   GET    /p2plus/invoices?q=&amp;top=  search
+/// The invoice editor's API, behind the host's own access check. Invoices and companies live under /invoices; what reads
+/// P2Plus lives under /p2plus and is only used for a company with the P2Plus connector:
+///   GET    /invoices?q=&amp;top=&amp;company=   the list: P2Plus invoices (source p2plus) and invoices made here (source hive)
+///   GET    /invoices/me              the user and what the roles let them do
+///   GET    /invoices/preview?id=     a kept preview (the editor's page view loads it into its PDF frame)
+///   GET    /invoices/companies       the issuing companies;  PUT saves the list (settings file)
+///   GET    /invoices/layout?company= the company's letterhead: images, fixed texts, placeholders
+///   GET    /invoices/layout/image?company=&amp;id=   one image;  PUT replaces it (PNG or JPEG)
+///   PUT    /invoices/layout/texts?company=   changes fixed texts
+///   GET    /invoices/layout/file?company=   the letterhead .docx;  PUT replaces it
+///   POST   /invoices/own             makes a new invoice (empty, a copy, or a correction)
+///   GET    /invoices/own?id=         one, with its issued versions;  PUT saves the draft;  DELETE drops the draft
+///   POST   /invoices/own/recalculate totals of the invoice in the request, nothing saved
+///   POST   /invoices/own/preview?id=&amp;keep=1   the invoice in the request as PDF, kept like /p2plus/preview
+///   POST   /invoices/own/issue?id=   saves and issues: takes the number, keeps the PDF and the e-invoices
+///   PUT    /invoices/own/issued?id=  changes an issued invoice (role Invoices.EditIssued, with a reason): a new kept version
+///   GET    /invoices/own/version?id=&amp;v=   a kept version;  GET /invoices/own/file?id=&amp;v=&amp;format=pdf|zugferd|xrechnung its file
+///   GET    /p2plus/status            licence and database state ("unused" when no company has the connector)
 ///   GET    /p2plus/invoice?no=       printed invoice and the saved draft (or the proposed rework)
 ///   POST   /p2plus/recalculate?no=   totals for an edited draft, nothing saved
 ///   PUT    /p2plus/draft?no=         save (409 when another window saved first)
@@ -15,15 +30,44 @@ namespace Balsoft.Hive.BDC.P2Plus;
 ///   GET    /p2plus/check?no=         what stops or warns for the PDF, ZUGFeRD and XRechnung
 ///   GET    /p2plus/einvoice?no=&amp;format=zugferd|xrechnung   the e-invoice file of the saved rework
 ///   GET    /p2plus/reference?no=&amp;which=   an earlier printed version from the reference folder
-/// Every route but status answers 403 when the licence lacks feature p2plus. P2Plus itself is only read.
+///   POST   /p2plus/preview?no=       the draft in the request as PDF, nothing saved; with &amp;keep=1 the PDF is
+///                                    kept for a few minutes and the answer names it: { id, warnings }
+///   GET    /p2plus/customers?q=&amp;company=   P2Plus customers, for the buyer of an invoice made here
+/// Every route needs its role (<see cref="Needed"/>); every route but status answers 403 when the licence lacks
+/// feature p2plus. Errors carry a code the console translates. P2Plus itself is only read. Every letterhead change
+/// keeps the previous file as a backup.
 /// </summary>
-public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool> licensed, P2PlusOptions? options = null)
+public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool> licensed, P2PlusOptions? options = null,
+    CompanyStore? companies = null, TimeProvider? clock = null, OwnInvoiceStore? own = null)
 {
     private readonly P2PlusOptions _options = options ?? new P2PlusOptions();
 
+    /// <summary>The licence has the feature p2plus, which the invoices need.</summary>
+    public bool Licensed => licensed();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly OwnInvoiceStore _own = own ?? new OwnInvoiceStore(drafts.DbPath, clock);
+
+    /// <summary>
+    /// Previews kept for the PDF frame, newest last. A frame loads a server URL, not a blob: a blob document inherits the
+    /// console's policy (object-src 'none') and Safari then shows an empty page instead of the PDF.
+    /// </summary>
+    private readonly List<(string Id, DateTimeOffset At, ExportResult Pdf)> _previews = [];
+    private const int KeptPreviews = 20;
+    private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
+
+    /// <summary>The companies: the settings file's list when it has one (edited on the Companies page), else the options.</summary>
+    private List<P2PlusCompany> Companies()
+    {
+        var stored = companies?.Load();
+        return stored is { Count: > 0 } ? stored : P2PlusCompanies.Effective(_options);
+    }
+
+    private string? SettingsFolder => companies?.Folder;
+
     public async Task<bool> TryRoute(ApiCall call, CancellationToken ct)
     {
-        if (!call.Path.StartsWith("/p2plus/", StringComparison.Ordinal)) return false;
+        if (!call.Path.StartsWith("/p2plus/", StringComparison.Ordinal) && call.Path != "/invoices"
+            && !call.Path.StartsWith("/invoices/", StringComparison.Ordinal)) return false;
         try
         {
             if ((call.Method, call.Path) == ("GET", "/p2plus/status"))
@@ -33,12 +77,33 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             }
             if (!licensed())
             {
-                Respond(call, 403, new { error = "The licence does not include the P2Plus editor (feature p2plus)." });
+                Fail(call, 403, "licence", "The licence does not include the invoice editor (feature p2plus).");
                 return true;
             }
+            if (!Allowed(call, Needed(call))) return true;
             switch ((call.Method, call.Path))
             {
-                case ("GET", "/p2plus/invoices"): await Search(call, ct); break;
+                case ("GET", "/invoices"): await Search(call, ct); break;
+                case ("GET", "/invoices/me"): Me(call); break;
+                case ("GET", "/invoices/preview"): KeptPreview(call); break;
+                case ("GET", "/invoices/companies"): ListCompanies(call); break;
+                case ("PUT", "/invoices/companies"): SaveCompanies(call); break;
+                case ("GET", "/invoices/layout"): LayoutInfo(call); break;
+                case ("GET", "/invoices/layout/image"): LayoutImage(call); break;
+                case ("PUT", "/invoices/layout/image"): ReplaceLayoutImage(call); break;
+                case ("PUT", "/invoices/layout/texts"): SetLayoutTexts(call); break;
+                case ("GET", "/invoices/layout/file"): LayoutDownload(call); break;
+                case ("PUT", "/invoices/layout/file"): LayoutUpload(call); break;
+                case ("POST", "/invoices/own"): await CreateOwn(call, ct); break;
+                case ("GET", "/invoices/own"): OwnAnswer(call, call.Query("id") ?? ""); break;
+                case ("PUT", "/invoices/own"): SaveOwn(call); break;
+                case ("DELETE", "/invoices/own"): DeleteOwn(call); break;
+                case ("POST", "/invoices/own/recalculate"): RecalculateOwn(call); break;
+                case ("POST", "/invoices/own/preview"): PreviewOwn(call); break;
+                case ("POST", "/invoices/own/issue"): await IssueOwn(call, ct); break;
+                case ("PUT", "/invoices/own/issued"): ChangeIssued(call); break;
+                case ("GET", "/invoices/own/version"): OwnVersion(call); break;
+                case ("GET", "/invoices/own/file"): OwnFile(call); break;
                 case ("GET", "/p2plus/invoice"): await Invoice(call, ct); break;
                 case ("POST", "/p2plus/recalculate"): await Recalculate(call, ct); break;
                 case ("PUT", "/p2plus/draft"): await Save(call, ct); break;
@@ -47,12 +112,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
                 case ("GET", "/p2plus/check"): await Check(call, ct); break;
                 case ("GET", "/p2plus/einvoice"): await Export(call, ct); break;
                 case ("GET", "/p2plus/reference"): Reference(call); break;
+                case ("POST", "/p2plus/preview"): await Preview(call, ct); break;
+                case ("GET", "/p2plus/customers"): await Customers(call, ct); break;
                 default: Respond(call, 404, new { error = "Not found." }); break;
             }
         }
         catch (P2PlusUnavailableException ex)
         {
-            Respond(call, 503, new { error = ex.Message });
+            Fail(call, 503, "p2plusDown", ex.Message);
         }
         return true;
     }
@@ -62,7 +129,9 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         bool isLicensed = licensed();
         string database = "unchecked";
         string? problem = null;
-        if (isLicensed)
+        bool uses = P2PlusCompanies.UsesP2Plus(Companies());
+        if (!uses) database = "unused";
+        if (isLicensed && uses)
         {
             try
             {
@@ -81,12 +150,62 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
     private async Task Search(ApiCall call, CancellationToken ct)
     {
         int top = int.TryParse(call.Query("top"), out var t) ? t : 50;
-        var hits = await source.SearchAsync(call.Query("q") ?? "", top, ct);
+        string text = (call.Query("q") ?? "").Trim();
+        var list = Companies();
+        string? filter = call.Query("company");
+        var chosen = filter is null ? null : list.FirstOrDefault(c => string.Equals(c.Code, filter, StringComparison.OrdinalIgnoreCase));
+        // P2Plus is asked only for a company with the connector (or Unassigned or all, while one has it).
+        bool askP2Plus = P2PlusCompanies.UsesP2Plus(list) && (chosen is null || P2PlusCompanies.HasP2Plus(chosen));
+        // "P2Plus", the source tag, lists every P2Plus invoice.
+        string p2plusText = string.Equals(text, "P2Plus", StringComparison.OrdinalIgnoreCase) ? "" : text;
+        var hits = askP2Plus ? (await source.SearchAsync(p2plusText, top, ct)).ToList() : [];
         var saved = drafts.SavedInvoices();
-        Respond(call, 200, hits.Select(h => new
+        // The Draft column shows "Saved": that word lists the invoices with a saved draft, which P2Plus does not know.
+        if (askP2Plus && text.Length >= 3 && "Saved".StartsWith(text, StringComparison.OrdinalIgnoreCase))
         {
-            h.InvoiceNo, h.NumberPrinted, h.Kind, h.Date, h.Customer, h.ProjectNo, h.Gross, hasDraft = saved.Contains(h.InvoiceNo),
-        }));
+            foreach (var no in saved.Where(no => hits.All(h => !string.Equals(h.InvoiceNo, no, StringComparison.OrdinalIgnoreCase))))
+                hits.AddRange((await source.SearchAsync(no, 5, ct)).Where(h => string.Equals(h.InvoiceNo, no, StringComparison.OrdinalIgnoreCase)));
+            hits = hits.OrderByDescending(h => h.Date).ThenByDescending(h => h.InvoiceNo, StringComparer.Ordinal).ToList();
+        }
+        var rows = hits
+            .Select(h => (Hit: h, Company: P2PlusCompanies.For(list, h.NumberPrinted, h.Plant).Company?.Code ?? P2PlusCompanies.Unassigned))
+            .Where(x => filter is null || string.Equals(x.Company, filter, StringComparison.OrdinalIgnoreCase))
+            .Select(x => new ListRow(
+                x.Hit.InvoiceNo, x.Hit.NumberPrinted, x.Hit.Kind, x.Hit.Date, x.Hit.Customer, x.Hit.ProjectNo, x.Hit.Gross,
+                saved.Contains(x.Hit.InvoiceNo), x.Company, "p2plus", "", ""))
+            .ToList();
+        var mine = _own.All()
+            .Where(o => filter is null || string.Equals(o.Company, filter, StringComparison.OrdinalIgnoreCase))
+            .Where(o => !string.Equals(text, "P2Plus", StringComparison.OrdinalIgnoreCase) && OwnMatches(o, text))
+            .Select(o => new ListRow(o.Number, o.Number, o.Kind, o.Draft.Date, BuyerOf(o), o.ProjectNo, o.Draft.Totals.RemainingGross,
+                false, o.Company, "hive", o.Id, o.Status));
+        Respond(call, 200, rows.Concat(mine).OrderByDescending(r => r.Date).ThenByDescending(r => r.InvoiceNo, StringComparer.Ordinal).Take(Math.Max(top, 1) + 50));
+    }
+
+    private sealed record ListRow(string InvoiceNo, string NumberPrinted, string Kind, DateOnly? Date, string Customer, string ProjectNo,
+        decimal Gross, bool HasDraft, string Company, string Source, string Id, string Status);
+
+    private static string BuyerOf(OwnInvoice o)
+        => o.Buyer.Name.Trim().Length > 0 ? o.Buyer.Name.Trim() : o.Draft.Recipient.FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
+
+    private static readonly System.Globalization.CultureInfo German = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+
+    /// <summary>The list search over an invoice made in Hive BDC: the same columns as for P2Plus ones, plus its source tag and state in English and German.</summary>
+    internal static bool OwnMatches(OwnInvoice o, string text)
+    {
+        string t = text.Trim();
+        if (t.Length == 0) return true;
+        bool Has(string? value) => value is { Length: > 0 } && value.Contains(t, StringComparison.OrdinalIgnoreCase);
+        string word = o.Kind switch { "prepayment" => "Prepayment", "correction" => "Correction", _ => "Invoice" };
+        if (Has(o.Number) || Has(o.ProjectNo) || Has(o.CustomerNo) || Has(BuyerOf(o)) || Has(o.Buyer.Name) || Has("Invoice") || Has("Rechnung")
+            || Has(o.IsIssued ? "Issued" : "Draft") || Has(o.IsIssued ? "Ausgestellt" : "Entwurf") || Has(o.Draft.Date?.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture))
+            || Has(o.Draft.Totals.RemainingGross.ToString("N2", German)))
+            return true;
+        if (t.Length >= 3 && word.StartsWith(t, StringComparison.OrdinalIgnoreCase)) return true;
+        string digits = P2PlusReader.AmountDigits(t);
+        if (digits.Length == 0) return false;
+        decimal g = Math.Abs(o.Draft.Totals.RemainingGross);
+        return (Math.Floor(g).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + ((int)Math.Round(g * 100 % 100)).ToString("00", System.Globalization.CultureInfo.InvariantCulture)).Contains(digits, StringComparison.Ordinal);
     }
 
     private async Task Invoice(ApiCall call, CancellationToken ct)
@@ -106,10 +225,12 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             proposed.Version = stored.Version;
             warning = stored.Problem + " The proposed rework is shown; saving replaces the stored draft.";
         }
+        var match = P2PlusCompanies.For(Companies(), printed.NumberPrinted, printed.Plant);
         Respond(call, 200, new
         {
             printed, draft, saved = stored?.Draft is not null, savedAt = stored?.SavedAt, warning,
-            sellerMissing = _options.SellerFor(printed.Plant) is null, references = References(printed.InvoiceNo),
+            sellerMissing = match.Company is null, references = References(printed.InvoiceNo),
+            company = match.Company is { } c ? new { c.Code, c.Name } : null, companyProblem = match.Problem,
         });
     }
 
@@ -129,14 +250,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         draft.OrderNo = loaded.Printed.OrderKey;
         if (ReworkEngine.CheckPositions(draft, loaded.Printed) is { Count: > 0 } problems)
         {
-            Respond(call, 400, new { error = string.Join(" ", problems), problems });
+            RespondProblems(call, 400, problems);
             return;
         }
         ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
         var result = drafts.Save(draft, draft.Version);
         if (!result.Saved)
         {
-            Respond(call, 409, new { error = "This invoice was saved in another window. Reload it to see that version.", version = result.Version });
+            Respond(call, 409, new { error = "This invoice was saved in another window. Reload it to see that version.", code = "conflict", version = result.Version });
             return;
         }
         Respond(call, 200, draft);
@@ -145,15 +266,96 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
     private async Task Pdf(ApiCall call, CancellationToken ct)
     {
         if (await Saved(call, ct) is not { } s) return;
-        var result = EInvoiceExport.Pdf(s.Draft, s.Printed, _options.SellerFor(s.Printed.Plant));
+        var result = Print(s.Draft, s.Printed);
         if (result.File is { } pdf) call.RespondFile(pdf, result.ContentType, result.FileName, inline: true);
         else Respond(call, 422, new { error = string.Join(" ", result.Problems), result.Problems, result.Warnings });
+    }
+
+    private async Task Preview(ApiCall call, CancellationToken ct)
+    {
+        if (await Printed(call, ct) is not { } loaded) return;
+        if (Body(call) is not { } draft) return;
+        ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
+        RespondPreview(call, Print(draft, loaded.Printed));
+    }
+
+    private void RespondPreview(ApiCall call, ExportResult result)
+    {
+        if (result.File is not { } pdf)
+        {
+            Respond(call, 422, new { error = string.Join(" ", result.Problems), result.Problems, result.Warnings });
+            return;
+        }
+        if (call.Query("keep") == "1")
+        {
+            string id = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            var now = _clock.GetUtcNow();
+            lock (_previews)
+            {
+                _previews.RemoveAll(p => now - p.At > PreviewLifetime);
+                _previews.Add((id, now, result));
+                if (_previews.Count > KeptPreviews) _previews.RemoveRange(0, _previews.Count - KeptPreviews);
+            }
+            Respond(call, 200, new { id, result.Warnings });
+            return;
+        }
+        if (result.Warnings.Count > 0) call.Header("X-Print-Warnings", Uri.EscapeDataString(string.Join("\n", result.Warnings)));
+        call.RespondFile(pdf, result.ContentType, result.FileName, inline: true);
+    }
+
+    private void KeptPreview(ApiCall call)
+    {
+        string id = call.Query("id") ?? "";
+        var now = _clock.GetUtcNow();
+        ExportResult? kept;
+        lock (_previews) kept = _previews.LastOrDefault(p => p.Id == id && now - p.At <= PreviewLifetime).Pdf;
+        if (kept?.File is { } pdf) call.RespondFile(pdf, kept.ContentType, kept.FileName, inline: true);
+        else Fail(call, 404, "previewGone", "This preview is no longer kept. Open the PDF tab again.");
+    }
+
+    /// <summary>
+    /// The invoice's company decides the print: its letterhead filled with the draft, or the generic Hive BDC layout
+    /// when no company of the installation has one. No company, missing seller data or a missing letterhead stop it.
+    /// </summary>
+    private ExportResult Print(ReworkDraft draft, InvoiceView printed, CompanyMatch? forced = null)
+    {
+        var list = Companies();
+        var match = forced ?? P2PlusCompanies.For(list, printed.NumberPrinted, printed.Plant);
+        if (match.Company is not { } company)
+            return list.Count == 0
+                ? EInvoiceExport.Pdf(draft, printed, null)
+                : new ExportResult(null, "", "", [match.Problem!], []);
+        var problems = P2PlusCompanies.PrintProblems(company, list, SettingsFolder);
+        if (problems.Count > 0) return new ExportResult(null, "", "", problems.Select(p => p.Text).ToList(), []);
+        if (company.Layout.Trim().Length == 0) return EInvoiceExport.Pdf(draft, printed, company.Seller);
+        string path = P2PlusCompanies.LayoutPath(company, SettingsFolder);
+        byte[] layout;
+        try
+        {
+            layout = File.ReadAllBytes(path);
+        }
+        catch (IOException ex)
+        {
+            return new ExportResult(null, "", "", [$"The layout {path} cannot be read: {ex.Message}"], []);
+        }
+        return InvoiceLayout.Pdf(layout, draft, printed, company);
+    }
+
+    private IReadOnlyDictionary<string, string>? SellerOf(InvoiceView printed)
+        => P2PlusCompanies.For(Companies(), printed.NumberPrinted, printed.Plant).Company?.Seller is { Count: > 0 } seller
+            ? new Dictionary<string, string>(seller, StringComparer.OrdinalIgnoreCase) : null;
+
+    /// <summary>The ZUGFeRD carrier: the letterhead PDF when the company has one, else the generic one.</summary>
+    private Func<ExportResult>? Carrier(ReworkDraft draft, InvoiceView printed)
+    {
+        var match = P2PlusCompanies.For(Companies(), printed.NumberPrinted, printed.Plant);
+        return match.Company is { Layout.Length: > 0 } ? () => Print(draft, printed) : null;
     }
 
     private async Task Check(ApiCall call, CancellationToken ct)
     {
         if (await Saved(call, ct) is not { } s) return;
-        var seller = _options.SellerFor(s.Printed.Plant);
+        var seller = SellerOf(s.Printed);
         object Of(string format)
         {
             var r = EInvoiceExport.EInvoice(s.Draft, s.Printed, seller, format, produce: false);
@@ -171,9 +373,178 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             return;
         }
         if (await Saved(call, ct) is not { } s) return;
-        var result = EInvoiceExport.EInvoice(s.Draft, s.Printed, _options.SellerFor(s.Printed.Plant), format);
+        var result = EInvoiceExport.EInvoice(s.Draft, s.Printed, SellerOf(s.Printed), format, carrier: Carrier(s.Draft, s.Printed));
         if (result.File is { Length: > 0 } file) call.RespondFile(file, result.ContentType, result.FileName, inline: false);
         else Respond(call, 422, new { error = string.Join(" ", result.Problems), result.Problems, result.Warnings });
+    }
+
+    private void ListCompanies(ApiCall call)
+    {
+        var list = Companies();
+        Respond(call, 200, new
+        {
+            editable = companies is not null,
+            problems = P2PlusCompanies.Validate(list).Select(p => p.Text),
+            messages = Messages(P2PlusCompanies.Validate(list)),
+            companies = list.Select(c => new
+            {
+                c.Code, c.Name, c.Match, c.Seller, c.Layout, c.NumberPattern,
+                connectors = P2PlusCompanies.HasP2Plus(c) ? new[] { P2PlusCompanies.P2PlusConnector } : [],
+                layoutFound = c.Layout.Trim().Length > 0 && File.Exists(P2PlusCompanies.LayoutPath(c, SettingsFolder)),
+                problems = P2PlusCompanies.PrintProblems(c, list, SettingsFolder).Select(p => p.Text),
+                messages = Messages(P2PlusCompanies.PrintProblems(c, list, SettingsFolder)),
+            }),
+        });
+    }
+
+    private void SaveCompanies(ApiCall call)
+    {
+        if (companies is null)
+        {
+            Fail(call, 409, "noSettings", "The editor runs without a settings file (--settings); companies cannot be saved.");
+            return;
+        }
+        List<P2PlusCompany>? list = null;
+        try
+        {
+            list = JsonSerializer.Deserialize<List<P2PlusCompany>>(call.Body, DraftStore.Json);
+        }
+        catch (JsonException)
+        {
+        }
+        if (list is null)
+        {
+            Respond(call, 400, new { error = "The company list in the request could not be read." });
+            return;
+        }
+        foreach (var c in list)
+        {
+            c.Code = c.Code.Trim();
+            c.Name = c.Name.Trim();
+            c.Match = c.Match.Select(m => m.Trim()).Where(m => m.Length > 0).ToList();
+            c.Seller = c.Seller.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key.Trim(), kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase);
+            c.Layout = c.Layout.Trim();
+            c.NumberPattern = c.NumberPattern.Trim();
+            c.Connectors = c.Connectors?.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
+        }
+        if (P2PlusCompanies.Validate(list) is { Count: > 0 } problems)
+        {
+            RespondProblems(call, 400, problems);
+            return;
+        }
+        companies.Save(list);
+        ListCompanies(call);
+    }
+
+    /// <summary>The company named by ?company= with its layout file; answers 400 or 404 itself and returns null then.</summary>
+    private (P2PlusCompany Company, string Path)? LayoutOf(ApiCall call, bool mustExist = true)
+    {
+        string code = (call.Query("company") ?? "").Trim();
+        var company = Companies().FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (company is null)
+        {
+            Fail(call, 404, "noCompany", $"There is no company {code}.", ("company", code));
+            return null;
+        }
+        string path = P2PlusCompanies.LayoutPath(company, SettingsFolder);
+        if (path.Length == 0)
+        {
+            Fail(call, 404, "companyNoLayout", $"Company {company.Code} has no layout file set.", ("company", company.Code));
+            return null;
+        }
+        if (mustExist && !File.Exists(path))
+        {
+            Fail(call, 404, "companyLayoutMissing", $"The layout of company {company.Code} is missing: {path}.", ("company", company.Code), ("path", path));
+            return null;
+        }
+        return (company, path);
+    }
+
+    private void LayoutInfo(ApiCall call)
+    {
+        if (LayoutOf(call) is not { } l) return;
+        try
+        {
+            var info = LayoutFile.Info(File.ReadAllBytes(l.Path));
+            Respond(call, 200, new { company = l.Company.Code, file = Path.GetFileName(l.Path), info.Images, info.Texts, info.Placeholders, info.Unsupported });
+        }
+        catch (Exception ex) when (ex is DocumentFormat.OpenXml.Packaging.OpenXmlPackageException or InvalidDataException or FileFormatException or IOException or System.Xml.XmlException)
+        {
+            Respond(call, 422, new { error = $"The layout {Path.GetFileName(l.Path)} cannot be read: {ex.Message}" });
+        }
+    }
+
+    private void LayoutImage(ApiCall call)
+    {
+        if (LayoutOf(call) is not { } l) return;
+        var image = LayoutFile.Image(File.ReadAllBytes(l.Path), call.Query("id") ?? "", out var type);
+        if (image is null) Fail(call, 404, "noImage", "The layout has no such image.");
+        else if (!LayoutFile.ServableImage(type)) Fail(call, 415, "imageType", $"The layout image is {type}; only PNG, JPEG and GIF are shown.", ("type", type));
+        else call.RespondFile(image, type.ToLowerInvariant(), "image", inline: true);
+    }
+
+    private void ReplaceLayoutImage(ApiCall call)
+    {
+        if (LayoutOf(call) is not { } l) return;
+        var updated = LayoutFile.ReplaceImage(File.ReadAllBytes(l.Path), call.Query("id") ?? "", call.RawBody, out var problem);
+        if (updated is null)
+        {
+            Respond(call, 400, new { error = problem });
+            return;
+        }
+        string? backup = LayoutFile.Write(l.Path, updated, _clock);
+        LayoutSaved(call, l, backup);
+    }
+
+    private void SetLayoutTexts(ApiCall call)
+    {
+        if (LayoutOf(call) is not { } l) return;
+        Dictionary<string, string>? changes = null;
+        try
+        {
+            changes = JsonSerializer.Deserialize<Dictionary<string, string>>(call.Body, DraftStore.Json);
+        }
+        catch (JsonException)
+        {
+        }
+        if (changes is null || changes.Count == 0)
+        {
+            Respond(call, 400, new { error = "Send the changed texts as {\"id\": \"text\"}." });
+            return;
+        }
+        var updated = LayoutFile.SetTexts(File.ReadAllBytes(l.Path), changes, out var problem);
+        if (updated is null)
+        {
+            Respond(call, 400, new { error = problem });
+            return;
+        }
+        string? backup = LayoutFile.Write(l.Path, updated, _clock);
+        LayoutSaved(call, l, backup);
+    }
+
+    private void LayoutDownload(ApiCall call)
+    {
+        if (LayoutOf(call) is not { } l) return;
+        call.RespondFile(File.ReadAllBytes(l.Path), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", Path.GetFileName(l.Path), inline: false);
+    }
+
+    private void LayoutUpload(ApiCall call)
+    {
+        if (LayoutOf(call, mustExist: false) is not { } l) return;
+        if (LayoutFile.CheckUpload(call.RawBody) is { Count: > 0 } problems)
+        {
+            RespondProblems(call, 400, problems);
+            return;
+        }
+        string? backup = LayoutFile.Write(l.Path, call.RawBody, _clock);
+        LayoutSaved(call, l, backup);
+    }
+
+    private void LayoutSaved(ApiCall call, (P2PlusCompany Company, string Path) l, string? backup)
+    {
+        var info = LayoutFile.Info(File.ReadAllBytes(l.Path));
+        Respond(call, 200, new { company = l.Company.Code, file = Path.GetFileName(l.Path), backup = backup is null ? null : Path.GetFileName(backup),
+            info.Images, info.Texts, info.Placeholders, info.Unsupported });
     }
 
     /// <summary>The versions the reference folder holds for an invoice: "" for {no}.pdf, else the part between the dots.</summary>
@@ -204,7 +575,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         string file = root.Length == 0 ? "" : Path.GetFullPath(Path.Combine(root, which.Length == 0 ? $"{no}.pdf" : $"{no}.{which}.pdf"));
         if (root.Length == 0 || !file.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(file))
         {
-            Respond(call, 404, new { error = $"No earlier printed version of {no} is stored." });
+            Fail(call, 404, "noPrinted", $"No earlier printed version of {no} is stored.", ("number", no));
             return;
         }
         call.RespondFile(File.ReadAllBytes(file), "application/pdf", Path.GetFileName(file), inline: true);
@@ -220,7 +591,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var stored = drafts.Load(loaded.Printed.InvoiceNo);
         if (stored?.Draft is not { } draft)
         {
-            Respond(call, 409, new { error = "Save the invoice first: the PDF and the e-invoice are made from the saved version." });
+            Fail(call, 409, "saveFirst", "Save the invoice first: the PDF and the e-invoice are made from the saved version.");
             return null;
         }
         ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
@@ -250,7 +621,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var record = await source.LoadAsync(no, ct);
         if (record is null)
         {
-            Respond(call, 404, new { error = $"P2Plus has no invoice {no}." });
+            Fail(call, 404, "p2plusNoInvoice", $"P2Plus has no invoice {no}.", ("number", no));
             return null;
         }
         var printed = P2PlusInvoiceMapper.Map(record);
@@ -276,4 +647,531 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
 
     private static void Respond(ApiCall call, int status, object body)
         => call.Respond(status, JsonSerializer.SerializeToUtf8Bytes(body, DraftStore.Json));
+
+    // ---- Invoices made in Hive BDC ----
+
+    /// <summary>The role a route needs: reading Read, work on drafts Write, the rest by name (design 2026-12-06, roles).</summary>
+    internal static string Needed(ApiCall call) => (call.Method, call.Path) switch
+    {
+        ("POST", "/invoices/own/issue") => EditorRoles.Issue,
+        ("PUT", "/invoices/own/issued") => EditorRoles.EditIssued,
+        ("PUT", var path) when path == "/invoices/companies" || path.StartsWith("/invoices/layout", StringComparison.Ordinal) => EditorRoles.ManageCompanies,
+        ("POST", "/p2plus/recalculate" or "/p2plus/preview" or "/invoices/own/recalculate" or "/invoices/own/preview") => EditorRoles.Read,
+        ("GET", _) => EditorRoles.Read,
+        _ => EditorRoles.Write,
+    };
+
+    private bool May(ApiCall call, string role) => EditorRoles.Allows(role, call.User, call.Roles, _options.Roles);
+
+    /// <summary>Answers 403 itself when the user lacks the role.</summary>
+    private bool Allowed(ApiCall call, string role)
+    {
+        if (May(call, role)) return true;
+        if (call.Roles is not null)
+            Fail(call, 403, "roleEntra", $"{call.User} has no app role {role} in the Hive BDC Entra app; ask your administrator.", ("role", role));
+        else
+            Fail(call, 403, "roleLocal", $"{call.User} may not do this: the editor settings name the users with role {role} (HiveBDC:P2Plus:Roles).", ("role", role));
+        return false;
+    }
+
+    /// <summary>An error with a code the console translates; the English text is shown where it has none.</summary>
+    private static void Fail(ApiCall call, int status, string code, string error, params (string Key, string Value)[] args)
+        => Respond(call, status, new { error, code, args = args.ToDictionary(a => a.Key, a => a.Value) });
+
+    private void Me(ApiCall call)
+    {
+        Respond(call, 200, new
+        {
+            user = call.User ?? "",
+            signedIn = call.Roles is not null,
+            read = May(call, EditorRoles.Read),
+            write = May(call, EditorRoles.Write),
+            issue = May(call, EditorRoles.Issue),
+            editIssued = May(call, EditorRoles.EditIssued),
+            manageCompanies = May(call, EditorRoles.ManageCompanies),
+            p2plus = P2PlusCompanies.UsesP2Plus(Companies()),
+        });
+    }
+
+    private async Task Customers(ApiCall call, CancellationToken ct)
+    {
+        string text = (call.Query("q") ?? "").Trim();
+        if (NoConnector(call, call.Query("company"))) return;
+        Respond(call, 200, text.Length < 2 ? [] : await source.SearchCustomersAsync(text, 20, ct));
+    }
+
+    /// <summary>Answers 400 itself when the named company has no P2Plus connector (failure case C2).</summary>
+    private bool NoConnector(ApiCall call, string? code)
+    {
+        var list = Companies();
+        if (code is null && P2PlusCompanies.UsesP2Plus(list)) return false;
+        var company = list.FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (list.Count == 0 || company is not null && P2PlusCompanies.HasP2Plus(company)) return false;
+        Fail(call, 400, "noConnector", $"Company {code} has no P2Plus connector.", ("company", code ?? ""));
+        return true;
+    }
+
+    private sealed class CreateRequest
+    {
+        public string Company { get; set; } = "";
+        public string Kind { get; set; } = "invoice";
+
+        /// <summary>Start from this P2Plus invoice (its saved rework when it has one) or this Hive BDC invoice.</summary>
+        public string CopyNo { get; set; } = "";
+        public string CopyId { get; set; } = "";
+
+        /// <summary>The invoice a correction corrects: a P2Plus invoice or an issued Hive BDC one. Copied too, unless a copy is named.</summary>
+        public string CorrectsNo { get; set; } = "";
+        public string CorrectsId { get; set; } = "";
+    }
+
+    private async Task CreateOwn(ApiCall call, CancellationToken ct)
+    {
+        CreateRequest? request = null;
+        try
+        {
+            request = JsonSerializer.Deserialize<CreateRequest>(call.Body, DraftStore.Json);
+        }
+        catch (JsonException)
+        {
+        }
+        if (request is null)
+        {
+            Respond(call, 400, new { error = "The new invoice in the request could not be read." });
+            return;
+        }
+        var company = Companies().FirstOrDefault(c => string.Equals(c.Code, request.Company.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (company is null)
+        {
+            Fail(call, 400, "noCompany", $"Choose a company for the new invoice; there is no company '{request.Company}'.", ("company", request.Company));
+            return;
+        }
+        if ((request.CopyNo.Trim().Length > 0 || request.CorrectsNo.Trim().Length > 0) && NoConnector(call, company.Code)) return;
+        bool corrects = request.CorrectsNo.Trim().Length > 0 || request.CorrectsId.Trim().Length > 0;
+        string kind = corrects ? "correction" : request.Kind.Trim().ToLowerInvariant();
+        if (!OwnInvoice.Kinds.Contains(kind))
+        {
+            Fail(call, 400, "kindUnknown", $"Unknown kind '{request.Kind}': invoice, prepayment or correction.", ("kind", request.Kind));
+            return;
+        }
+        var invoice = new OwnInvoice { Company = company.Code, Kind = kind };
+        string copyNo = request.CopyNo.Trim(), copyId = request.CopyId.Trim();
+        if (copyNo.Length == 0 && copyId.Length == 0)
+        {
+            copyNo = request.CorrectsNo.Trim();
+            copyId = request.CorrectsId.Trim();
+        }
+        if (copyNo.Length > 0)
+        {
+            var record = await source.LoadAsync(copyNo, ct);
+            if (record is null)
+            {
+                Fail(call, 404, "p2plusNoInvoice", $"P2Plus has no invoice {copyNo}.", ("number", copyNo));
+                return;
+            }
+            var printed = P2PlusInvoiceMapper.Map(record);
+            var from = drafts.Load(printed.InvoiceNo)?.Draft ?? ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>());
+            CopyFrom(invoice, from, printed.BuyerAddress, printed.CustomerNo, printed.ProjectNo);
+        }
+        else if (copyId.Length > 0)
+        {
+            if (_own.Load(copyId) is not { } other)
+            {
+                Fail(call, 404, "missing", $"There is no Hive BDC invoice {copyId}.");
+                return;
+            }
+            var buyer = other.Buyer;
+            CopyFrom(invoice, other.Draft, new AddressView(buyer.Name, buyer.Street, buyer.Postcode, buyer.City, buyer.Country) { NameLines = buyer.NameLines },
+                other.CustomerNo, other.ProjectNo);
+        }
+        if (request.CorrectsNo.Trim().Length > 0)
+        {
+            var record = await source.LoadAsync(request.CorrectsNo.Trim(), ct);
+            if (record is null)
+            {
+                Fail(call, 404, "p2plusNoInvoice", $"P2Plus has no invoice {request.CorrectsNo}.", ("number", request.CorrectsNo));
+                return;
+            }
+            var printed = P2PlusInvoiceMapper.Map(record);
+            invoice.CorrectedNumber = printed.NumberPrinted.Length > 0 ? printed.NumberPrinted : printed.InvoiceNo;
+            invoice.CorrectedDate = printed.Date;
+        }
+        else if (request.CorrectsId.Trim().Length > 0)
+        {
+            if (_own.Load(request.CorrectsId.Trim()) is not { IsIssued: true } corrected)
+            {
+                Fail(call, 400, "correctsNotIssued", "A correction corrects an issued invoice; this one is not issued.");
+                return;
+            }
+            invoice.CorrectedNumber = corrected.Number;
+            invoice.CorrectedDate = corrected.Draft.Date;
+        }
+        invoice.Draft.Title = OwnInvoice.TitleFor(kind);
+        invoice.Draft.Date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), Berlin).DateTime);
+        invoice.Draft.DueDate = null;
+        OwnInvoice.Recalculate(invoice.Draft);
+        var created = _own.Create(invoice, call.User ?? "");
+        OwnAnswer(call, created.Id);
+    }
+
+    private static readonly TimeZoneInfo Berlin = FindBerlin();
+
+    private static TimeZoneInfo FindBerlin()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.Local; }
+    }
+
+    /// <summary>Takes buyer, texts, contacts and the positions on the invoice; deductions and P2Plus links stay behind.</summary>
+    private static void CopyFrom(OwnInvoice invoice, ReworkDraft from, AddressView buyer, string customerNo, string projectNo)
+    {
+        var copy = JsonSerializer.Deserialize<ReworkDraft>(JsonSerializer.Serialize(from, DraftStore.Json), DraftStore.Json)!;
+        invoice.Buyer = new OwnBuyer { Name = buyer.Name, Street = buyer.Street, Postcode = buyer.Postcode, City = buyer.City, Country = buyer.Country, NameLines = buyer.NameLines };
+        invoice.CustomerNo = customerNo;
+        invoice.ProjectNo = projectNo;
+        invoice.Draft = new ReworkDraft
+        {
+            YourOrder = copy.YourOrder,
+            YourReference = copy.YourReference,
+            BuyerReference = copy.BuyerReference,
+            BuyerEInvoiceAddress = copy.BuyerEInvoiceAddress,
+            Subject = copy.Subject,
+            Recipient = copy.Recipient,
+            Initials = copy.Initials,
+            OnSite = copy.OnSite,
+            Contact = copy.Contact,
+            Positions = copy.Positions.Where(p => p.Included && p.Rule is null).Select((p, i) =>
+            {
+                p.Position = i + 1;
+                p.Source = ReworkEngine.Manual;
+                p.Edited = false;
+                return p;
+            }).ToList(),
+        };
+    }
+
+    private void OwnAnswer(ApiCall call, string id)
+    {
+        if (_own.Load(id.Trim()) is not { } invoice)
+        {
+            Fail(call, 404, "missing", $"There is no Hive BDC invoice {id}.");
+            return;
+        }
+        var list = Companies();
+        var company = list.FirstOrDefault(c => string.Equals(c.Code, invoice.Company, StringComparison.OrdinalIgnoreCase));
+        var problems = company is null
+            ? [CompanyGone(invoice.Company)]
+            : P2PlusCompanies.PrintProblems(company, list, SettingsFolder);
+        if (company is not null && company.NumberPattern.Trim().Length == 0 && !invoice.IsIssued)
+            problems.Add(new("noRange", $"Company {company.Code} has no number range, so its invoices cannot be issued yet; set it on the Companies page.",
+                ("company", company.Code)));
+        Respond(call, 200, new
+        {
+            invoice,
+            company = company is null ? null : new { company.Code, company.Name, company.NumberPattern },
+            companyProblems = problems.Select(p => p.Text),
+            companyMessages = Messages(problems),
+            versions = _own.Versions(invoice.Id),
+            p2plus = company is not null && P2PlusCompanies.HasP2Plus(company),
+            may = new
+            {
+                write = May(call, EditorRoles.Write),
+                issue = May(call, EditorRoles.Issue),
+                editIssued = May(call, EditorRoles.EditIssued),
+            },
+        });
+    }
+
+    private OwnInvoice? OwnBody(ApiCall call)
+    {
+        try
+        {
+            if (JsonSerializer.Deserialize<OwnInvoice>(call.Body, DraftStore.Json) is { } invoice)
+            {
+                invoice.Id = (call.Query("id") ?? invoice.Id).Trim();
+                invoice.Draft ??= new ReworkDraft();
+                invoice.Buyer ??= new OwnBuyer();
+                OwnInvoice.Recalculate(invoice.Draft);
+                if (invoice.Draft.Title.Trim().Length == 0) invoice.Draft.Title = OwnInvoice.TitleFor(invoice.Kind);
+                return invoice;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        Respond(call, 400, new { error = "The invoice in the request could not be read." });
+        return null;
+    }
+
+    private void RecalculateOwn(ApiCall call)
+    {
+        if (OwnBody(call) is { } invoice) Respond(call, 200, invoice.Draft);
+    }
+
+    private void SaveOwn(ApiCall call)
+    {
+        if (OwnBody(call) is not { } invoice) return;
+        var problems = OwnInvoice.PositionProblems(invoice.Draft);
+        if (!OwnInvoice.Kinds.Contains(invoice.Kind))
+            problems.Add(new("kindUnknown", $"Unknown kind '{invoice.Kind}': invoice, prepayment or correction.", ("kind", invoice.Kind)));
+        if (problems.Count > 0)
+        {
+            RespondProblems(call, 400, problems);
+            return;
+        }
+        var (outcome, _) = _own.Save(invoice, invoice.Version);
+        if (OwnRefused(call, outcome)) return;
+        OwnAnswer(call, invoice.Id);
+    }
+
+    private void DeleteOwn(ApiCall call)
+    {
+        string id = (call.Query("id") ?? "").Trim();
+        switch (_own.Delete(id))
+        {
+            case OwnOutcome.Done: Respond(call, 200, new { deleted = true }); break;
+            case OwnOutcome.Issued: Fail(call, 405, "issuedNoDelete", "An issued invoice cannot be deleted; correct it with a correction invoice."); break;
+            default: Fail(call, 404, "missing", $"There is no Hive BDC invoice {id}."); break;
+        }
+    }
+
+    /// <summary>Answers the refusals every write shares; false when the write went through.</summary>
+    private bool OwnRefused(ApiCall call, OwnOutcome outcome)
+    {
+        (int status, string code, string error) = outcome switch
+        {
+            OwnOutcome.Done => (0, "", ""),
+            OwnOutcome.Missing => (404, "missing", "There is no such invoice."),
+            OwnOutcome.Conflict => (409, "conflict", "This invoice was saved in another window. Reload it to see that version."),
+            OwnOutcome.Issued => (409, "issued", "This invoice is issued: it is read only, and only a user with role Invoices.EditIssued can change it."),
+            OwnOutcome.NotIssued => (409, "notIssued", "This invoice is not issued yet; save it as a draft."),
+            OwnOutcome.RangeFull => (409, "rangeFull", "The company's number range is full; nothing was issued. Widen the counter on the Companies page."),
+            OwnOutcome.Taken => (409, "numberTaken", "The next number of the range is already used by another invoice; nothing was issued. Check the companies' number ranges."),
+            _ => (500, "internal", outcome.ToString()),
+        };
+        if (status == 0) return false;
+        Fail(call, status, code, error);
+        return true;
+    }
+
+    private (P2PlusCompany? Company, EditorMessage? Problem) OwnCompany(OwnInvoice invoice, string code)
+    {
+        var company = Companies().FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase));
+        return company is null ? (null, CompanyGone(code)) : (company, null);
+    }
+
+    private static EditorMessage CompanyGone(string code)
+        => new("companyGone", $"The company {code} of this invoice no longer exists; add it again on the Companies page.", ("company", code));
+
+    private static IEnumerable<object> Messages(IEnumerable<EditorMessage> problems) => problems.Select(p => new { p.Code, text = p.Text, args = p.Args });
+
+    private void PreviewOwn(ApiCall call)
+    {
+        if (OwnBody(call) is not { } invoice) return;
+        if (_own.Load(invoice.Id) is not { } stored)
+        {
+            Fail(call, 404, "missing", $"There is no Hive BDC invoice {invoice.Id}.");
+            return;
+        }
+        var (company, problem) = OwnCompany(invoice, stored.Company);
+        if (company is null)
+        {
+            Respond(call, 422, new { error = problem, problems = new[] { problem } });
+            return;
+        }
+        if (stored.IsIssued) invoice.Number = stored.Number;
+        else invoice.Number = "";
+        RespondPreview(call, Print(invoice.Draft, invoice.View(), new CompanyMatch(company, null)));
+    }
+
+    /// <summary>The print and the e-invoices of an invoice whose number is set. Null with the reasons when the print or ZUGFeRD fails.</summary>
+    private (IssuedFiles? Files, List<EditorMessage> Problems, List<string> Warnings) Render(OwnInvoice invoice, P2PlusCompany company)
+    {
+        var view = invoice.View();
+        var problems = invoice.IssueProblems();
+        problems.AddRange(InvoiceLayout.Required(invoice.Draft, view));
+        if (problems.Count > 0) return (null, problems, []);
+        var pdf = Print(invoice.Draft, view, new CompanyMatch(company, null));
+        var warnings = pdf.Warnings.ToList();
+        if (pdf.File is not { } printedPdf) return (null, pdf.Problems.Select(p => new EditorMessage("print", p, ("text", p))).ToList(), warnings);
+        var seller = company.Seller.Count > 0 ? new Dictionary<string, string>(company.Seller, StringComparer.OrdinalIgnoreCase) : null;
+        var zugferd = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.Zugferd, carrier: () => pdf);
+        if (zugferd.File is not { Length: > 0 } zugferdPdf)
+            return (null, [new("eInvoiceFailed", "The e-invoice check failed, so nothing was issued."),
+                .. zugferd.Problems.Concat(zugferd.Warnings).Select(p => new EditorMessage("eInvoice", p, ("text", p)))], warnings);
+        var xrechnung = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.XRechnung);
+        string notes = xrechnung.File is { Length: > 0 } ? "" : "XRechnung was not made: " + string.Join(" ", xrechnung.Problems.Concat(xrechnung.Warnings));
+        return (new IssuedFiles(printedPdf, zugferdPdf, xrechnung.File is { Length: > 0 } x ? x : null, notes), [], warnings);
+    }
+
+    private async Task IssueOwn(ApiCall call, CancellationToken ct)
+    {
+        if (OwnBody(call) is not { } invoice) return;
+        if (_own.Load(invoice.Id) is not { } stored)
+        {
+            Fail(call, 404, "missing", $"There is no Hive BDC invoice {invoice.Id}.");
+            return;
+        }
+        if (stored.IsIssued)
+        {
+            OwnRefused(call, OwnOutcome.Issued);
+            return;
+        }
+        var (company, problem) = OwnCompany(invoice, stored.Company);
+        if (company is null)
+        {
+            Fail(call, 409, problem!.Code, problem.Text, problem.Args.Select(a => (a.Key, a.Value)).ToArray());
+            return;
+        }
+        var list = Companies();
+        var before = new List<EditorMessage>();
+        if (company.NumberPattern.Trim().Length == 0)
+            before.Add(new("noRange", $"Company {company.Code} has no number range; set it on the Companies page.", ("company", company.Code)));
+        before.AddRange(P2PlusCompanies.PrintProblems(company, list, SettingsFolder));
+        before.AddRange(invoice.IssueProblems());
+        if (invoice.Draft.Date is null) before.Add(new("dateMissing", "The invoice date is missing."));
+        if (before.Count > 0)
+        {
+            RespondProblems(call, 400, before);
+            return;
+        }
+        var (outcome, ticket, _) = _own.BeginIssue(invoice.Id, invoice.Version, company.Code, company.NumberPattern, invoice.Draft.Date!.Value);
+        if (OwnRefused(call, outcome)) return;
+        using (ticket)
+        {
+            string number = ticket!.Number;
+            if (P2PlusCompanies.HasP2Plus(company))
+            {
+                IReadOnlyList<InvoiceSummary> known;
+                try
+                {
+                    known = await source.SearchAsync(number, 5, ct);
+                }
+                catch (P2PlusUnavailableException ex)
+                {
+                    Fail(call, 503, "issueP2PlusDown", $"P2Plus could not be asked whether {number} is free, so nothing was issued: {ex.Message}", ("number", number));
+                    return;
+                }
+                if (known.Any(h => string.Equals(h.NumberPrinted, number, StringComparison.OrdinalIgnoreCase) || string.Equals(h.InvoiceNo, number, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Fail(call, 409, "numberInP2Plus", $"The number {number} exists in P2Plus, so nothing was issued. Change the number range of {company.Name} on the Companies page.",
+                        ("number", number), ("company", company.Name));
+                    return;
+                }
+            }
+            invoice.Number = number;
+            var (files, problems, warnings) = Render(invoice, company);
+            if (files is null)
+            {
+                RespondProblems(call, 422, problems, warnings);
+                return;
+            }
+            ticket.Complete(invoice, files, call.User ?? "");
+        }
+        OwnAnswer(call, invoice.Id);
+    }
+
+    /// <summary>Problems as English text and as codes with values, which the console translates.</summary>
+    private static void RespondProblems(ApiCall call, int status, List<EditorMessage> problems, List<string>? warnings = null)
+        => Respond(call, status, new
+        {
+            error = string.Join(" ", problems.Select(p => p.Text)),
+            problems = problems.Select(p => p.Text),
+            messages = Messages(problems),
+            warnings = warnings ?? [],
+        });
+
+    private sealed class ChangeRequest
+    {
+        public OwnInvoice? Invoice { get; set; }
+        public string Reason { get; set; } = "";
+    }
+
+    private void ChangeIssued(ApiCall call)
+    {
+        ChangeRequest? request = null;
+        try
+        {
+            request = JsonSerializer.Deserialize<ChangeRequest>(call.Body, DraftStore.Json);
+        }
+        catch (JsonException)
+        {
+        }
+        if (request?.Invoice is not { } invoice)
+        {
+            Respond(call, 400, new { error = "The change in the request could not be read." });
+            return;
+        }
+        string reason = request.Reason.Trim();
+        if (reason.Length == 0)
+        {
+            Fail(call, 400, "reasonMissing", "Say why the issued invoice changes; the reason is kept with the new version.");
+            return;
+        }
+        invoice.Id = (call.Query("id") ?? invoice.Id).Trim();
+        OwnInvoice.Recalculate(invoice.Draft);
+        if (_own.Load(invoice.Id) is not { } stored)
+        {
+            Fail(call, 404, "missing", $"There is no Hive BDC invoice {invoice.Id}.");
+            return;
+        }
+        if (!stored.IsIssued)
+        {
+            OwnRefused(call, OwnOutcome.NotIssued);
+            return;
+        }
+        if (stored.Version != invoice.Version)
+        {
+            OwnRefused(call, OwnOutcome.Conflict);
+            return;
+        }
+        var (company, problem) = OwnCompany(invoice, stored.Company);
+        if (company is null)
+        {
+            Fail(call, 409, problem!.Code, problem.Text, problem.Args.Select(a => (a.Key, a.Value)).ToArray());
+            return;
+        }
+        invoice.Number = stored.Number;
+        var (files, problems, warnings) = Render(invoice, company);
+        if (files is null)
+        {
+            RespondProblems(call, 422, problems, warnings);
+            return;
+        }
+        var (outcome, _) = _own.SaveChange(invoice, invoice.Version, files, call.User ?? "", reason);
+        if (OwnRefused(call, outcome)) return;
+        OwnAnswer(call, invoice.Id);
+    }
+
+    private void OwnVersion(ApiCall call)
+    {
+        string id = (call.Query("id") ?? "").Trim();
+        if (!int.TryParse(call.Query("v"), out int v) || _own.Version(id, v) is not { } invoice)
+        {
+            Fail(call, 404, "noVersion", "There is no such version.");
+            return;
+        }
+        Respond(call, 200, invoice);
+    }
+
+    private void OwnFile(ApiCall call)
+    {
+        string id = (call.Query("id") ?? "").Trim();
+        string format = (call.Query("format") ?? "").Trim().ToLowerInvariant();
+        if (!int.TryParse(call.Query("v"), out int v) || _own.Version(id, v) is not { } invoice)
+        {
+            Fail(call, 404, "noVersion", "There is no such version.");
+            return;
+        }
+        var file = _own.File(id, v, format);
+        if (file is null)
+        {
+            string why = _own.Versions(id).FirstOrDefault(x => x.Issue == v)?.Notes ?? "";
+            Respond(call, 404, new { error = format is "pdf" or "zugferd" or "xrechnung" ? $"This version has no {format} file. {why}".Trim() : "Name the format: pdf, zugferd or xrechnung." });
+            return;
+        }
+        string stem = EInvoiceExport.FileStem(invoice.View()) + (v > 1 ? $"-v{v}" : "");
+        if (format == "xrechnung") call.RespondFile(file, "application/xml", stem + ".xml", inline: false);
+        else call.RespondFile(file, "application/pdf", stem + (format == "zugferd" ? "-zugferd" : "") + ".pdf", inline: format == "pdf");
+    }
 }

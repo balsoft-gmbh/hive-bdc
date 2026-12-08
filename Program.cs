@@ -18,7 +18,7 @@ using Serilog;
 //                        HiveBDC --word-read <file.docx>            (print the JSON and problems Hive BDC reads from a Word invoice)
 //                        HiveBDC --word-pdf <file.docx> [out.pdf]   (render a Word invoice to PDF with the built-in renderer)
 //                        HiveBDC --word-template <out.docx>         (write the generic Hive BDC Word invoice template)
-//   P2Plus editor:       HiveBDC --editor [--port 5090] [--console <dir>] [--drafts <file.db>] [--reference <dir>] [--settings <file.json>]   (http://127.0.0.1:5090/p2plus/)
+//   Invoice editor:      HiveBDC --editor [--port 5090] [--console <dir>] [--drafts <file.db>] [--reference <dir>] [--settings <file.json>]   (http://127.0.0.1:5090/invoices/)
 //   Service setup:       HiveBDC install   [--dry-run]   (elevated, interactive)
 //                        HiveBDC uninstall                (elevated, interactive)
 //   Unattended setup:    HiveBDC install --quiet [--input <dir>] [--output <dir>]
@@ -93,6 +93,7 @@ for (int i = 0; i < args.Length; i++)
     if (flagSet.Contains(a, StringComparer.OrdinalIgnoreCase)) continue;
     if (a.Equals("--dump-embedded", StringComparison.OrdinalIgnoreCase)) { i++; continue; } // skip its value
     if (a.Equals("--install-license", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
+    if (a.Equals("--settings", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
     configArgs.Add(a);
 }
 
@@ -119,6 +120,20 @@ var switchMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnore
     ["--poll"] = $"{sectionName}:PollSeconds",
     ["-p"] = $"{sectionName}:PollSeconds",
 };
+// --settings <file.json>: more settings on top of appsettings.json (a dev instance; the companies of the invoices are
+// written back into it).
+string? extraSettings = null;
+var settingsIdx = Array.FindIndex(args, a => a.Equals("--settings", StringComparison.OrdinalIgnoreCase));
+if (settingsIdx >= 0)
+{
+    if (settingsIdx + 1 >= args.Length || !File.Exists(args[settingsIdx + 1]))
+    {
+        Console.Error.WriteLine("--settings needs an existing JSON file.");
+        return 2;
+    }
+    extraSettings = Path.GetFullPath(args[settingsIdx + 1]);
+    builder.Configuration.AddJsonFile(extraSettings, optional: false, reloadOnChange: true);
+}
 builder.Configuration.AddCommandLine(configArgs.ToArray(), switchMappings);
 
 // appsettings.json is loaded by Host.CreateApplicationBuilder with reloadOnChange:true
@@ -218,11 +233,38 @@ if (OperatingSystem.IsWindows())
 // POST /config writes appsettings.json atomically (the file-watcher then hot-reloads it).
 var appVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
 if (runMode == RunModes.Local)
-    builder.Services.AddSingleton<IHostedService>(sp => new LocalStatusServer(
+{
+    builder.Services.AddSingleton(sp => new LocalStatusServer(
         sp.GetRequiredService<IOptionsMonitor<BDCOptions>>(),
         sp.GetRequiredService<IStateStore>(),
         sp.GetRequiredService<ILogger<LocalStatusServer>>(),
         resolvedLogDir, appVersion, settingsPath) { TestRuns = testRuns });
+    builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<LocalStatusServer>());
+
+    // The web console of this machine with the instance pages and, with the licence feature p2plus, the invoices
+    // (design 2026-12-06-one-console-with-invoices.md). Off unless HiveBDC:Console:Enabled; a port in use stops only the console.
+    var consoleSection = builder.Configuration.GetSection($"{sectionName}:Console");
+    if (consoleSection.GetValue<bool>("Enabled"))
+    {
+        int consolePort = consoleSection.GetValue<int?>("Port") ?? ConsoleWebHost.DefaultPort;
+        string consoleRoot = consoleSection["Root"] is { Length: > 0 } root ? root : ConsoleSite.DefaultRoot;
+        builder.Services.AddSingleton<IHostedService>(sp =>
+        {
+            var consoleLog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Console");
+            var monitor = sp.GetRequiredService<IOptionsMonitor<BDCOptions>>();
+            bool Licensed()
+            {
+                var current = monitor.CurrentValue;
+                return licenseStore.Check(current, licenseTenant.Scope(current), DateOnly.FromDateTime(DateTime.Today)).HasFeature(LicenseFeatures.P2Plus);
+            }
+            var invoices = EditorProgram.Invoices(builder.Configuration, extraSettings ?? settingsPath, Balsoft.Hive.BDC.P2Plus.DraftStore.DefaultPath, null, Licensed,
+                problem => consoleLog.LogWarning("{Problem}", problem));
+            return new ConsoleWebHost(invoices?.Api, new ConsoleSite(consoleRoot), consoleLog, appVersion, consolePort, invoices?.SignIn,
+                sp.GetRequiredService<LocalStatusServer>(),
+                new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)));
+        });
+    }
+}
 else
 {
     // Azure: the same API handlers, with the instance's settings blob, licence blob and tenant, served by the web host
@@ -252,7 +294,9 @@ else
             var current = sp.GetRequiredService<IOptionsMonitor<BDCOptions>>().CurrentValue;
             current.Normalize();
             return current;
-        }));
+        },
+        settings: new TableUserSettingsStore(AzureTableRows.For(azureRun.StorageConnection.Trim(), azureRun.TableEndpoint.Trim()),
+            azureRun.TablePrefix.Trim(), problem => sp.GetRequiredService<ILoggerFactory>().CreateLogger("UserSettings").LogWarning("{Problem}", problem))));
 }
 
 using var host = builder.Build();

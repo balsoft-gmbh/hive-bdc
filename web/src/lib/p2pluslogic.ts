@@ -1,3 +1,5 @@
+import { amountText, day as dayInFormat, formatting, moment, moneyText, type Format } from "./format";
+import type { ApiProblem } from "@/i18n";
 // The P2Plus invoice editor's browser side: the shapes the editor API answers with (P2Plus/EditorApi.cs) and the
 // number and date handling for German invoice text. Amounts are recalculated by the service, never here.
 
@@ -62,6 +64,8 @@ export type DraftPosition = {
   included: boolean;
   rule: string | null;
   edited: boolean;
+  /** Alignment and tab stops of the P2Plus long text, line by line; the print keeps them. */
+  descriptionLayout?: { text: string; align: string; tabs: { position: number; kind: string }[] }[];
 };
 
 export type PaymentEntry = { date: string | null; amount: number };
@@ -107,6 +111,11 @@ export type ReworkDraft = {
   dueDate: string | null;
   subject: string[];
   recipient: string[];
+  /** The clerk's initials after the invoice date ("14.04.2026/sci"). */
+  initials: string;
+  /** Null until edited: the print then takes P2Plus's contact. */
+  onSite: Contact | null;
+  contact: Contact | null;
   positions: DraftPosition[];
   deductions: DeductionBlock[];
   totals: DraftTotals;
@@ -120,6 +129,8 @@ export type InvoiceAnswer = {
   warning: string | null;
   sellerMissing: boolean;
   references: string[];
+  company: { code: string; name: string } | null;
+  companyProblem: string | null;
 };
 
 export type FormatCheck = { ok: boolean; problems: string[]; warnings: string[] };
@@ -147,45 +158,134 @@ export type InvoiceHit = {
   projectNo: string;
   gross: number;
   hasDraft: boolean;
+  /** The company code; "" when no company claims the invoice. */
+  company: string;
+  /** p2plus, or hive for an invoice made in Hive BDC (opened by its id; its number is empty until it is issued). */
+  source?: "p2plus" | "hive";
+  id?: string;
+  status?: string;
 };
 
-const euro = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const plain = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 4 });
+export type Company = {
+  code: string;
+  name: string;
+  match: string[];
+  seller: Record<string, string>;
+  layout: string;
+  /** The number range of the invoices made in Hive BDC, such as H-{yyyy}-{nnnn}; empty: they cannot be issued. */
+  numberPattern?: string;
+  /** "p2plus" when the company's invoices also come from P2Plus. */
+  connectors?: string[];
+};
 
-/** 1302736.74 as "1.302.736,74", as the invoice prints it. */
-export function money(value: number | null | undefined) {
-  return value == null || Number.isNaN(value) ? "" : euro.format(value);
+export type CompanyState = Company & { layoutFound: boolean; problems: string[]; messages?: ApiProblem[] };
+export type CompanyList = { editable: boolean; problems: string[]; messages?: ApiProblem[]; companies: CompanyState[] };
+
+export type LayoutImage = { id: string; part: string; contentType: string; bytes: number };
+export type LayoutText = { id: string; part: string; text: string };
+export type LayoutInfo = { company: string; file: string; images: LayoutImage[]; texts: LayoutText[]; placeholders: string[]; unsupported: string[] };
+
+/** The seller terms the Companies page asks for, in the order of an invoice footer. */
+export const SELLER_TERMS: { term: string; label: string }[] = [
+  { term: "BT-27", label: "Name" },
+  { term: "BT-35", label: "Street" },
+  { term: "BT-38", label: "Postcode" },
+  { term: "BT-37", label: "City" },
+  { term: "BT-40", label: "Country code" },
+  { term: "BT-31", label: "VAT ID" },
+  { term: "BT-32", label: "Tax number" },
+  { term: "BT-30", label: "Register number" },
+  { term: "BT-33", label: "Legal details" },
+  { term: "BT-41", label: "Contact" },
+  { term: "BT-42", label: "Contact phone" },
+  { term: "BT-43", label: "Contact e-mail" },
+  { term: "BT-84", label: "IBAN" },
+  { term: "BT-86", label: "BIC" },
+];
+
+/** The value of the company switcher for invoices no company claims. */
+export const UNASSIGNED = "";
+
+/**
+ * The company the switcher shows: the stored choice while it still exists ("" for Unassigned), else the first company,
+ * else Unassigned.
+ */
+export function selectedCompany(stored: string | null, companies: { code: string }[]) {
+  if (stored === UNASSIGNED) return UNASSIGNED;
+  if (stored && companies.some((c) => c.code.toLowerCase() === stored.toLowerCase()))
+    return companies.find((c) => c.code.toLowerCase() === stored.toLowerCase())!.code;
+  return companies[0]?.code ?? UNASSIGNED;
 }
 
-/** A quantity or rate without trailing zeros: 2 as "2", 0.5 as "0,5". */
+/** "17C, plant:12, *" typed on the Companies page as the match list; blanks and repeats dropped. */
+export function parseMatch(text: string) {
+  const seen = new Set<string>();
+  return text
+    .split(/[,;\n]/)
+    .map((m) => m.trim())
+    .filter((m) => m && !seen.has(m.toLowerCase()) && seen.add(m.toLowerCase()));
+}
+
+/** The match list as the Companies page shows it, in words. */
+export function describeMatch(match: string[]) {
+  if (match.length === 0) return "No invoices";
+  return match
+    .map((m) => (m === "*" ? "every other invoice" : m.toLowerCase().startsWith("plant:") ? `plant ${m.slice(6)}` : `numbers ${m}...`))
+    .join(", ");
+}
+
+/** A size in bytes as the Layout page shows it. */
+export function sizeLabel(bytes: number) {
+  return bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+
+/** The fixed texts the user changed, by id, for PUT /p2plus/layout/texts. */
+export function changedTexts(before: LayoutText[], edited: Record<string, string>) {
+  const out: Record<string, string> = {};
+  for (const t of before) if (edited[t.id] !== undefined && edited[t.id] !== t.text) out[t.id] = edited[t.id];
+  return out;
+}
+
+/** 1302736.74 in the user's format: "1.302.736,74" (de), "1,302,736.74" (en) or "1302736.74" (iso). */
+export function money(value: number | null | undefined) {
+  return moneyText(value);
+}
+
+/** A quantity or rate without trailing zeros in the user's format: 2 as "2", 0.5 as "0,5" or "0.5". */
 export function amount(value: number | null | undefined) {
-  return value == null || Number.isNaN(value) ? "" : plain.format(value);
+  return amountText(value);
 }
 
 /**
- * A number typed the German way ("1.234,56", "1234,5", "-10") or with a decimal point ("1234.56"). Null when it is not
- * a number, so the field shows the problem instead of saving a zero.
+ * A number typed in the user's format: German "1.234,56", "1234,5", "-10" or with a decimal point ("1234.56"); in the
+ * en format commas group thousands ("1,234.56"). Null when it is not a number, so the field shows the problem instead
+ * of saving a zero.
  */
-export function parseAmount(text: string): number | null {
+export function parseAmount(text: string, format: Format = formatting().format): number | null {
   const t = text.replace(/\s|€|EUR/gi, "");
   if (!t) return null;
   let normal: string;
-  if (t.includes(",")) normal = t.replace(/\./g, "").replace(",", ".");
+  if (format !== "de") normal = t.replace(/,/g, "");
+  else if (t.includes(",")) normal = t.replace(/\./g, "").replace(",", ".");
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) normal = t.replace(/\./g, "");
   else normal = t;
   if (!/^-?\d+(\.\d+)?$/.test(normal)) return null;
   return Number(normal);
 }
 
-/** "2026-08-28" as "28.08.2026"; empty for no date. */
+/** "2026-08-28" in the user's format ("28.08.2026", "28/08/2026" or "2026-08-28"); empty for no date. */
 export function germanDay(iso: string | null | undefined) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
-  return m ? `${m[3]}.${m[2]}.${m[1]}` : "";
+  return dayInFormat(iso);
 }
 
-/** "28.08.2026" (or "28.8.26") as "2026-08-28"; null when it is no real day. */
+/** "28.08.2026", "28.8.26", "28/08/2026" or "2026-08-28" as "2026-08-28"; null when it is no real day. */
 export function parseGermanDay(text: string): string | null {
-  const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})\s*$/.exec(text);
+  const iso = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$/.exec(text);
+  const m = iso ? [iso[0], iso[3], iso[2], iso[1]] : /^\s*(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})\s*$/.exec(text);
   if (!m) return null;
   const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
   const month = Number(m[2]);
@@ -205,7 +305,11 @@ export function ruleLabel(rule: string | null) {
 }
 
 /** A changed position: the service then works out its total and VAT from quantity and unit price. */
-export function editPosition(draft: ReworkDraft, index: number, change: Partial<Pick<DraftPosition, "text" | "quantity" | "unitPrice" | "unit">>): ReworkDraft {
+export function editPosition(
+  draft: ReworkDraft,
+  index: number,
+  change: Partial<Pick<DraftPosition, "text" | "quantity" | "unitPrice" | "unit" | "vatRate">>,
+): ReworkDraft {
   const positions = draft.positions.map((p, i) => (i === index ? { ...p, ...change, edited: true } : p));
   return { ...draft, positions };
 }
@@ -229,10 +333,38 @@ export function addPosition(draft: ReworkDraft, from?: PrintedPosition): ReworkD
   const rates = draft.positions.filter((p) => p.included).map((p) => p.vatRate);
   const rate = rates.length ? rates.sort((a, b) => rates.filter((r) => r === b).length - rates.filter((r) => r === a).length)[0] : 19;
   const added: DraftPosition = from
-    ? { position: next, text: from.text, quantity: from.quantity, unit: from.unit, unitPrice: from.unitPrice, total: from.total, vatRate: from.vatRate,
-        vat: from.vat, articleNo: from.articleNo, description: from.reference, source: "order", included: true, rule: null, edited: true }
-    : { position: next, text: "", quantity: 1, unit: "", unitPrice: 0, total: 0, vatRate: rate, vat: 0, articleNo: "",
-        description: "", source: "manual", included: true, rule: null, edited: true };
+    ? {
+        position: next,
+        text: from.text,
+        quantity: from.quantity,
+        unit: from.unit,
+        unitPrice: from.unitPrice,
+        total: from.total,
+        vatRate: from.vatRate,
+        vat: from.vat,
+        articleNo: from.articleNo,
+        description: from.reference,
+        source: "order",
+        included: true,
+        rule: null,
+        edited: true,
+      }
+    : {
+        position: next,
+        text: "",
+        quantity: 1,
+        unit: "",
+        unitPrice: 0,
+        total: 0,
+        vatRate: rate,
+        vat: 0,
+        articleNo: "",
+        description: "",
+        source: "manual",
+        included: true,
+        rule: null,
+        edited: true,
+      };
   return { ...draft, positions: [...draft.positions, added] };
 }
 
@@ -265,3 +397,151 @@ export function changed(a: ReworkDraft | null, b: ReworkDraft | null) {
   const strip = (d: ReworkDraft) => JSON.stringify({ ...d, totals: null, version: null });
   return strip(a) !== strip(b);
 }
+
+/** The contact the print shows: the clerk's edit, else P2Plus's. */
+export function contactOf(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact"): Contact {
+  return draft[which] ?? { name: printed[which]?.name ?? "", phone: printed[which]?.phone ?? "", email: printed[which]?.email ?? "" };
+}
+
+/** One contact field changed; the other fields keep what the print showed until then. */
+export function setContact(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact", change: Partial<Contact>): ReworkDraft {
+  return { ...draft, [which]: { ...contactOf(draft, printed, which), ...change } };
+}
+
+// ---- Invoices made in Hive BDC ----
+
+export type OwnBuyer = { name: string; street: string; postcode: string; city: string; country: string; nameLines: number };
+export type OwnChange = { issue: number; by: string; at: string; reason: string };
+
+export type OwnInvoice = {
+  shape: number;
+  id: string;
+  company: string;
+  kind: "invoice" | "prepayment" | "correction";
+  /** Empty until the invoice is issued. */
+  number: string;
+  status: "draft" | "issued";
+  customerNo: string;
+  projectNo: string;
+  buyer: OwnBuyer;
+  correctedNumber: string;
+  correctedDate: string | null;
+  draft: ReworkDraft;
+  version: number;
+  issue: number;
+  createdBy: string;
+  createdAt: string;
+  issuedBy: string;
+  issuedAt: string;
+  changes: OwnChange[];
+};
+
+export type IssuedVersion = {
+  issue: number;
+  at: string;
+  by: string;
+  reason: string;
+  number: string;
+  zugferd: boolean;
+  xrechnung: boolean;
+  notes: string;
+};
+
+export type OwnAnswer = {
+  invoice: OwnInvoice;
+  company: { code: string; name: string; numberPattern: string } | null;
+  companyProblems: string[];
+  companyMessages?: ApiProblem[];
+  versions: IssuedVersion[];
+  may: { write?: boolean; issue: boolean; editIssued: boolean };
+  /** True when the company has the P2Plus connector: the buyer can come from P2Plus. */
+  p2plus?: boolean;
+};
+
+export type CustomerHit = { customerNo: string; name: string; recipient: string[]; address: OwnBuyer };
+
+export const OWN_KINDS: { kind: OwnInvoice["kind"]; label: string }[] = [
+  { kind: "invoice", label: "Invoice" },
+  { kind: "prepayment", label: "Prepayment" },
+  { kind: "correction", label: "Correction" },
+];
+
+/** The title the print starts with for a kind, as the service sets it. */
+export function ownTitle(kind: OwnInvoice["kind"]) {
+  return kind === "correction" ? "Rechnungskorrektur" : kind === "prepayment" ? "Anzahlungsrechnung" : "Rechnung";
+}
+
+/** A P2Plus customer as the buyer: address for the e-invoice, the recipient lines for the print, the customer number. */
+export function pickBuyer(invoice: OwnInvoice, hit: CustomerHit): OwnInvoice {
+  return {
+    ...invoice,
+    customerNo: hit.customerNo,
+    buyer: { ...hit.address, nameLines: Math.max(1, hit.address.nameLines || 1) },
+    draft: { ...invoice.draft, recipient: [...hit.recipient] },
+  };
+}
+
+/** True when the invoice differs from what was loaded or saved last; totals and the save counter do not count. */
+export function ownChanged(a: OwnInvoice | null, b: OwnInvoice | null) {
+  if (!a || !b) return false;
+  const strip = (o: OwnInvoice) => JSON.stringify({ ...o, version: null, draft: { ...o.draft, totals: null, version: null } });
+  return strip(a) !== strip(b);
+}
+
+/** What a number of the pattern looks like for a date ("B{yy}{MM}/{nn}" on 2026-11-30, 6: B2611/06); null when the pattern is not usable. */
+export function numberExample(pattern: string, isoDate: string, counter = 1): string | null {
+  const p = pattern.trim();
+  if (!p) return null;
+  const [y, m] = isoDate.split("-");
+  let counters = 0;
+  let bad = false;
+  const out = p.replace(/\{([^{}]*)\}/g, (_, name: string) => {
+    if (name === "yyyy") return y;
+    if (name === "yy") return y.slice(2);
+    if (name === "MM") return m;
+    if (/^n{1,9}$/.test(name)) {
+      counters++;
+      return String(counter).padStart(name.length, "0");
+    }
+    bad = true;
+    return "";
+  });
+  if (bad || counters !== 1 || /[{}]/.test(out) || /[^A-Za-z0-9\-/._]/.test(out)) return null;
+  return out;
+}
+
+/** An ISO time in the user's time zone and format: 06.12.2026 15:44. */
+export function berlinTime(iso: string) {
+  return moment(iso);
+}
+
+export const P2PLUS_CONNECTOR = "p2plus";
+
+/** True when the company's invoices also come from P2Plus (its P2Plus connector is on). */
+export function hasP2Plus(company: Pick<Company, "connectors" | "match"> | undefined | null): boolean {
+  if (!company) return false;
+  return company.connectors ? company.connectors.includes(P2PLUS_CONNECTOR) : company.match.length > 0;
+}
+
+/** P2Plus plays a part at all: a company has the connector, or no company is set up yet (the plain P2Plus editor). */
+export function usesP2Plus(companies: Pick<Company, "connectors" | "match">[]): boolean {
+  return companies.length === 0 || companies.some(hasP2Plus);
+}
+
+/** The connectors with P2Plus switched on or off; other connectors stay. */
+export function withP2Plus(company: Company, on: boolean): Company {
+  const others = (company.connectors ?? (company.match.length > 0 ? [P2PLUS_CONNECTOR] : [])).filter((c) => c !== P2PLUS_CONNECTOR);
+  return { ...company, connectors: on ? [...others, P2PLUS_CONNECTOR] : others };
+}
+
+/** What the signed-in user may do (GET /invoices/me). */
+export type EditorMe = {
+  user: string;
+  signedIn: boolean;
+  read: boolean;
+  write: boolean;
+  issue: boolean;
+  editIssued: boolean;
+  manageCompanies: boolean;
+  p2plus: boolean;
+};

@@ -1,4 +1,5 @@
 "use client";
+import { formatting } from "@/lib/format";
 import { StatusPill } from "@/components/ui/data-grid";
 import { runLine, typeWords } from "@/lib/logic";
 import { Mark } from "./service-ui";
@@ -6,7 +7,7 @@ import { Mark } from "./service-ui";
 // The result of a test run on the Service page and in the set-up assistant (runCard of the former setup.js, board W4): the document, whether it went all the way
 // through, and every step with its time. The history stamps are the instance's own clock (logic.ts runLine).
 
-const timeZone = "Europe/Berlin";
+
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -14,7 +15,7 @@ export type TestRunEntry = { type: any; company: any };
 export type TestRunAnswer = { ok?: boolean; message?: string; documentId?: string; events?: any[] };
 
 export function TestRunCard({ entry, answer }: { entry: TestRunEntry; answer: TestRunAnswer }) {
-  const lines = (answer.events || []).map((e) => runLine(e, timeZone));
+  const lines = (answer.events || []).map((e) => runLine(e, formatting().timeZone));
   const title = `${answer.documentId ? `${answer.documentId} · ` : ""}${capitalised(typeWords(entry.type, undefined))} · Company ${entry.company.dataAreaId}`;
   return (
     <section className="service-run" aria-label="Steps of the test run">

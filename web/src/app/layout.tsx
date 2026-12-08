@@ -10,11 +10,11 @@ import { UiProvider } from "@/components/ui/provider";
 import { ConsoleProvider } from "@/components/console-context";
 import { CrumbProvider } from "@/components/crumbs";
 import { Shell } from "@/components/shell";
+import { LanguageProvider } from "@/components/i18n";
 
 export const metadata: Metadata = {
   title: "Hive BDC",
-  description:
-    "Hive BDC web console: e-invoices and documents from Dynamics 365, delivered from your own Azure subscription.",
+  description: "Hive BDC web console: e-invoices and documents from Dynamics 365, delivered from your own Azure subscription.",
   icons: {
     icon: [
       { url: "/icon-32.png", sizes: "32x32", type: "image/png" },
@@ -39,11 +39,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <UiProvider>
-          <ConsoleProvider>
-            <CrumbProvider>
-              <Shell>{children}</Shell>
-            </CrumbProvider>
-          </ConsoleProvider>
+          <LanguageProvider>
+            <ConsoleProvider>
+              <CrumbProvider>
+                <Shell>{children}</Shell>
+              </CrumbProvider>
+            </ConsoleProvider>
+          </LanguageProvider>
         </UiProvider>
       </body>
     </html>

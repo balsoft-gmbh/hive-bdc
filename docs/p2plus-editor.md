@@ -1,37 +1,128 @@
-# P2Plus invoice editor
+# Invoice editor
 
-`HiveBDC --editor` reads invoices from a P2Plus database and lets a clerk rework them in the browser instead of
-in Word: positions on or off, text, quantity and unit price, the deducted earlier invoices with the payments typed
-against them, and totals checked against the amount P2Plus booked. P2Plus is only read. The reworked invoice is
-kept in a local SQLite file next to the service's other data.
+`HiveBDC --editor` makes, issues and keeps invoices in the browser, per company, in English or German.
 
-It needs the licence feature `p2plus`.
+- **Invoices made in Hive BDC** (source tag "Invoice"): a draft until it is issued; issuing takes the next number of
+  the company's range and keeps the PDF, ZUGFeRD and XRechnung of that version.
+- **P2Plus** is a connector of a company, not a page of its own. A company with the connector also lists the
+  invoices of a P2Plus database (source tag "P2Plus"), and a clerk reworks them instead of in Word: positions on or
+  off, text, quantity and unit price, the deducted earlier invoices with the payments typed against them, and totals
+  checked against the amount P2Plus booked. P2Plus is only read.
+
+Drafts, reworks and issued invoices are kept in a local SQLite file next to the service's other data. It needs the
+licence feature `p2plus`.
 
 ## Run it
+
+The invoices are part of the one Hive BDC console: Invoices under WORK, Companies and Layout under SET UP, next to
+Overview, Outbound, Inbound, Connections and Service. On a server the Windows service serves that console when
+`HiveBDC:Console:Enabled` is true (`HiveBDC:Console:Port`, default 5090; `HiveBDC:Console:Root` for another console
+folder), on 127.0.0.1 only. The invoice pages show when the licence has the feature `p2plus`. With Entra sign-in the
+app roles Viewer, Operator and Administrator decide on the instance pages as on an Azure instance; without sign-in the
+instance pages are read only (every user of a terminal server shares 127.0.0.1) and changes stay in the dashboard.
+`--settings <file.json>` adds a settings file on top of `appsettings.json`, and `HIVEBDC_DATA_DIR` moves the ledger,
+drafts and endpoint file (a dev instance on a Mac).
+
+`HiveBDC --editor` below runs the invoice pages alone, without the instance pages.
+
+### My settings
+
+Each user sets their language, time zone, date and number format (`de` 31.12.2026 and 1.234,56, `en` 31/12/2026 and
+1,234.56, `iso` 2026-12-31 and 1234.56; by default the format of the language), theme and start page under "My settings"
+in the account menu (`/account/`). A signed-in user's settings are kept on the server and follow them to every
+browser: `PUT /api/me/settings`, any role, only their own record (`user-settings.db` next to the ledger; a table
+`{prefix}UserSettings` on an Azure instance). Without sign-in the console cannot tell who sits at the browser, so the
+settings stay in that browser and the page says so. The time zone moves times of events (issued, versions, checks, logs);
+an invoice date never moves, and the number range period stays the invoice date. Date fields take 31.12.2026,
+31/12/2026 and 2026-12-31 in every format.
 
 ```
 HIVEBDC_P2PLUS_CONNECTION='Server=...;Database=...;User ID=...;Password=...' \
   HiveBDC --editor [--port 5090] [--console <web/out>] [--drafts <file.db>] [--settings <file.json>] [--reference <dir>]
 ```
 
-then open `http://127.0.0.1:5090/p2plus/`.
+then open `http://127.0.0.1:5090/invoices/` (old `/p2plus/...` bookmarks go on to the new pages).
 
-- The connection comes from the environment variable `HIVEBDC_P2PLUS_CONNECTION`, or from
+- The connection is needed only when a company has the P2Plus connector. It comes from the environment variable `HIVEBDC_P2PLUS_CONNECTION`, or from
   `HiveBDC:P2Plus:ConnectionString` in `appsettings.json`. The variable wins. Keep the password out of the command
   line; every connection is opened with `ApplicationIntent=ReadOnly`, and the login only needs `SELECT`.
-- The editor listens on 127.0.0.1 only and answers nothing from another address. There is no sign-in: only the
-  person at this machine can reach it. The Host header must be `127.0.0.1`, `localhost` or `[::1]` with the editor's
+- The editor listens on 127.0.0.1 only and answers nothing from another address. Sign-in and roles: below. The Host header must be `127.0.0.1`, `localhost` or `[::1]` with the editor's
   port, so a web page that points its own name at 127.0.0.1 gets 403 "unknown host". A save, delete or recalculation
   that carries an `Origin` other than the editor's own gets 403 "foreign origin"; calls without an `Origin` (curl,
   scripts) are served.
 - `--console` points at the web console's static export (`web/out` after `npm run build`); an install carries it
   in `console/`.
 - `--drafts` defaults to `p2plus-drafts.db` next to the export ledger.
-- `--settings` adds a JSON settings file (for example the seller data below) on top of `appsettings.json`.
+- `--settings` adds a JSON settings file (for example the companies below) on top of `appsettings.json`; the Companies page writes the company list back into it.
 - `--reference` is a folder of earlier printed invoices as PDF, named `{invoice}.pdf` or `{invoice}.{version}.pdf`
   (`M-2026-AR-21001.sent.pdf`). The editor shows each as a "Last printed" tab.
 
-## What it reads
+## Invoices made in Hive BDC
+
+"New invoice" on the list makes a draft of the chosen company: invoice, prepayment or correction. "Copy as new" on a
+P2Plus invoice (its saved rework when there is one) or an issued invoice starts from that one; "Correction" on an
+issued invoice starts a correction that names it (BT-25, BT-26).
+
+- **Buyer:** typed, or for a company with the P2Plus connector taken from a P2Plus customer and then edited. The
+  e-invoice needs name, street, postcode, city and the two-letter country.
+- **Draft:** saved any time; it prints ENTWURF where the number goes and can be deleted, since it has no number yet.
+- **Issue:** checks the buyer, the positions, the company's print and the e-invoice (the same checks as above), then
+  takes the next number and keeps the PDF and the ZUGFeRD file; XRechnung is kept when it passes, else the reason is
+  noted. Nothing is issued and no number is used when a check fails. For a company with the P2Plus connector the
+  number must not exist in P2Plus; P2Plus down means no issue (503).
+- **After issue** the invoice is read only. A mistake is put right with a correction invoice. A user with the role
+  `Invoices.EditIssued` can change it with a reason; that keeps a new version with its own files, and the list of
+  versions shows who changed what and why.
+
+### Number range
+
+Each company has a `NumberPattern`: `{yyyy}` or `{yy}`, optionally `{MM}`, and one counter `{n}` to `{nnnnnnnnn}`
+(its width), around letters, digits and `- / . _`. Example: `B{yy}{MM}/{nn}` gives B2612/01, B2612/02, and starts
+again at 01 in January 2027. The period is the invoice date. Numbers are gapless per company and period: they are
+taken inside the issue's transaction, so a failed issue gives its number back. The Companies page shows the next
+number; two ranges that can give the same number are refused. Without a range a company cannot issue.
+
+## Sign-in and roles
+
+Without `HiveBDC:P2Plus:SignIn` the editor uses the Windows account Hive BDC runs as (local mode). With it, every page and
+call needs an Entra ID sign-in, and the app roles of the token decide:
+
+```json
+{ "HiveBDC": { "P2Plus": { "SignIn": { "TenantId": "<tenant id>", "ClientId": "<app id>" } } } }
+```
+
+| App role | May |
+|---|---|
+| `Invoices.Read` | open and search invoices, see the PDF (every other invoice role includes it) |
+| `Invoices.Write` | make, change, save and delete drafts and reworks |
+| `Invoices.Issue` | issue an invoice |
+| `Invoices.EditIssued` | change an issued invoice, with a reason |
+| `Companies.Manage` | change companies, number ranges and letterheads |
+
+- The app registration is a public client (no secret) with the redirect URIs `http://localhost` and
+  `http://127.0.0.1` under "Mobile and desktop applications", and the five app roles above; users or groups get them
+  under Enterprise applications. The editor signs in with the authorization code flow and PKCE, takes the id_token
+  from the token endpoint and checks issuer, audience, tenant, expiry and nonce.
+- The session is an HttpOnly cookie, kept in memory for 8 hours; a restart signs everyone out. "Sign out" in the
+  account menu opens a page whose button ends it (only a POST signs out). The sign-in answer counts only in the
+  browser that started it (a short-lived cookie holds its state).
+- Local mode: `HiveBDC:P2Plus:Roles` names the account per role (`{ "Invoices.Issue": [ "DOMAIN\\user" ] }`); a role
+  without a list is everyone's, except `Invoices.EditIssued`, which nobody has until someone is named. The account
+  is the one Hive BDC runs as, not the person at the browser: under the Windows service every caller gets the
+  service account's roles. Use Entra sign-in as soon as more than one person works with the invoices. With Entra
+  sign-in the lists are ignored.
+
+## Languages
+
+The editor speaks English and German. It starts in the browser's language (else English); the account menu
+switches it, and the choice is kept per browser. Amounts and dates of invoices stay in German notation (1.234,56 and
+06.12.2026) in both, as the invoice prints them. Service errors carry a code that the console shows in the chosen
+language; a message without a translation shows the English text.
+
+A new language is one file in `web/src/i18n/` typed `Messages` (the typecheck names every missing key, and
+`tests/i18n.test.ts` checks the placeholders) and one line in `LANGUAGES` in `web/src/i18n/index.ts`.
+
+## What it reads (P2Plus connector)
 
 One invoice is RECHNUNG with its RECHNUNGPOS lines, the order (AUFTRAG), the bill-to address (RECHNUNGADR, else
 ADRESSE), the company's debtor account (FIRMA), the representative (VERTRETER) and the clerk (PERSONAL) with their
@@ -51,8 +142,9 @@ The printed header follows the Word invoices P2Plus produced:
 
 ## The proposed rework
 
-- **R1:** a line with article `ANZUST` deducts an earlier invoice. It leaves the positions (shown greyed out) and
-  becomes a deduction block.
+- **R1:** a line with article `ANZUST` deducts an earlier invoice. It is not shown under the positions and becomes a
+  deduction block. It never counts as a position, also in a draft saved earlier, and the service refuses a save that
+  marks one as a position.
 - **R3:** the deduction lines are grouped by the invoice number their TEXT starts with
   (`M-2025-AR-10001 1 3000000.0`). A block carries that invoice's printed number, kind and date, and the summed net
   and VAT of its lines (the VAT stored per line, not recalculated per rate). A number P2Plus does not know marks
@@ -69,15 +161,82 @@ browser.
 - Every position has a long text, printed under it and written to the e-invoice as the line description (BT-154).
   It is proposed from the P2Plus TEXT of the position; when that is empty, from the newest saved rework of another
   invoice of the same order, matched by the position text. So a building description typed once comes back on the
-  next invoice of that order.
+  next invoice of that order. When neither has a text, it comes from the long text (TEXT) of the order position the
+  invoice position was billed from (RECHNUNGPOS.AUFTRAGPOS to AUFTRAGPOS.POSITION).
 - "Position" adds an empty line; "Add from order" adds one of the order's positions (AUFTRAGPOS) that is not on the
   invoice yet. Added lines are recalculated from quantity and price and can be removed again. A P2Plus position can
   only be left out, not removed; the service refuses a save that names a P2Plus position the invoice does not have.
 - The PDF prints empty fields empty (the template's placeholders are for Word users only).
+- A long text read from P2Plus keeps its line alignment and tab stops (Word 2003 XML in TEXT) and its blank lines;
+  an edited line keeps the format of the line it replaces. The letterhead prints it line by line in that format.
+- Initials after the invoice date ("14.04.2026/abc") and the two contacts (on site, contact person) are proposed
+  from P2Plus and can be changed per invoice.
+
+## Companies
+
+An installation can issue invoices for several companies. Each company has a code, a name, its number range, its
+seller data (the BT terms below), optionally its letterhead, and its connectors. With the connector `p2plus`, `Match`
+says which P2Plus invoices are its own: a printed-number prefix such as `17C`, `plant:{AOWERK}`, or `*` for every
+P2Plus invoice no other company claims.
+
+```json
+{ "HiveBDC": { "P2Plus": { "Companies": [ {
+  "Code": "MB", "Name": "Company GmbH", "Connectors": [ "p2plus" ], "Match": [ "17C", "plant:12" ],
+  "NumberPattern": "R{yyyy}-{nnnn}", "Layout": "layout/letterhead.docx",
+  "Seller": { "BT-27": "Company GmbH", "BT-35": "Street 1", "BT-38": "12345", "BT-37": "City", "BT-40": "DE" } } ] } } }
+```
+
+`Layout` is a .docx below the folder of the settings file, given as a relative path; a rooted path, `..` or another
+extension is refused when the companies are saved. Pictures of a letterhead are shown only as PNG, JPEG or GIF.
+
+- The sidebar shows one card: the company card on every page of a console with invoices; the server card only
+  where there are no invoices (Azure). The language is set under My settings. The company card switches the company, as in Hive ERP; its menu lists the companies,
+  "Unassigned" (only while a company has the P2Plus connector) and "Manage companies". The invoice list shows the
+  chosen company's invoices. "Unassigned" lists the P2Plus invoices no company claims; they cannot be printed or
+  exported until a company claims them.
+- A company without the connector never asks P2Plus: its list holds its own invoices, it issues while P2Plus is
+  down, and the P2Plus routes refuse it (400). `Match` counts only with the connector.
+- A settings file from before connectors has no `Connectors`: a company with match rules then has P2Plus, one
+  without has none. The Companies page writes `Connectors` on the next save.
+- The Companies page lists the companies (number range with the next number, letterhead, P2Plus, state); a click opens
+  the edit page of one company (`/invoices/companies/edit/?code=X`), "New company" an empty one. Save sends the whole
+  list with that company changed and writes it back into the `--settings` file (every other setting stays). The
+  list has no version check: when two people save at the same time, the last save wins. Two
+  companies that claim the same invoices (`17C` and `17`, two `*`, the same plant) are refused, on the page and at
+  start: the editor does not start with such a list.
+- An old settings file with only `Sellers` becomes one company per entry (`*` matches all, a plant its plant).
+
+## Letterhead
+
+`Layout` names a Word file (.docx), relative to the settings file and kept with the customer, never in this repo. The
+print fills it and draws it with Hive BDC's own renderer; without a `Layout` the generic template stays, but once any
+company has a letterhead, a company without one cannot print.
+
+- Fields `{{Name}}` in body, header and footer; `{{Title:spaced}}` prints "S C H L U S S R E C H N U N G",
+  `{{Name:upper}}` upper case, `{{Position.Description:paragraphs}}` one paragraph per line in its P2Plus format.
+- Blocks are a paragraph or table row that holds only the marker: `{{#Positions}}...{{/Positions}}` repeats per item,
+  `{{?Name}}...{{/Name}}` prints when the value or list is not empty, `{{^Name}}...{{/Name}}` when it is. Inside a
+  repeat, `Positions.First`, `Positions.Last` and `Positions.NotLast` are set, so a separator row can sit between
+  items only.
+- Fields: ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
+  CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
+  SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName. Lists:
+  Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
+  (VatRate.Rate, .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
+  .Vat, .Gross). Amounts and dates print the German way.
+- A field the editor does not know prints empty and shows as a warning above the PDF; a block without its end, an
+  element the renderer cannot draw (floating shapes, text boxes), a missing file or a missing invoice number, date or
+  recipient stop the print with the reason.
+- The Layout page shows the chosen company's images (logo, badges) and fixed texts. An image is replaced by a PNG or
+  JPEG up to 2 MB, at the same size and place. A fixed text is one piece of a line between breaks and tabs, so changing
+  it keeps the layout; field results such as page numbers and paragraphs with a field are not offered. The whole
+  file can be downloaded, changed in Word and uploaded again (up to 20 MB; refused when the renderer cannot draw
+  it). Every change keeps the previous file as `{name}.{yyyyMMdd-HHmmss}.bak.docx` next to it.
 
 ## PDF, ZUGFeRD and XRechnung
 
-The saved rework fills Hive BDC's own Word invoice template (`WordTemplateBuilder`), the Word renderer draws the PDF,
+The saved rework fills the company's letterhead or Hive BDC's own Word invoice template (`WordTemplateBuilder`), the
+Word renderer draws the PDF (the ZUGFeRD file carries that same PDF),
 and the Word input's reader and the e-invoice path (`InvoiceMapper`, `EInvoiceGenerator`) make the e-invoice. So the
 editor applies exactly the checks the service applies to a Word file, and an invoice that fails them is not produced:
 the reasons are listed above the tabs.
@@ -97,42 +256,74 @@ the reasons are listed above the tabs.
   follows the name; FIRMA3 is not part of it. The address (BT-50, BT-52, BT-53, BT-55) comes from P2Plus.
 - Buyer reference (Leitweg-ID, BT-10), the buyer's e-invoice address (BT-49) and the payment due date (BT-9) are not
   in P2Plus; the clerk types them. XRechnung needs the first two.
-- The seller is not in P2Plus either. It comes from the settings, per plant (AOWERK) or `*` for all plants:
+- The seller is not in P2Plus either. It comes from the invoice's company (above); the terms:
 
 ```json
-{ "HiveBDC": { "P2Plus": { "Sellers": { "*": {
+{ "Seller": {
   "BT-27": "Company GmbH", "BT-35": "Street 1", "BT-38": "12345", "BT-37": "City", "BT-40": "DE",
   "BT-31": "DE123456789", "BT-32": "12/345/67890", "BT-84": "DE02120300000000202051", "BT-86": "BYLADEM1001",
-  "BT-30": "HRB 12345", "BT-33": "Sitz City, Amtsgericht City HRB 12345, Geschäftsführer Name" } } } } }
+  "BT-30": "HRB 12345", "BT-33": "Sitz City, Amtsgericht City HRB 12345, Geschäftsführer Name" } }
 ```
 
   BT-30 (commercial register) and BT-33 (registered office, register court, managing directors) are optional for
   the e-invoice but a GmbH has to print them (§ 35a GmbHG); when set, the PDF footer prints them and the e-invoice
   carries them. Validators such as Valitool warn when both are missing.
 
-  Without an entry the PDF says the seller is missing and no e-invoice is made. Contact (BT-41 to BT-43) is the
+  Without seller data no e-invoice is made, and a company without a seller name cannot print. Contact (BT-41 to BT-43) is the
   clerk P2Plus names on the invoice unless the entry sets it.
 
-The files are always made from the saved version; the buttons save first.
+The e-invoice files are always made from the saved version; the buttons save first. The PDF tab shows the print of
+the draft as it is on screen, saved or not, from the same renderer.
+
+## Search
+
+The search box matches every column of the list, case-insensitive and as part of the value. "P2Plus" lists only the
+P2Plus invoices; "Invoice" or "Rechnung", "Draft" or "Entwurf", "Issued" or "Ausgestellt" find the invoices made in
+Hive BDC. For P2Plus invoices: invoice, printed number
+(11CG0042, also typed with spaces or in lower case), kind (Prepayment, Invoice, Correction, from three letters), date
+as shown (04.12.2026), customer over both name lines, project, gross as shown (302.647,58 or a part of it, compared by
+its digits), "Saved" for the invoices with a saved draft, and the order number. The printed number is built in the
+SQL the way the list builds it, so the database filters before the row limit.
 
 ## API (under `/api/`)
 
-| Route | |
-|---|---|
-| `GET /p2plus/status` | licence and database state |
-| `GET /p2plus/invoices?q=&top=` | search by invoice, project, order or customer |
-| `GET /p2plus/invoice?no=` | printed invoice and the saved draft, or the proposed rework |
-| `POST /p2plus/recalculate?no=` | totals for an edited draft, nothing saved |
-| `PUT /p2plus/draft?no=` | save; 409 when another window saved first |
-| `DELETE /p2plus/draft?no=` | drop the saved draft |
-| `GET /p2plus/pdf?no=` | the saved rework as PDF (inline) |
-| `GET /p2plus/check?no=` | per format: ready, problems, warnings |
-| `GET /p2plus/einvoice?no=&format=zugferd\|xrechnung` | the e-invoice file (download); 422 with the reasons when a check fails |
-| `GET /p2plus/reference?no=&which=` | an earlier printed version from the reference folder |
+| Route | Role | |
+|---|---|---|
+| `GET /invoices?q=&top=&company=` | Read | the list (source `p2plus` or `hive`); `company=` empty lists the unassigned P2Plus ones |
+| `GET /invoices/me` | Read | the user, whether signed in with Entra, and what the roles allow |
+| `GET /invoices/companies` | Read | the companies with their problems; `PUT` (Companies.Manage) saves the list, 400 with the reasons |
+| `GET /invoices/layout?company=` | Read | the letterhead's images, fixed texts, fields and what the renderer cannot draw |
+| `GET /invoices/layout/image?company=&id=` | Read | one image; `PUT` (Companies.Manage) with the PNG or JPEG replaces it |
+| `PUT /invoices/layout/texts?company=` | Companies.Manage | `{ "id": "text" }` changes fixed texts |
+| `GET /invoices/layout/file?company=` | Read | the letterhead .docx; `PUT` (Companies.Manage) with a .docx replaces it |
+| `GET /invoices/preview?id=` | Read | a kept preview PDF |
+| `POST /invoices/own` | Write | a new invoice: `{ company, kind, copyNo, copyId, correctsNo, correctsId }` |
+| `GET /invoices/own?id=` | Read | the invoice and its issued versions; `PUT` (Write) saves the draft, `DELETE` (Write) drops it |
+| `POST /invoices/own/recalculate`, `/invoices/own/preview?id=` | Read | totals or the PDF of the invoice in the body, nothing saved |
+| `POST /invoices/own/issue?id=` | Issue | saves and issues; 400 or 422 with `messages` (code, text, args) when a check fails |
+| `PUT /invoices/own/issued?id=` | EditIssued | `{ invoice, reason }`: a new version of an issued invoice |
+| `GET /invoices/own/file?id=&v=&format=pdf\|zugferd\|xrechnung` | Read | a kept file of an issued version |
+| `GET /p2plus/status` | Read | licence and database state; `unused` when no company has the connector |
+| `GET /p2plus/invoice?no=` | Read | printed invoice and the saved draft, or the proposed rework |
+| `POST /p2plus/recalculate?no=` | Read | totals for an edited draft, nothing saved |
+| `PUT /p2plus/draft?no=` | Write | save; 409 when another window saved first |
+| `DELETE /p2plus/draft?no=` | Write | drop the saved draft |
+| `GET /p2plus/pdf?no=` | Read | the saved rework as PDF (inline) |
+| `POST /p2plus/preview?no=` | Read | the draft in the body as PDF, nothing saved; warnings in `X-Print-Warnings` (URI-escaped, one per line) |
+| `GET /p2plus/check?no=` | Read | per format: ready, problems, warnings |
+| `GET /p2plus/einvoice?no=&format=zugferd\|xrechnung` | Read | the e-invoice file (download); 422 with the reasons when a check fails |
+| `GET /p2plus/reference?no=&which=` | Read | an earlier printed version from the reference folder |
+| `GET /p2plus/customers?q=&company=` | Read | P2Plus customers for the buyer; 400 for a company without the connector |
 
-Without the feature every route but status answers 403; an unreachable database answers 503 with its reason.
+Errors carry `error` (English), `code` and `args`, which the console translates. A refused list (a company list, positions,
+a layout upload, an issue) carries `problems` (English sentences) and `messages` (code, text, args per problem); the company
+list and an invoice made in Hive BDC carry their setup problems the same way. Rule texts of the e-invoice check stay as the
+checker writes them. A new code needs a `msg.{code}` text in every language; `web/tests/i18n.test.ts` reads the service
+source and fails on a code without one. Without the feature every route but
+status answers 403; a missing role 403 with code `roleEntra` or `roleLocal`; with Entra sign-in and no session 401;
+an unreachable database 503 with its reason.
 
 ## Not yet
 
-The PDF uses Hive BDC's generic template, where long amounts and references wrap in their narrow columns. The customer's
-own template (letterhead, layout, its buttons) replaces it once it is available; the content controls stay the same.
+Without a letterhead the PDF uses Hive BDC's generic template, where long amounts and references wrap in their narrow
+columns.

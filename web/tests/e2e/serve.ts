@@ -10,7 +10,7 @@ export const BASE_POLICY =
   "default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; " +
   "font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
-const out = join(process.cwd(), "out");
+const out = process.env.E2E_OUT ?? join(process.cwd(), "out");
 const port = Number(process.env.E2E_PORT ?? 3310);
 let routes = defaults();
 let calls: { method: string; path: string; body: unknown }[] = [];

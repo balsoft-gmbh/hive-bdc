@@ -1,9 +1,10 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { setupNeeded } from "@/lib/logic";
 import { legacyConsoleRoute } from "@/lib/updatelogic";
+import { useSettings, type UserSettings } from "./i18n";
 
 export type Me = {
   name: string;
@@ -11,9 +12,25 @@ export type Me = {
   canRetry: boolean;
   canChange: boolean;
   version: string;
-  /** "editor" when HiveBDC --editor serves the console: only the P2Plus editor, no instance to show. */
+  /** "editor" when HiveBDC --editor serves the console (invoices only), "service" for the console of the Windows service. */
   mode?: string;
+  /** What this console has: the instance pages and the invoices. Missing on the Azure host, which has only the instance. */
+  features?: Features;
+  /** The signed-in user's own settings, and whether the server keeps them (false without sign-in). */
+  settings?: UserSettings | null;
+  settingsStored?: boolean;
+  /** In the editor: "entra" when signed in with Entra ID, "local" for the Windows user. */
+  signIn?: string;
+  user?: string;
 };
+
+export type Features = { instance: boolean; invoices: boolean };
+
+/** The features of the console; a host that does not name them (the Azure instance) has the instance pages only. */
+export function featuresOf(me: Me | null): Features {
+  if (me?.features) return me.features;
+  return me?.mode === "editor" ? { instance: false, invoices: true } : { instance: true, invoices: false };
+}
 
 type ConsoleState = {
   me: Me | null;
@@ -39,9 +56,9 @@ export function isSetupPath(pathname: string) {
   return pathname === "/setup" || pathname.startsWith("/setup/");
 }
 
-/** The P2Plus invoice editor: its own layout, and none of the instance's status, settings or updates. */
+/** The invoice pages (and their addresses from before /invoices/): the company picker, no set-up redirect. */
 export function isEditorPath(pathname: string) {
-  return pathname === "/p2plus" || pathname.startsWith("/p2plus/");
+  return ["/invoices", "/p2plus"].some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
 export function ConsoleProvider({ children }: { children: React.ReactNode }) {
@@ -53,14 +70,19 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const [updates, setUpdates] = useState<any>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const meRef = useRef<Me | null>(null);
+  const { takeServer } = useSettings();
 
   // Status and settings are what a page needs to start; the update view follows on its own, so a slow answer there
   // never holds the page back (measured on a B1 instance: single answers of up to 4 s right after a restart).
+  // Without the instance pages (the editor runner) there is nothing to read; on an invoice page the reads wait for /me.
   const refresh = useCallback(async () => {
-    if (isEditorPath(window.location.pathname)) {
+    const known = meRef.current;
+    if (known && !featuresOf(known).instance) {
       setLoaded(true);
       return;
     }
+    if (!known && isEditorPath(window.location.pathname)) return;
     api("/service/updates")
       .then(setUpdates)
       .catch(() => setUpdates(null));
@@ -78,11 +100,20 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     api<Me>("/me")
-      .then(setMe)
+      .then((m) => {
+        meRef.current = m;
+        setMe(m);
+        takeServer(m.settings, Boolean(m.settingsStored));
+        if (!featuresOf(m).instance) {
+          setError("");
+          setLoaded(true);
+        } else if (isEditorPath(window.location.pathname)) void refresh();
+      })
       .catch((e: Error) => {
         setError(e.message);
         setLoaded(true);
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // An address of the console before 1.9.0 (#/service/updates), which its open update page reloads into after an update,
@@ -105,9 +136,5 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     else if (!needed && isSetupPath(pathname)) router.replace("/");
   }, [loaded, config, pathname, router]);
 
-  return (
-    <Context.Provider value={{ me, status, config, updates, loaded, error, refresh }}>
-      {children}
-    </Context.Provider>
-  );
+  return <Context.Provider value={{ me, status, config, updates, loaded, error, refresh }}>{children}</Context.Provider>;
 }

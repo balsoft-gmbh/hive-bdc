@@ -1,13 +1,4 @@
 /* The P2Plus invoice editor (HiveBDC --editor): wide pages, dense tables, inputs inside cells. */
-.editor-nav {
-  display: flex;
-  gap: 6px;
-  margin-right: auto;
-  margin-left: 24px;
-}
-.editor-nav .nav-link {
-  padding: 7px 12px;
-}
 .editor-main {
   max-width: 1360px;
   margin: 0 auto;
@@ -313,7 +304,231 @@
   .export-checks {
     grid-template-columns: 1fr;
   }
-  .editor-nav {
-    display: none;
-  }
+}
+.company-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.company-head h2 {
+  margin: 0;
+}
+.company-head .muted {
+  margin-right: auto;
+}
+.company-sub {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.layout-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+.layout-image {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.layout-image-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  padding: 12px;
+  background: #fff;
+}
+.layout-image-frame img {
+  max-width: 100%;
+  max-height: 100%;
+}
+.layout-image figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.layout-image label.button {
+  cursor: pointer;
+}
+.layout-texts {
+  display: grid;
+  gap: 6px;
+}
+.layout-texts input.changed {
+  border-color: var(--gold);
+}
+.layout-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.layout-fields code {
+  font-size: 12px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+/* The company card is a button here, as in Hive ERP (erp.css); globals.css styles the card itself. */
+button.workspace-picker {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.workspace-picker:hover {
+  background: var(--hover);
+}
+.workspace-picker > div:nth-child(2) {
+  min-width: 0;
+}
+
+/* Source of an invoice: P2Plus (read from the connector) or Invoice (made in Hive BDC). */
+.badge.source-tag {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.badge.source-p2plus {
+  background-color: #edf3fc;
+  color: #3d6aa8;
+}
+.badge.source-invoice {
+  background-color: var(--gold-soft);
+  color: var(--brand-text);
+}
+:root[data-theme="dark"] .badge.source-p2plus {
+  background-color: #1f2c42;
+  color: #9fbfee;
+}
+.title-with-tag {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.title-with-tag .badge {
+  font-family: inherit;
+}
+.invoice-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.muted.block {
+  display: block;
+}
+
+.new-invoice {
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+.new-invoice h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.new-invoice-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 12px;
+}
+.new-invoice-fields .field {
+  min-width: 220px;
+}
+.new-invoice .button-row {
+  display: flex;
+  gap: 8px;
+}
+
+.checkbox-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.checkbox-field input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.buyer-search {
+  margin-bottom: 16px;
+}
+.buyer-search-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background-color: var(--input);
+}
+.buyer-search-input input {
+  flex: 1;
+  border: 0;
+  background-color: transparent;
+  outline: none;
+  min-height: 36px;
+  color: var(--text);
+}
+.buyer-search-input:focus-within {
+  border-color: var(--gold);
+}
+.buyer-hits {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-height: 260px;
+  overflow: auto;
+  background-color: var(--surface);
+}
+.buyer-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background-color: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.buyer-hits li:last-child .buyer-hit {
+  border-bottom: 0;
+}
+.buyer-hit:hover,
+.buyer-hit:focus-visible {
+  background-color: var(--hover);
+}
+
+.own-form {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.own-form:disabled input,
+.own-form:disabled textarea,
+.own-form:disabled select {
+  background-color: var(--hover);
+  color: var(--text);
+  opacity: 1;
+}
+.change-reason .field {
+  margin-bottom: 12px;
 }
