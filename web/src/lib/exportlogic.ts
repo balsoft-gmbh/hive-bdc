@@ -199,6 +199,16 @@ export function setSource(body: any, typeId: any, company: any, source: any, inp
   return next;
 }
 
+/** A folder on this machine as the company's source (Windows): the input path, no other source, as the dashboard sets it. */
+export function setFolderInput(body: any, typeId: any, company: any, path: any) {
+  const next = structuredClone(body);
+  const entry = findEntry(next, typeId, company);
+  delete entry.source;
+  entry.input = String(path || '').trim();
+  entry.inputFormat = entry.inputFormat || 'Json';
+  return next;
+}
+
 /** The connection a web address source checks the key against: one per type and company. */
 export function httpsConnectionId(typeId: any, company: any) {
   return `in-${slug(typeId)}-${slug(company)}`.toLowerCase();
@@ -473,8 +483,9 @@ export function companiesWithoutSource(draft: any) {
 // ── Connections (board W12) ──────────────────────────────────────────────────────────
 
 /** Who uses a connection, in words: sources, PDF containers and destinations (failure case 77). */
-export function connectionUses(draft: any, id: any) {
+export function connectionUses(draft: any, id: any, invoices = '') {
   const uses: string[] = [];
+  if (invoices && String(invoices).toLowerCase() === String(id).toLowerCase()) uses.push('Invoice pages (database)');
   for (const t of (draft && draft.documentTypes) || []) {
     for (const c of t.companies || []) {
       const where = `${typeLabel(t)} › ${c.dataAreaId}`;
@@ -699,6 +710,7 @@ export function signInWords(c: any) {
     }
     case 'docuware': return `${host(s.Url || '') || 'DocuWare'} as ${s.UserName || 'a user'}`;
     case 'https': return 'The sender posts with the key';
+    case 'sqlserver': return `${[s.Server, s.Database].filter(Boolean).join('/') || 'SQL Server'} as ${s.UserName || 'a SQL login'}`;
     default: return '';
   }
 }

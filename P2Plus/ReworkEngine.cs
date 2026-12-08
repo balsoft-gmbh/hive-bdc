@@ -137,6 +137,7 @@ public static class ReworkEngine
     public const string Manual = "manual";
     public const int MaxDescription = 20000;
 
+    /// <summary>The proposed draft; its invoice date is the P2Plus invoice date (DATUM), never the posting date.</summary>
     /// <param name="previous">The newest saved rework of another invoice of the same order: its position texts are proposed again.</param>
     public static ReworkDraft Propose(InvoiceView printed, IReadOnlyDictionary<string, InvoiceView?> referenced, ReworkDraft? previous = null)
     {

@@ -1,10 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Globe, HardDrive, MessagesSquare } from "lucide-react";
+import { FolderInput, Globe, HardDrive, MessagesSquare } from "lucide-react";
 import { useConsole } from "./console-context";
 import { Notice } from "./notice";
 import { change, draft, useDraft } from "./save-bar";
+import { FolderCheck } from "./setup-source-folder";
+import { useT } from "./i18n";
+import { hostOf } from "@/lib/logic";
 import { CommitInput, ConnectionSelect, CopyCode, Facts, Field, ICON, Result, Segmented, post, useAnswer } from "./outbound-parts";
 import * as X from "@/lib/exportlogic";
 
@@ -30,12 +33,17 @@ export function SourceTab({ type, entry, ro }: { type: any; entry: any; ro: bool
 type Check = "busy" | { ok: boolean; message: string; command?: string } | null;
 
 function SourceForm({ type, entry, ro, inputRoot }: { type: any; entry: any; ro: boolean; inputRoot: string }) {
-  const { config } = useConsole();
+  const { config, me } = useConsole();
+  const { t } = useT();
+  const windows = hostOf(me) !== "azure";
+  const tiles: [string, string, string, typeof Globe][] = windows
+    ? [...TILES, ["folder", t("source.folder"), t("source.folderText"), FolderInput]]
+    : TILES;
   const state = useDraft();
   const [chosen, setChosen] = useState<string | null>(null);
   const [topicChoice, setTopicChoice] = useState<boolean | null>(null);
   const [check, setCheck] = useState<Check>(null);
-  const kind = chosen || entry.source?.kind || "blob";
+  const kind = chosen || entry.source?.kind || (windows && String(entry.input || "").trim() ? "folder" : "blob");
   const source = entry.source && entry.source.kind === kind ? entry.source : null;
   const settings: Record<string, string> = source?.settings || {};
   const httpsId = (entry.source?.kind === "https" && entry.source.connection) || X.httpsConnectionId(type.id, entry.dataAreaId);
@@ -61,6 +69,10 @@ function SourceForm({ type, entry, ro, inputRoot }: { type: any; entry: any; ro:
   useEffect(() => {
     if (ro) return;
     const e = current();
+    if (kind === "folder") {
+      if (e && e.source) change((d) => X.setFolderInput(d, type.id, e.dataAreaId, ""));
+      return;
+    }
     if (e && (!e.source || e.source.kind !== kind)) apply({});
     // apply and current read the draft at call time; the kind is what this effect follows.
   }, [kind, ro]);
@@ -94,7 +106,15 @@ function SourceForm({ type, entry, ro, inputRoot }: { type: any; entry: any; ro:
   );
 
   let form;
-  if (kind === "blob") {
+  if (kind === "folder") {
+    form = (
+      <FolderCheck
+        path={String(entry.input || "")}
+        disabled={ro}
+        onPath={(v) => change((d) => X.setFolderInput(d, type.id, entry.dataAreaId, v))}
+      />
+    );
+  } else if (kind === "blob") {
     form = (
       <>
         {!hasAny("azure-storage") && noConnection("Azure Storage")}
@@ -263,7 +283,7 @@ function SourceForm({ type, entry, ro, inputRoot }: { type: any; entry: any; ro:
       <div className="form-body">
         <fieldset className="source-tiles" disabled={ro}>
           <legend className="sr-only">Source</legend>
-          {TILES.map(([value, title, note, Icon]) => (
+          {tiles.map(([value, title, note, Icon]) => (
             <label key={value} className={`source-tile${value === kind ? " selected" : ""}`}>
               <input
                 type="radio"

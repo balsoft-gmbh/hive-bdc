@@ -284,9 +284,32 @@ public sealed class EditorSignInTests : IDisposable
         Assert.Equal(401, (await Serve(host, "/api/invoices/me", session)).Status);
     }
 
+    [Fact]
+    public async Task ConsentForTheDirectoryAsksForTheGraphScopesAndKeepsTheTokenOnlyWithThatSession()
+    {
+        var signIn = SignIn();
+        string url = signIn.Start("http://127.0.0.1:5090/signin", "/users/", EditorSignIn.GraphScopes, out string state);
+        Assert.Contains("AppRoleAssignment.ReadWrite.All", Param(url, "scope"));
+        _entra.IdToken = Jwt(Claims(Param(url, "nonce")));
+        _entra.AccessToken = "graph-token";
+        var (session, problem, _) = await signIn.Complete(state, "code", null, null, "http://127.0.0.1:5090/signin", CancellationToken.None);
+        Assert.Null(problem);
+        Assert.Contains("AppRoleAssignment.ReadWrite.All", Uri.UnescapeDataString(_entra.Sent));
+        Assert.Equal("graph-token", signIn.GraphToken(session!.Id));
+        _clock.Now = _clock.Now.AddMinutes(59.5);
+        Assert.Null(signIn.GraphToken(session.Id));
+
+        string plain = signIn.Start("http://127.0.0.1:5090/signin", "/", out string state2);
+        Assert.Equal("openid profile", Param(plain, "scope"));
+        _entra.IdToken = Jwt(Claims(Param(plain, "nonce")));
+        var (other, _, _) = await signIn.Complete(state2, "code", null, null, "http://127.0.0.1:5090/signin", CancellationToken.None);
+        Assert.Null(signIn.GraphToken(other!.Id));
+    }
+
     private sealed class FakeEntra : HttpMessageHandler
     {
         public string IdToken { get; set; } = "";
+        public string? AccessToken { get; set; }
         public bool Fail { get; set; }
         public string Sent { get; private set; } = "";
 
@@ -296,7 +319,9 @@ public sealed class EditorSignInTests : IDisposable
             Sent = await request.Content!.ReadAsStringAsync(ct);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { id_token = IdToken, token_type = "Bearer" }), Encoding.UTF8, "application/json"),
+                Content = new StringContent(AccessToken is null
+                    ? JsonSerializer.Serialize(new { id_token = IdToken, token_type = "Bearer" })
+                    : JsonSerializer.Serialize(new { id_token = IdToken, token_type = "Bearer", access_token = AccessToken, expires_in = 3600 }), Encoding.UTF8, "application/json"),
             };
         }
     }

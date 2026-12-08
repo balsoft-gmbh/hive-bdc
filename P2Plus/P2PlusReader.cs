@@ -38,8 +38,21 @@ public sealed class P2PlusOptions
             : Sellers.TryGetValue("*", out var all) && all.Count > 0 ? all : null) is { } seller
             ? new Dictionary<string, string>(seller, StringComparer.OrdinalIgnoreCase) : null;
 
+    /// <summary>The name of the database connection set up in the wizard (<see cref="DatabaseConnection"/>); empty for none.</summary>
+    public string Connection { get; set; } = "";
+
+    private Func<string?>? _connectionSource;
+
+    /// <summary>Where the saved database connection is read from at each use, so a change in the wizard needs no restart.</summary>
+    public void UseConnectionSource(Func<string?> source) => _connectionSource = source;
+
+    /// <summary>The environment variable, else the connection string setting, else the database saved in the wizard.</summary>
     public string EffectiveConnection()
-        => Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 } fromEnv ? fromEnv : ConnectionString;
+    {
+        if (Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 } fromEnv) return fromEnv;
+        if (ConnectionString.Trim().Length > 0) return ConnectionString;
+        return _connectionSource?.Invoke() ?? "";
+    }
 }
 
 /// <summary>The P2Plus database could not be reached or answered with an error; the message is safe to show.</summary>
@@ -229,7 +242,7 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
     {
         string connection = options.EffectiveConnection();
         if (string.IsNullOrWhiteSpace(connection))
-            throw new P2PlusUnavailableException("No P2Plus connection is set (HiveBDC:P2Plus:ConnectionString or " + P2PlusOptions.ConnectionVariable + ").");
+            throw new P2PlusUnavailableException("No P2Plus database is set up: connect it in the set-up under Where Hive BDC reads.");
         SqlConnection conn;
         try { conn = new SqlConnection(ReadOnlyConnection(connection)); }
         catch (ArgumentException ex) { throw new P2PlusUnavailableException("The P2Plus connection setting is not valid.", ex); }

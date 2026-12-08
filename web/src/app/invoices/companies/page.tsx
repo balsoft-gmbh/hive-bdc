@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Building2, Plus, Search, X as Clear } from "lucide-react";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
-import { useEditorMe } from "@/components/p2plus-company";
+import { useEditorMe, companyStyle } from "@/components/p2plus-company";
 import { useT } from "@/components/i18n";
 import { DataGrid, StatusPill, localQuery, type ColumnFilter, type ColumnFilters, type GridColumn } from "@/components/ui/data-grid";
 import { editPath, listed, today, type CompanyList } from "@/components/companies-parts";
@@ -17,7 +17,7 @@ import { hasP2Plus, numberExample } from "@/lib/p2pluslogic";
 // opens its edit page, "New company" an empty one. The service refuses a list in which two companies claim the same
 // P2Plus invoices or two ranges can give the same number; that answer shows on the edit page that saves.
 
-type Row = { id: string; code: string; name: string; range: string; letterhead: string; p2plus: boolean; problem: string };
+type Row = { id: string; code: string; name: string; color: string; range: string; letterhead: string; p2plus: boolean; problem: string };
 
 export default function CompaniesPage() {
   const { t, language, error: message } = useT();
@@ -46,6 +46,7 @@ export default function CompaniesPage() {
       id: c.code,
       code: c.code,
       name: c.name || c.code,
+      color: c.color ?? "",
       range: !pattern ? "" : next ? `${pattern}  (${next})` : pattern,
       letterhead: !c.layout ? "" : c.layoutFound ? (c.layout.split("/").pop() ?? c.layout) : `!${c.layout}`,
       p2plus: hasP2Plus(c),
@@ -65,6 +66,7 @@ export default function CompaniesPage() {
       value: (r) => r.name,
       render: (r) => (
         <Link href={editPath(r.code)} className="cell-link">
+          <span className="company-dot" style={companyStyle(r.color)} aria-hidden="true" />
           {r.name}
         </Link>
       ),

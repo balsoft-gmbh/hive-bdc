@@ -11,10 +11,10 @@ using Microsoft.Extensions.Logging;
 namespace Balsoft.Hive.BDC.Hosting;
 
 /// <summary>
-/// The web console on this machine, on 127.0.0.1 only: its files, the invoice API (/api/invoices/, /api/p2plus/) when the
+/// The web console on this machine, on 127.0.0.1 unless <see cref="ConsoleNetwork"/> opens it to the network over HTTPS: its files, the invoice API (/api/invoices/, /api/p2plus/) when the
 /// invoices are there, and every other /api/ call to the instance API (<see cref="LocalStatusServer.Route"/>) when the
-/// Windows service runs it. <c>HiveBDC --editor</c> runs it with the invoices only. A request from any other address is
-/// refused. With HiveBDC:P2Plus:SignIn set, every page and call needs an Entra sign-in (<see cref="EditorSignIn"/>) and the
+/// Windows service runs it. <c>HiveBDC --editor</c> runs it with the invoices only. Without the network mode a request
+/// from any other address is refused. With HiveBDC:P2Plus:SignIn set, every page and call needs an Entra sign-in (<see cref="EditorSignIn"/>) and the
 /// token's app roles decide; without it the invoices use the local Roles lists and the instance pages are read only (on a
 /// terminal server every user shares 127.0.0.1).
 /// </summary>
@@ -29,12 +29,14 @@ public sealed class ConsoleWebHost : BackgroundService
     private readonly ILogger _log;
     private readonly string _version;
     private readonly int _port;
-    private readonly EditorSignIn? _signIn;
+    private volatile EditorSignIn? _signIn;
+    private readonly ConsoleNetwork? _network;
     private readonly TaskCompletionSource<int> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ConsoleWebHost(EditorApi? api, ConsoleSite console, ILogger log, string version, int port = DefaultPort, EditorSignIn? signIn = null,
-        LocalStatusServer? instance = null, IUserSettingsStore? settings = null)
+        LocalStatusServer? instance = null, IUserSettingsStore? settings = null, ConsoleNetwork? network = null)
     {
+        _network = signIn is { Enabled: true } ? network : null;
         _instance = instance;
         _settings = settings;
         _signIn = signIn is { Enabled: true } ? signIn : null;
@@ -44,6 +46,13 @@ public sealed class ConsoleWebHost : BackgroundService
         _version = version;
         _port = port;
     }
+
+    /// <summary>Asks Entra whether a tenant exists (tests give an answer of their own).</summary>
+    internal Func<string, CancellationToken, Task<TenantCheck>> TenantLookup { get; set; } = Hosting.TenantLookup.CheckAsync;
+
+    /// <summary>Makes the sign-in for settings saved in the wizard.</summary>
+    internal Func<SignInOptions, EditorSignIn> SignInFactory { get; set; } =
+        options => new EditorSignIn(options, new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
 
     /// <summary>The bound port once listening (tests ask for port 0).</summary>
     public Task<int> Started => _started.Task;
@@ -56,7 +65,8 @@ public sealed class ConsoleWebHost : BackgroundService
             var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
             builder.WebHost.UseKestrelCore().ConfigureKestrel(k =>
             {
-                k.Listen(IPAddress.Loopback, _port);
+                if (_network is { } net) k.ListenAnyIP(_port, o => o.UseHttps(net.Certificate));
+                else k.Listen(IPAddress.Loopback, _port);
                 k.Limits.MaxRequestBodySize = 5 * 1024 * 1024;
             });
             app = builder.Build();
@@ -64,13 +74,14 @@ public sealed class ConsoleWebHost : BackgroundService
             await app.StartAsync(stoppingToken);
             int port = new Uri(app.Urls.First()).Port;
             _started.TrySetResult(port);
-            _log.LogInformation("Web console on http://127.0.0.1:{Port}/ (instance pages: {Instance}, invoices: {Invoices}, console files: {State}).", port,
+            _log.LogInformation("Web console on {Address} (instance pages: {Instance}, invoices: {Invoices}, console files: {State}).",
+                _network is { } n ? $"https://{n.Host}:{port}/ and https://127.0.0.1:{port}/" : $"http://127.0.0.1:{port}/",
                 _instance is null ? "no" : "yes", _api is null ? "no" : "yes", _console.Available ? "present" : "missing, API only");
         }
         catch (Exception ex)
         {
             _started.TrySetException(ex);
-            _log.LogCritical(ex, "The web console could not start on 127.0.0.1:{Port}; the service goes on without it.", _port);
+            _log.LogCritical(ex, "The web console could not start on port {Port}; the service goes on without it.", _port);
             return;
         }
         try { await Task.Delay(Timeout.Infinite, stoppingToken); }
@@ -84,21 +95,28 @@ public sealed class ConsoleWebHost : BackgroundService
         http.Response.Headers["X-Content-Type-Options"] = "nosniff";
         http.Response.Headers["Referrer-Policy"] = "same-origin";
         http.Response.Headers["Cache-Control"] = "no-store";
-        if (http.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote))
+        if (http.Connection.RemoteIpAddress is not { } remote || (_network is null && !IPAddress.IsLoopback(remote)))
         {
             await Write(http, 403, new { error = "loopback only" });
             return;
         }
         // Loopback alone lets a page that rebinds its own name to 127.0.0.1 in: the Host must name this machine and port,
         // and a write must not carry another site's Origin.
-        if (!KnownHost(http.Request.Host, http.Connection.LocalPort))
+        if (!KnownHost(http.Request.Host, http.Connection.LocalPort, _network?.Host))
         {
+            // On the network a page asked under the IP or the short name goes to the one address sign-in knows; nothing is served.
+            if (_network is { } net && (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)))
+            {
+                http.Response.StatusCode = 302;
+                http.Response.Headers.Location = $"https://{net.Host}:{http.Connection.LocalPort}{http.Request.Path}{http.Request.QueryString}";
+                return;
+            }
             await Write(http, 403, new { error = "unknown host" });
             return;
         }
         if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method)
             && http.Request.Headers.Origin is { Count: > 0 } origin
-            && !string.Equals(origin.ToString(), "http://" + http.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(origin.ToString(), (http.Request.IsHttps ? "https" : "http") + "://" + http.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
         {
             await Write(http, 403, new { error = "foreign origin" });
             return;
@@ -140,6 +158,22 @@ public sealed class ConsoleWebHost : BackgroundService
                 return;
             }
         }
+        if (raw == "/signin/graph" && _signIn is { } graphSignIn && session is not null)
+        {
+            if (!ApiRoles.Allows(session.Roles, ApiRoles.Administrator))
+            {
+                await Html(http, 403, "Users and roles", "Only an Administrator manages users and roles.", "/", "Back");
+                return;
+            }
+            string location = graphSignIn.Start(SignInAddress(http), http.Request.Query["return"].ToString(), EditorSignIn.GraphScopes, out string started);
+            http.Response.Cookies.Append(EditorSignIn.StateCookie, started, new CookieOptions
+            {
+                HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/signin", MaxAge = TimeSpan.FromMinutes(10), IsEssential = true, Secure = http.Request.IsHttps,
+            });
+            http.Response.StatusCode = 302;
+            http.Response.Headers.Location = location;
+            return;
+        }
         if (!isApi)
         {
             await ServeConsole(http, raw);
@@ -178,6 +212,16 @@ public sealed class ConsoleWebHost : BackgroundService
         if (call.Path == "/me/settings")
         {
             await SaveSettings(http, call, session);
+            return;
+        }
+        if (_instance is not null && (call.Path is "/setup/sign-in" or "/setup/sign-in/check" or "/setup/certificates" or "/setup/console/check"))
+        {
+            await SignInSetup(http, call, session, ct);
+            return;
+        }
+        if (_instance is not null && (call.Path == "/users" || call.Path.StartsWith("/users/", StringComparison.Ordinal)))
+        {
+            await Users(http, call, session, ct);
             return;
         }
         try
@@ -232,6 +276,229 @@ public sealed class ConsoleWebHost : BackgroundService
         else http.Response.ContentType = "application/json";
         http.Response.ContentLength = call.Answer.Length;
         await http.Response.Body.WriteAsync(call.Answer, http.RequestAborted);
+    }
+
+    /// <summary>Makes the role directory for a Graph token and the app's client ID (tests give a fake).</summary>
+    internal Func<string, string, IRoleDirectory> DirectoryFor { get; set; } = (token, clientId) => new GraphRoleDirectory(GraphHttp, token, clientId);
+
+    private static readonly HttpClient GraphHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _directoryRefused = new();
+
+    private sealed class RoleDto
+    {
+        public string? PrincipalId { get; set; }
+        public string? Account { get; set; }
+        public string? Role { get; set; }
+    }
+
+    /// <summary>
+    /// The Users and roles page: with Entra sign-in the app role assignments through Microsoft Graph with the signed-in
+    /// Administrator's own token; without sign-in the lists of HiveBDC:P2Plus:Roles (design 2026-12-08-onboarding-wizard.md).
+    /// </summary>
+    private async Task Users(HttpContext http, ApiCall call, EditorSession? session, CancellationToken ct)
+    {
+        var roles = AppRoles.ForIt.Select(r => r.Value).ToArray();
+        if (_signIn is null)
+        {
+            await LocalUsers(http, call, roles);
+            return;
+        }
+        if (session is null || !ApiRoles.Allows(session.Roles, ApiRoles.Administrator))
+        {
+            await Write(http, 403, new { error = "Only an Administrator manages users and roles.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = ApiRoles.Administrator } });
+            return;
+        }
+        string? token = _signIn.GraphToken(session.Id);
+        if (token is null)
+        {
+            await Write(http, 200, new { mode = "entra", needsConsent = true, consentUrl = "/signin/graph?return=" + Uri.EscapeDataString("/users/"), roles });
+            return;
+        }
+        var directory = DirectoryFor(token, _signIn.ClientId);
+        try
+        {
+            switch (call.Method, call.Path)
+            {
+                case ("GET", "/users"):
+                    var people = await directory.ListAsync(ct);
+                    bool refused = _directoryRefused.ContainsKey(session.Id);
+                    await Write(http, 200, new
+                    {
+                        mode = "entra", needsConsent = false, canEdit = !refused, itMustDo = refused, roles,
+                        people = people.Select(p => new { id = p.Id, name = p.Name, mail = p.Mail, roles = p.Assignments.Select(a => new { role = a.Role, assignment = a.Assignment }) }),
+                    });
+                    return;
+                case ("GET", "/users/search"):
+                    var found = await directory.SearchAsync(call.Query("q") ?? "", ct);
+                    await Write(http, 200, found.Select(p => new { id = p.Id, name = p.Name, mail = p.Mail }));
+                    return;
+                case ("POST", "/users/roles"):
+                    var dto = ReadRole(call);
+                    if (dto.PrincipalId is not { Length: > 0 } principal || !roles.Contains(dto.Role ?? "", StringComparer.Ordinal))
+                    {
+                        await Write(http, 400, new { ok = false, code = "roleUnknown" });
+                        return;
+                    }
+                    await directory.AddAsync(principal, dto.Role!, ct);
+                    _log.LogInformation("Users and roles: {User} gave {Principal} the role {Role}.", session.User, principal, dto.Role);
+                    await Write(http, 200, new { ok = true });
+                    return;
+                case ("DELETE", "/users/roles"):
+                    string assignment = call.Query("assignment") ?? "";
+                    await directory.RemoveAsync(assignment, ct);
+                    _log.LogInformation("Users and roles: {User} removed the role assignment {Assignment}.", session.User, assignment);
+                    await Write(http, 200, new { ok = true });
+                    return;
+                default:
+                    await Write(http, 404, new { error = "Not found." });
+                    return;
+            }
+        }
+        catch (DirectoryRefusedException ex)
+        {
+            _directoryRefused[session.Id] = true;
+            await Write(http, 403, new { ok = false, code = "directoryRefused", error = ex.Message });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            await Write(http, 502, new { ok = false, code = "directoryUnavailable", error = ex.Message });
+        }
+    }
+
+    private static RoleDto ReadRole(ApiCall call)
+    {
+        try { return JsonSerializer.Deserialize<RoleDto>(call.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>Without sign-in: the Windows accounts per role in the settings, applied to the invoice pages at once.</summary>
+    private async Task LocalUsers(HttpContext http, ApiCall call, string[] roles)
+    {
+        var lists = _instance!.ReadLocalRoles();
+        if (call.Method == "GET" && call.Path == "/users")
+        {
+            var people = lists.SelectMany(kv => kv.Value.Select(a => (Account: a, Role: kv.Key)))
+                .GroupBy(x => x.Account, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new { id = g.Key, name = g.Key, mail = "", roles = g.Select(x => new { role = x.Role, assignment = "" }) });
+            await Write(http, 200, new { mode = "local", needsConsent = false, canEdit = true, itMustDo = false, roles, people });
+            return;
+        }
+        string account, role;
+        if (call.Method == "POST" && call.Path == "/users/roles")
+        {
+            var dto = ReadRole(call);
+            (account, role) = (dto.Account?.Trim() ?? "", dto.Role ?? "");
+        }
+        else if (call.Method == "DELETE" && call.Path == "/users/roles")
+            (account, role) = (call.Query("account")?.Trim() ?? "", call.Query("role") ?? "");
+        else
+        {
+            await Write(http, 404, new { error = "Not found." });
+            return;
+        }
+        if (account.Length == 0 || !roles.Contains(role, StringComparer.Ordinal))
+        {
+            await Write(http, 400, new { ok = false, code = "roleUnknown" });
+            return;
+        }
+        var list = lists.TryGetValue(role, out var l) ? l : lists[role] = [];
+        list.RemoveAll(a => string.Equals(a, account, StringComparison.OrdinalIgnoreCase));
+        if (call.Method == "POST") list.Add(account);
+        _instance.SaveLocalRoles(lists);
+        _api?.UseLocalRoles(lists);
+        _log.LogInformation("Users and roles: {Change} {Account} as {Role} in the settings.", call.Method == "POST" ? "added" : "removed", account, role);
+        await Write(http, 200, new { ok = true });
+    }
+
+    private sealed class SignInDto
+    {
+        public string? TenantId { get; set; }
+        public string? ClientId { get; set; }
+        public string? Address { get; set; }
+        public string? CertificateThumbprint { get; set; }
+    }
+
+    /// <summary>The certificates of this machine the console can serve HTTPS with (tests give their own).</summary>
+    internal Func<IReadOnlyList<CertificateInfo>> Certificates { get; set; } = ConsoleCertificates.FromMachine;
+
+    /// <summary>
+    /// The wizard's sign-in step (design 2026-12-08-onboarding-wizard.md): without sign-in the first one may be saved
+    /// from this machine, as the editor's local mode already allows its writes; once on, only a signed-in Administrator
+    /// changes it. A saved sign-in takes effect at once.
+    /// </summary>
+    private async Task SignInSetup(HttpContext http, ApiCall call, EditorSession? session, CancellationToken ct)
+    {
+        bool canEdit = _signIn is null || (session is not null && ApiRoles.Allows(session.Roles, ApiRoles.Administrator));
+        if (call.Method == "GET" && call.Path == "/setup/sign-in")
+        {
+            var (tenantId, clientId) = _instance!.ReadSignIn();
+            var (address, thumbprint) = _instance.ReadConsoleNetwork();
+            await Write(http, 200, new
+            {
+                tenantId, clientId, active = _signIn is not null, canEdit, address, certificateThumbprint = thumbprint,
+                redirectUris = address.Length > 0 ? new[] { address + "/signin" } : new[] { "http://127.0.0.1/signin", "http://localhost/signin" },
+                roles = AppRoles.ForIt.Select(r => new { value = r.Value, displayName = r.DisplayName, description = r.Description }),
+            });
+            return;
+        }
+        if (!canEdit)
+        {
+            await Write(http, 403, new { ok = false, error = "Only an Administrator changes the sign-in.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = ApiRoles.Administrator } });
+            return;
+        }
+        if (call.Method == "GET" && call.Path == "/setup/certificates")
+        {
+            await Write(http, 200, Certificates().Select(c => new { thumbprint = c.Thumbprint, subject = c.Subject, dnsNames = c.DnsNames, expires = c.Expires }));
+            return;
+        }
+        SignInDto dto;
+        try { dto = JsonSerializer.Deserialize<SignInDto>(call.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); }
+        catch (JsonException) { dto = new(); }
+        string tenant = dto.TenantId?.Trim() ?? "";
+        string client = dto.ClientId?.Trim() ?? "";
+        bool networked = !string.IsNullOrWhiteSpace(dto.Address);
+        var network = ConsoleCertificates.Check(dto.Address, dto.CertificateThumbprint, networked ? Certificates() : [], DateTimeOffset.UtcNow);
+        if (call.Method == "POST" && call.Path == "/setup/console/check")
+        {
+            await Write(http, 200, new { ok = network.Ok, code = network.Code });
+            return;
+        }
+        if (!Guid.TryParse(tenant, out _))
+        {
+            await Write(http, 400, new { ok = false, code = "signInTenantFormat" });
+            return;
+        }
+        if (call.Method == "POST" && call.Path == "/setup/sign-in/check")
+        {
+            var check = await TenantLookup(tenant, ct);
+            await Write(http, 200, new { ok = check.Ok, code = check.Code });
+            return;
+        }
+        if (call.Method != "PUT" || call.Path != "/setup/sign-in")
+        {
+            await Write(http, 405, new { ok = false, code = "method" });
+            return;
+        }
+        if (!Guid.TryParse(client, out _))
+        {
+            await Write(http, 400, new { ok = false, code = "signInClientFormat" });
+            return;
+        }
+        var found = await TenantLookup(tenant, ct);
+        if (!found.Ok)
+        {
+            await Write(http, 400, new { ok = false, code = found.Code });
+            return;
+        }
+        if (networked && !network.Ok)
+        {
+            await Write(http, 400, new { ok = false, code = network.Code });
+            return;
+        }
+        _instance!.SaveSignIn(tenant, client, session?.User ?? call.User ?? "");
+        if (networked) _instance.SaveConsoleNetwork(network.Address, dto.CertificateThumbprint!.Trim(), session?.User ?? call.User ?? "");
+        _signIn = SignInFactory(new SignInOptions { TenantId = tenant, ClientId = client });
+        await Write(http, 200, new { ok = true, code = "signInSaved", active = true });
     }
 
     private static string SettingsKey(EditorSession session) => session.Key.Length > 0 ? session.Key : "entra:" + session.User.ToLowerInvariant();
@@ -303,12 +570,18 @@ public sealed class ConsoleWebHost : BackgroundService
         => path.StartsWith("/_next/", StringComparison.Ordinal) || path is "/favicon.ico" || path.EndsWith(".svg", StringComparison.Ordinal)
             || path.EndsWith(".woff2", StringComparison.Ordinal);
 
+    /// <summary>The address Entra sends the browser back to: this console's own scheme and host.</summary>
+    private static string SignInAddress(HttpContext http) => $"{(http.Request.IsHttps ? "https" : "http")}://{http.Request.Host.Value}/signin";
+
     /// <summary>/signin: starts the Entra sign-in, or takes Entra's answer, sets the session cookie and goes back.</summary>
     private static async Task SignIn(HttpContext http, EditorSignIn signIn, CancellationToken ct)
     {
-        string redirect = $"http://{http.Request.Host.Value}/signin";
+        string redirect = SignInAddress(http);
         var q = http.Request.Query;
-        var stateCookie = new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/signin", MaxAge = TimeSpan.FromMinutes(10), IsEssential = true };
+        var stateCookie = new CookieOptions
+        {
+            HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/signin", MaxAge = TimeSpan.FromMinutes(10), IsEssential = true, Secure = http.Request.IsHttps,
+        };
         if (!q.ContainsKey("state"))
         {
             string location = signIn.Start(redirect, q["return"].ToString(), out string started);
@@ -334,7 +607,7 @@ public sealed class ConsoleWebHost : BackgroundService
         // back. Writes stay guarded by the Origin check above.
         http.Response.Cookies.Append(EditorSignIn.Cookie, session.Id, new CookieOptions
         {
-            HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = EditorSignIn.Lifetime, IsEssential = true,
+            HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = EditorSignIn.Lifetime, IsEssential = true, Secure = http.Request.IsHttps,
         });
         http.Response.StatusCode = 302;
         http.Response.Headers.Location = returnTo;
@@ -369,11 +642,12 @@ public sealed class ConsoleWebHost : BackgroundService
         await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
     }
 
-    internal static bool KnownHost(HostString host, int localPort)
+    internal static bool KnownHost(HostString host, int localPort, string? networkHost = null)
     {
         if (!host.HasValue || host.Port != localPort) return false;
         string name = host.Host;
-        return name.Equals("127.0.0.1", StringComparison.Ordinal)
+        return (networkHost is not null && name.Equals(networkHost, StringComparison.OrdinalIgnoreCase))
+            || name.Equals("127.0.0.1", StringComparison.Ordinal)
             || name.Equals("localhost", StringComparison.OrdinalIgnoreCase)
             || name.Equals("[::1]", StringComparison.Ordinal);
     }

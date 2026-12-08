@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Mail } from "lucide-react";
 import { api } from "@/lib/api";
 import { featureWords, germanDate, licenceNote, licenceWorks } from "@/lib/logic";
-import { ENTRA_PATH, ROLES, licenceRequest, stepHref } from "@/app/setup/steps";
+import { STEP, ENTRA_PATH, ROLES, licenceRequest, stepHref } from "@/app/setup/steps";
 import { StatusPill } from "./ui/data-grid";
 import { useConsole } from "./console-context";
 import { LicenceUpload } from "./licence-upload";
@@ -83,7 +83,7 @@ export function LicenceStep({ progress, readOnly }: { progress: Progress; readOn
   const problem = works ? licenceNote(licence) : String(licence.state || "Missing") !== "Missing" ? licence.message : "";
 
   const next = works ? (
-    <Link className="button primary" href={stepHref(2)}>
+    <Link className="button primary" href={stepHref(STEP.signIn)}>
       Continue
     </Link>
   ) : readOnly ? undefined : (
@@ -93,7 +93,7 @@ export function LicenceStep({ progress, readOnly }: { progress: Progress; readOn
   );
 
   return (
-    <StepFrame step={1} progress={progress} readOnly={readOnly}>
+    <StepFrame step={STEP.licence} progress={progress} readOnly={readOnly}>
       <Panel
         id="licence-heading"
         title="Licence"

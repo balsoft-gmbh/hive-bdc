@@ -117,6 +117,7 @@ public static class DocxPdfRenderer
     {
         var cuts = new List<(double, double)>();
         var candidates = body.Keep.SelectMany(k => new[] { k.Top, k.Bottom }).Append(body.Height).Distinct().OrderBy(v => v).ToArray();
+        double end = DrawnEnd(body);
         double pos = 0;
         for (int page = 0; page < 1000; page++)
         {
@@ -133,12 +134,23 @@ public static class DocxPdfRenderer
                 cut = candidates.Where(c => c > pos + Eps && c <= limit + Eps && IsSafe(body, c)).DefaultIfEmpty(double.NaN).Max();
                 if (double.IsNaN(cut)) cut = limit;   // one kept block taller than a page: cut it
             }
+            if (cut >= end - Eps) cut = Math.Max(cut, body.Height);
             cuts.Add((pos, cut));
             pos = cut;
             if (pos >= body.Height - Eps) break;
         }
         if (cuts.Count == 0) cuts.Add((0, 0));
         return cuts;
+    }
+
+    /// <summary>
+    /// Where the last drawn thing ends. Empty paragraphs after it add height but nothing to see, so they never open a
+    /// page (P2Plus's own print keeps such an invoice on one page). A galley that draws nothing keeps its height.
+    /// </summary>
+    private static double DrawnEnd(Galley body)
+    {
+        var drawn = body.Content.Where(i => i is not TextItem t || t.Text.Trim().Length > 0 || t.Field is not null).Concat(body.Back).Concat(body.Lines).ToList();
+        return drawn.Count == 0 ? body.Height : drawn.Max(i => i.Bottom);
     }
 
     /// <summary>

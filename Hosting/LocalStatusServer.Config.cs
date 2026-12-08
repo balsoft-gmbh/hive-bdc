@@ -30,7 +30,7 @@ public sealed partial class LocalStatusServer
         catch (InvalidOperationException) { /* unreadable: answer from the running settings, without a version */ }
         if (stored is null)
         {
-            Respond(call, 200, BuildConfigResponse(Snapshot(), "", null));
+            Respond(call, 200, BuildConfigResponse(Snapshot(), "", null, null));
             return;
         }
         string version = ConfigMerge.Version(stored);
@@ -38,7 +38,7 @@ public sealed partial class LocalStatusServer
         // A local install answers from the running settings as it always did (command line and environment included);
         // the Azure settings blob answers from the read that gave the version.
         var options = _settings is BlobSettingsDocument ? OptionsFrom(stored) : Snapshot();
-        Respond(call, 200, BuildConfigResponse(options, version, stored[ConfigMerge.LastSavedKey] as JsonObject));
+        Respond(call, 200, BuildConfigResponse(options, version, stored[ConfigMerge.LastSavedKey] as JsonObject, stored));
     }
 
     private static BDCOptions OptionsFrom(JsonObject section)
@@ -51,7 +51,7 @@ public sealed partial class LocalStatusServer
         return options;
     }
 
-    private object BuildConfigResponse(BDCOptions opts, string version, JsonObject? lastSaved)
+    private object BuildConfigResponse(BDCOptions opts, string version, JsonObject? lastSaved, JsonObject? stored)
     {
         var auth = opts.SharePointAuth;
         return new
@@ -125,6 +125,7 @@ public sealed partial class LocalStatusServer
                     source = r.Source is null ? null : new { kind = r.Source.Kind, connection = r.Source.Connection, settings = r.Source.Settings },
                 }).ToArray(),
             }).ToArray(),
+            p2plus = P2PlusView(stored),
             version,
             lastSaved = lastSaved is null ? null : new { by = (string?)lastSaved["By"] ?? "", at = (string?)lastSaved["At"] ?? "" },
         };
@@ -429,8 +430,12 @@ public sealed partial class LocalStatusServer
                     }
                     write = merge.Result!;
                 }
+                // Sections the dashboard does not edit (the invoices, the console, the run mode) stay as they are.
+                var foreign = stored.Where(kv => !write.ContainsKey(kv.Key) && kv.Key != ConfigMerge.LastSavedKey)
+                    .Select(kv => (kv.Key, Value: kv.Value?.DeepClone())).ToList();
                 stored.Clear();
                 foreach (var (key, value) in write) stored[key] = value?.DeepClone();
+                foreach (var (key, value) in foreign) stored[key] = value;
                 stored[ConfigMerge.LastSavedKey] = new JsonObject
                 {
                     ["By"] = call.User ?? "Hive BDC dashboard",

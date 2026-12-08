@@ -258,7 +258,7 @@ function Editor() {
             {draft.title} {p.numberPrinted} <span className="badge source-tag source-p2plus">{t("source.p2plus")}</span>
           </span>
         }
-        description={t("p2.of", { no: p.invoiceNo, date: germanDay(p.date), buyer: p.buyerAddress?.name || p.recipient[0] || p.customerNo })}
+        description={t("p2.of", { no: p.invoiceNo, date: germanDay(draft.date ?? p.date), buyer: p.buyerAddress?.name || p.recipient[0] || p.customerNo })}
         actions={
           <>
             {answer.company && canWrite && (
@@ -403,7 +403,6 @@ function Editor() {
               <Fact label={t("list.colCustomer")} value={p.customerNo} />
               <Fact label={t("p2.debtor")} value={p.debtorNo} />
               <Fact label={t("p2.serials")} value={p.serialRange} />
-              <Fact label={t("p2.posting")} value={germanDay(p.postingDate)} />
               {p.correctedInvoiceNo && (
                 <Fact
                   label={t("own.corrects")}

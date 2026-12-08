@@ -1,7 +1,7 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedTexts, contactOf, describeMatch, parseMatch, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView } from '../src/lib/p2pluslogic';
+import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView } from '../src/lib/p2pluslogic';
 import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
 const draft = (): ReworkDraft => ({
@@ -117,3 +117,13 @@ test('a contact edit starts from what P2Plus printed', () => {
   assert.equal(edited.contact, null);
 });
 
+test('a company color is #RRGGBB and its text is dark on light colors and white on dark ones', () => {
+  assert.equal(isCompanyColor('#1F6FB2'), true);
+  assert.equal(isCompanyColor(' #e8a317 '), true);
+  assert.equal(isCompanyColor('blue'), false);
+  assert.equal(isCompanyColor('#fff'), false);
+  assert.equal(inkOn('#FFD54F'), '#1b1b1b');
+  assert.equal(inkOn('#FFFFFF'), '#1b1b1b');
+  assert.equal(inkOn('#0B3D91'), '#ffffff');
+  assert.equal(inkOn('#000000'), '#ffffff');
+});

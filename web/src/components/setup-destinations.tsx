@@ -6,10 +6,11 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Dropdown, Option } from "@fluentui/react-components";
 import { Archive, CircleAlert, Container, FolderOpen, LoaderCircle, Mail, PlugZap, Send } from "lucide-react";
 import { api } from "@/lib/api";
-import { andList, destinationPicks, destinationProblems, hasDestination, postBody, sourceEntries, uniqueId, withDestinations } from "@/lib/logic";
-import { companiesWord, stepHref, typesWord, upperFirst } from "@/app/setup/steps";
+import { andList, destinationPicks, destinationProblems, folderEntries, hasDatabase, hasDestination, postBody, sourceEntries, uniqueId, withDestinations } from "@/lib/logic";
+import { STEP, isDone, companiesWord, stepHref, typesWord, upperFirst } from "@/app/setup/steps";
 import { StatusPill } from "./ui/data-grid";
 import { useConsole } from "./console-context";
+import { useT } from "./i18n";
 import { Notice } from "./notice";
 import { TogglePill } from "./toggle-pill";
 import { Hint, ICON, Loading, Panel, Result, StepActions, StepFrame, TextField, useConfigSave, type Progress } from "./setup-parts";
@@ -29,6 +30,7 @@ const NOTES: Record<string, string> = {
 
 export function DestinationStep({ progress, readOnly, asked }: { progress: Progress; readOnly: boolean; asked: string }) {
   const { config } = useConsole();
+  const { t } = useT();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
 
@@ -38,7 +40,7 @@ export function DestinationStep({ progress, readOnly, asked }: { progress: Progr
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  const entries = sourceEntries(config);
+  const entries = [...sourceEntries(config), ...folderEntries(config)];
   const typeIds = [...new Set(entries.map((e) => e.type.id as string))];
   const typeId =
     typeIds.find((t) => t === asked) ||
@@ -49,19 +51,35 @@ export function DestinationStep({ progress, readOnly, asked }: { progress: Progr
 
   if (!type) {
     return (
-      <StepFrame step={3} progress={progress} readOnly={readOnly}>
-        <Notice kind="warn">No document type comes from F&O yet. Finish step 2 first.</Notice>
-        <StepActions back={2} />
+      <StepFrame step={STEP.destinations} progress={progress} readOnly={readOnly}>
+        {hasDatabase(config) ? (
+          <>
+            <Notice kind="info">{t("destinations.databaseOnly")}</Notice>
+            <StepActions
+              back={STEP.companies}
+              next={
+                <Link className="button primary" href={stepHref(STEP.testRun)}>
+                  {t("setup.next")}
+                </Link>
+              }
+            />
+          </>
+        ) : (
+          <>
+            <Notice kind="warn">No document type comes from F&O yet. Finish step 3 first.</Notice>
+            <StepActions back={STEP.companies} />
+          </>
+        )}
       </StepFrame>
     );
   }
 
   return (
-    <StepFrame step={3} progress={progress} readOnly={readOnly}>
+    <StepFrame step={STEP.destinations} progress={progress} readOnly={readOnly}>
       {typeIds.length > 1 && (
         <nav className="setup-types" aria-label="Document types of the set-up">
           {typeIds.map((id) => (
-            <Link key={id} href={stepHref(3, id)} className={`setup-type${id === typeId ? " active" : ""}`} aria-current={id === typeId ? "page" : undefined}>
+            <Link key={id} href={stepHref(STEP.destinations, id)} className={`setup-type${id === typeId ? " active" : ""}`} aria-current={id === typeId ? "page" : undefined}>
               {upperFirst(typesWord(config.documentTypes.find((t: any) => t.id === id)))}
             </Link>
           ))}
@@ -70,7 +88,7 @@ export function DestinationStep({ progress, readOnly, asked }: { progress: Progr
       {error ? (
         <>
           <Notice kind="error">{error}</Notice>
-          <StepActions back={2} />
+          <StepActions back={STEP.companies} />
         </>
       ) : loaded ? (
         <DestinationForm key={typeId} loaded={loaded} type={type} typeId={typeId} companies={companies} readOnly={readOnly} progress={progress} />
@@ -146,7 +164,7 @@ function DestinationForm({
     }
     void save(body, async () => {
       await refresh();
-      router.push(stepHref(4));
+      router.push(stepHref(STEP.testRun));
     });
   };
 
@@ -158,9 +176,9 @@ function DestinationForm({
         Continue
       </button>
     );
-  } else if (progress.done[2]) {
+  } else if (isDone(progress, STEP.destinations)) {
     next = (
-      <Link className="button primary" href={stepHref(4)}>
+      <Link className="button primary" href={stepHref(STEP.testRun)}>
         Continue
       </Link>
     );
@@ -232,7 +250,7 @@ function DestinationForm({
         </div>
       )}
       {slot}
-      <StepActions back={2} next={next} />
+      <StepActions back={STEP.companies} next={next} />
     </>
   );
 }

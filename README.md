@@ -1087,7 +1087,9 @@ authentication with Microsoft Entra ID:
 - the signed-in user (the `X-MS-CLIENT-PRINCIPAL` header, which only App Service
   can set) must belong to the instance's own tenant and hold an app role of the
   instance's app registration: `Viewer` reads, `Operator` may also retry a document,
-  `Administrator` may change settings, connections and the licence;
+  `Administrator` may change settings, connections and the licence; the business roles
+  `FinanceManager` (Operator plus every invoice permission) and `FinanceUser` (invoice drafts
+  only) bundle these (`docs/p2plus-editor.md`, "Sign-in and roles");
 - the calls are the same as the local API's (`/status`, `/config`, `/history`, ...);
   settings are saved into the settings blob, secrets into Key Vault, and every change
   is logged with the user who made it.
@@ -1162,10 +1164,20 @@ waiting run leaves the export where it was in the container.
 
 The console opens on the set-up assistant (`/setup/`, the whole screen, no menu) while the
 settings say `Paused` or no outbound company takes documents from a source; once set up, the
-assistant is gone. A step bar shows its four steps, and a reload or a later visit resumes at
+assistant is gone. A step bar shows its six steps, and a reload or a later visit resumes at
 the step reached. 1, the licence: the tenant ID and the instance address to send to Balsoft,
-a mail to support@balsoft.de with both filled in, the upload, and who can do what. 2, where
-F&O hands over: a container (account, container, an optional folder in it, access through the
+a mail to support@balsoft.de with both filled in, the upload, and who can do what. 2, sign-in:
+on Windows the Entra tenant and client ID, checked against the tenant's OpenID metadata and
+turned on at once (`GET`, `PUT /api/setup/sign-in`, `POST /api/setup/sign-in/check`), with the
+redirect URIs and app roles IT enters, and optionally the console address (`https://host:port`)
+with a certificate from LocalMachine\My (`GET /api/setup/certificates`, `POST /api/setup/console/check`),
+which turns the redirect URI into `{address}/signin`; on Azure App Service signs in. The Service
+page shows the same form, and SET UP, "Users and roles" lets an Administrator assign the roles. This step opens before the
+licence, so an Administrator can sign in first. 3, where Hive BDC reads: the invoice database
+(`POST /setup/check-database` tests it read-only, `POST /setup/database` saves it as connection
+`p2plus-database` of kind `sqlserver`), on Windows a folder or share (`POST /setup/check-folder`
+proves the service account can read and write there and lists the newest files; Save sets it as
+the input of each company of the type, as the dashboard does), or from F&O a container (account, container, an optional folder in it, access through the
 instance's identity or a connection string), saved after the check as one company entry per
 waiting company of the document type with the most waiting exports, all staging into one
 folder per container under `/home/data/hivebdc/in` (other waiting types wait until they are
@@ -1173,10 +1185,14 @@ added); or a Service Bus queue or topic subscription (namespace through the iden
 connection string, the account and container of the PDFs, the type and its companies picked
 by hand), saved with the body the Outbound page would send and then checked with
 `POST /setup/check-queue`; or a web address with one key per company, shown once with
-`/inbound/{type}/{company}`. 3, where those documents go (every destination kind the service
+`/inbound/{type}/{company}`. 4, companies: for the invoice database its companies with links to
+the Companies and Layout pages (seller data, number range, letterhead), for F&O and folders the
+company per data area. 5, where those documents go (every destination kind the service
 reports, plus mail once a mailbox is set up, with the connection made on the spot when it is
-missing). 4, a test run for a Blob source, or for Service Bus and web addresses where to send
-the first document; Start leads to the overview. The check also counts per
+missing); the invoice database has no step here. 6, a test run for a Blob source, for Service
+Bus and web addresses where to send the first document, the folders read after Start, and for
+the invoice database the newest invoice opened and printed; Start leads to the overview. A
+settings save from the console keeps the sections it does not edit (`P2Plus`, `Console`). The check also counts per
 document type (`byType`), `GET /setup/identity` names the staging root (`inputRoot`), and
 `GET /config` names each company's `source`. A test run takes only an export whose JSON
 names that type and company, and works in the `.test-run` subfolder of the staging folder,

@@ -109,7 +109,7 @@ export default function AccountPage() {
           </label>
           <label className="field">
             <span>{t("settings.theme")}</span>
-            <select value={form.theme ?? "system"} onChange={(e) => set({ theme: e.target.value as Theme })}>
+            <select value={form.theme ?? "light"} onChange={(e) => set({ theme: e.target.value as Theme })}>
               {THEMES.map((th) => (
                 <option key={th.value} value={th.value}>
                   {t(th.label)}

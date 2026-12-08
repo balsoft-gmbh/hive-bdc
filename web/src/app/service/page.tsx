@@ -9,10 +9,13 @@ import { ServiceLog } from "@/components/service-log";
 import { ServiceStatus, type Identity } from "@/components/service-status";
 import { SERVICE_TABS, ServiceTabs, tabOf } from "@/components/service-ui";
 import { ServiceUpdates } from "@/components/service-updates";
+import { SignInForm } from "@/components/setup-signin";
 import { api } from "@/lib/api";
+import { hostOf } from "@/lib/logic";
 import { updateBadge, type UpdateView } from "@/lib/updatelogic";
 
-// The Service page (design part 6, version 2): one page with the tabs Status, Licence, Updates and Technical log,
+// The Service page (design part 6, version 2): one page with the tabs Status, Licence, Updates, Technical log and, on
+// Windows, Sign-in (the set-up step's form, design 2026-12-08-onboarding-wizard.md),
 // chosen by ?tab= so a reload or a link (the Overview's licence card) opens the same tab.
 
 function Heading() {
@@ -22,7 +25,8 @@ function Heading() {
 function ServicePage() {
   const params = useSearchParams();
   const tab = tabOf(params.get("tab"));
-  const { updates } = useConsole();
+  const { updates, me } = useConsole();
+  const windows = hostOf(me) !== "azure";
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [identityError, setIdentityError] = useState("");
   const [identityAsked, setIdentityAsked] = useState(false);
@@ -44,11 +48,16 @@ function ServicePage() {
   return (
     <>
       <Heading />
-      <ServiceTabs current={tab} count={count} />
+      <ServiceTabs current={tab} count={count} signIn={windows} />
       {tab === "status" && <ServiceStatus identity={identity} identityLoading={!identity && !identityError} identityError={identityError} />}
       {tab === "licence" && <ServiceLicence identity={identity} />}
       {tab === "updates" && <ServiceUpdates onView={setUpdateView} />}
       {tab === "log" && <ServiceLog />}
+      {tab === "signin" && windows && (
+        <div className="setup-flow">
+          <SignInForm returnTo="/service/?tab=signin" />
+        </div>
+      )}
     </>
   );
 }

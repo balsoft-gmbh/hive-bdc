@@ -2,12 +2,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { typeWords } from "@/lib/logic";
 
-export const STEP_NAMES = ["Licence", "Where F&O hands over", "Where documents go", "Test run"];
+export const STEP_NAMES = ["Licence", "Sign-in", "Where Hive BDC reads", "Companies", "Where documents go", "Test run"];
+
+/** The steps by name, so no component counts (design 2026-12-08-onboarding-wizard.md). */
+export const STEP = { licence: 1, signIn: 2, source: 3, companies: 4, destinations: 5, testRun: 6 } as const;
 
 export const SETUP_TITLE = "Set up Hive BDC";
 
 /** The one line under the title (design version 2, change 5: at most 60 characters). */
-export const SETUP_LINE = "Hive BDC stays paused until you start it in step 4.";
+export const SETUP_LINE = "Hive BDC stays paused until you start it in step 6.";
 
 export const SUPPORT_MAIL = "support@balsoft.de";
 
@@ -25,7 +28,17 @@ export const ROLES = [
  */
 export function shownStep(asked: string | null | undefined, open: number) {
   const step = Number(asked);
-  return Number.isInteger(step) && step >= 1 && step <= open ? step : open;
+  return Number.isInteger(step) && step >= 1 && step <= reachable(open) ? step : open;
+}
+
+/** The last step that opens: the sign-in step always does, so an administrator can sign in before the licence. */
+export function reachable(open: number) {
+  return Math.max(open, STEP.signIn);
+}
+
+/** Whether a step, counted from 1, is done. */
+export function isDone(progress: { done: boolean[] }, step: number) {
+  return progress.done.some((done, i) => done && i + 1 === step);
 }
 
 export function stepHref(step: number, type?: string) {

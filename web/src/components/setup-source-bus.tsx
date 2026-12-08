@@ -5,7 +5,7 @@ import { useState } from "react";
 import { LoaderCircle, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
 import { companyList, postBody, sourceEntries, typeLabel, withServiceBusSource } from "@/lib/logic";
-import { busChoiceReady, queueCheckBody, stepHref, type BusChoice } from "@/app/setup/steps";
+import { STEP, isDone, busChoiceReady, queueCheckBody, stepHref, type BusChoice } from "@/app/setup/steps";
 import { useConsole } from "./console-context";
 import { Notice } from "./notice";
 import { CommandBox, ICON, Panel, Result, Segments, SelectField, StepActions, TextField, holdStep, useConfigSave } from "./setup-parts";
@@ -24,7 +24,7 @@ const MODES = [
 type Answer = { ok: boolean; message: string; command?: string | null };
 
 /**
- * Step 2 for Service Bus (design version 3, decision 1): the connection, the queue or topic subscription, the PDFs'
+ * Step 3 for Service Bus (design version 3, decision 1): the connection, the queue or topic subscription, the PDFs'
  * storage, the type and its companies picked by hand (a peek does not tell types apart). Save and check stores the
  * connection and the sources first, then peeks with the saved connection (S2).
  */
@@ -99,7 +99,7 @@ export function BusSource({ progress, readOnly, identity, notes }: SourceProps) 
     }
     const body = queueCheckBody(planned.connection, form);
     setAnswer(null);
-    holdStep(2);
+    holdStep(STEP.source);
     void save(planned.body, async () => {
       setSaved(planned.connection);
       setDirty(false);
@@ -109,9 +109,9 @@ export function BusSource({ progress, readOnly, identity, notes }: SourceProps) 
   };
 
   let next = null;
-  if (!dirty && progress.done[1]) {
+  if (!dirty && isDone(progress, STEP.source)) {
     next = (
-      <Link className="button primary" href={stepHref(3)}>
+      <Link className="button primary" href={stepHref(STEP.companies)}>
         Continue
       </Link>
     );
@@ -216,7 +216,7 @@ export function BusSource({ progress, readOnly, identity, notes }: SourceProps) 
       {planError && <Notice kind="error">{planError}</Notice>}
       {notes}
       {slot}
-      <StepActions back={1} next={next} />
+      <StepActions back={STEP.signIn} next={next} />
     </>
   );
 }

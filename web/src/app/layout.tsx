@@ -25,9 +25,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-// Applies the saved or system theme before the first paint. Its hash is in the content security policy
+// Applies the saved theme before the first paint: light unless the user chose dark, or the system's with "system". Its hash is in the content security policy
 // (scripts/csp-hashes.ts), as every inline script of the export is.
-const themeScript = `try{var t=localStorage.getItem("hivebdc-theme");if(!t){t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}document.documentElement.dataset.theme=t}catch(e){}`;
+const themeScript = `try{var t=localStorage.getItem("hivebdc-theme");if(t==="system"){t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}else if(t!=="dark"){t="light"}document.documentElement.dataset.theme=t}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

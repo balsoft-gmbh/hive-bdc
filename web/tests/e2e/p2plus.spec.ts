@@ -471,3 +471,11 @@ test("a company that claims no invoices yet says how to give it some", async ({ 
   await page.getByRole("menuitemradio", { name: "Empty GmbH" }).click();
   await expect(page.getByText("No P2Plus invoices belong to Empty GmbH yet.")).toBeVisible();
 });
+
+
+test("the editor uses only the P2Plus invoice date and shows no posting date", async ({ page }) => {
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await expect(page.getByLabel("Invoice date", { exact: true }).first()).toHaveValue(/10\.03\.2026|2026-03-10/);
+  await expect(page.locator(".editor-fact").filter({ hasText: "Posting date" })).toHaveCount(0);
+  await expect(page.locator(".editor-fact").filter({ hasText: "Invoice date in P2Plus" })).toHaveCount(0);
+});

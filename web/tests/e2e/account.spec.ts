@@ -146,3 +146,14 @@ for (const theme of ["light", "dark"] as const) {
     expect(axe.violations.map((v) => v.id)).toEqual([]);
   });
 }
+
+test("a dark system still opens light until the user chooses dark or the system theme", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await mock(request, { "GET /me": { ...me, features: both, settingsStored: true, settings: {} } });
+  await page.goto("/account/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("label.field", { hasText: "Theme" }).locator("select")).toHaveValue("light");
+  await mock(request, { "GET /me": { ...me, features: both, settingsStored: true, settings: { theme: "system" } } });
+  await page.goto("/account/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});

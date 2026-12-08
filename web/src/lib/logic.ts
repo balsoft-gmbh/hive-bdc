@@ -166,6 +166,34 @@ export function setupNeeded(config: any) {
   return config.setupOpen === true || sourceEntries(config).length === 0;
 }
 
+export type Host = "azure" | "service" | "editor";
+
+/** Whether the menu offers Users and roles: an Administrator, or anyone at the Windows machine before sign-in is on. */
+export function managesUsers(me: { mode?: string; signIn?: string; canChange?: boolean } | null | undefined) {
+  if (!me) return false;
+  if (me.mode === "service") return me.signIn === "local" || Boolean(me.canChange);
+  return hostOf(me) === "azure" && Boolean(me.canChange);
+}
+
+/** The host from GET /me: the Windows service and the editor runner name their mode, the Azure host names none. */
+export function hostOf(me: { mode?: string } | null | undefined): Host | null {
+  if (!me) return null;
+  return me.mode === "service" || me.mode === "editor" ? me.mode : "azure";
+}
+
+/**
+ * Where the console sends a page: a fresh Azure instance into the assistant, a set-up one out of it. The Windows
+ * service takes its documents from folders the assistant does not know, so there every page, /setup/ included, opens
+ * as addressed.
+ */
+export function setupRedirect(host: Host | null, needed: boolean, path: string): string | null {
+  if (host !== "azure") return null;
+  const onSetup = path === "/setup" || path.startsWith("/setup/");
+  if (needed && !onSetup) return "/setup/";
+  if (!needed && onSetup) return "/";
+  return null;
+}
+
 /** Whether a company entry delivers anywhere, as the Azure settings check counts it. */
 export function hasDestination(company: any, config: any) {
   if (company.sharePoint && company.sharePoint.enabled) return true;
@@ -173,14 +201,41 @@ export function hasDestination(company: any, config: any) {
   return company.mail === true && Boolean(config && config.mail && config.mail.enabled);
 }
 
-/** Which of the four steps are done, and the step to open. */
-export function setupProgress(status: any, config: any) {
+/** The company entries that read a folder on this machine: an input path and no other source (the dashboard's kind). */
+export function folderEntries(config: any) {
+  const entries: { type: any; company: any }[] = [];
+  for (const type of (config && config.documentTypes) || []) {
+    if (type.enabled === false) continue;
+    for (const company of type.companies || []) {
+      if (!(company.source && company.source.kind) && String(company.input || '').trim() && company.enabled !== false) entries.push({ type, company });
+    }
+  }
+  return entries;
+}
+
+/** A company entry with a source of the assistant or a folder of this machine. */
+const readsSomewhere = (r: any) => Boolean((r.source && r.source.kind) || (String(r.input || '').trim() && r.enabled !== false));
+
+/** Whether the invoice database saved in the wizard is there: named for the invoices and stored as a connection. */
+export function hasDatabase(config: any) {
+  const id = config && config.p2plus && config.p2plus.connection;
+  return Boolean(id) && ((config && config.connections) || []).some((c: any) => c.kind === 'sqlserver' && same(c.id, id));
+}
+
+/**
+ * Which of the six steps are done, and the step to open. Sign-in never blocks (the Azure host signs in through App
+ * Service); a database source needs its companies and no destination step, a folder or F&O source the reverse.
+ */
+export function setupProgress(status: any, config: any, host?: Host | null) {
   const licence = licenceWorks(status && status.license);
-  const entries = sourceEntries(config);
-  const source = entries.length > 0;
+  const signIn = host === 'azure' || Boolean(config && config.p2plus && config.p2plus.signIn);
+  const entries = [...sourceEntries(config), ...folderEntries(config)];
+  const database = hasDatabase(config);
+  const source = entries.length > 0 || database;
+  const companies = source && (entries.length > 0 || Number(config.p2plus.readingCompanies) > 0);
   const destinations = source && entries.every((e: any) => hasDestination(e.company, config));
-  const open = !licence ? 1 : !source ? 2 : !destinations ? 3 : 4;
-  return { done: [licence, source, destinations, false], open };
+  const open = !licence ? 1 : !source ? 3 : !companies ? 4 : !destinations ? 5 : 6;
+  return { done: [licence, signIn, source, companies, destinations, false], open };
 }
 
 const copy = (o: any) => ({ ...(o || {}) });
@@ -335,6 +390,28 @@ export function withBlobSource(body: any, source: any, byType: any, inputRoot: a
   return { body: next, ...plan };
 }
 
+/**
+ * The settings after a folder source: each company of the type reads the folder (AX 2012, AX 2009 or another ERP
+ * writing files), as the dashboard sets an input; a company's format stays, a new one reads JSON. Paused until Start.
+ */
+export function withFolderSource(body: any, typeId: any, companies: string[], path: any) {
+  let next = structuredClone(body);
+  const folder = String(path || '').trim();
+  for (const company of companies) {
+    next = activeCompany(next, typeId, company);
+    const type = next.documentTypes.find((t: any) => same(t.id, typeId));
+    type.enabled = true;
+    const entry = type.companies.find((c: any) => same(c.dataAreaId, company));
+    entry.input = folder;
+    entry.inputFormat = entry.inputFormat || 'Json';
+    entry.enabled = true;
+    delete entry.source;
+  }
+  next.paused = true;
+  next.setupOpen = true;
+  return next;
+}
+
 /** "1000, demf;DEMF 2000" as ["1000", "demf", "2000"]: company IDs typed by hand, each once. */
 export function companyList(text: any) {
   const list: string[] = [];
@@ -418,7 +495,7 @@ export function withHttpsSource(body: any, typeId: any, keys: { company: string;
  * and its settings (SharePoint from the company's SharePoint block, mail from the company switch).
  */
 export function destinationPicks(type: any, kinds: any) {
-  const entries = (type.companies || []).filter((r: any) => r.source && r.source.kind);
+  const entries = (type.companies || []).filter(readsSomewhere);
   const picks: any[] = [];
   for (const kind of kinds) {
     const pick: any = { kind, companies: [], settings: {}, connection: '' };
@@ -453,7 +530,7 @@ export function withDestinations(body: any, typeId: any, picks: any, offered: an
   const next = structuredClone(body);
   const type = next.documentTypes.find((t: any) => same(t.id, typeId));
   if (!type) return next;
-  for (const entry of type.companies.filter((r: any) => r.source && r.source.kind)) {
+  for (const entry of type.companies.filter(readsSomewhere)) {
     const mine = picks.filter((p: any) => p.companies.some((c: any) => same(c, entry.dataAreaId)));
     const sharePoint = mine.find((p: any) => p.kind === 'sharepoint');
     const ownSharePoint = sharePoint && sharePoint.mixed && entry.sharePoint && entry.sharePoint.enabled;
@@ -571,4 +648,63 @@ export function roleCommand(objectId: any, accountUrl: any) {
   if (!objectId || !match) return '';
   return `az role assignment create --assignee-object-id ${objectId} --assignee-principal-type ServicePrincipal `
     + `--role "Storage Blob Data Contributor" --scope "$(az storage account show -n ${match[1].toLowerCase()} --query id -o tsv)"`;
+}
+
+/** The theme painted: light unless the user chose dark, or chose "system" and the system is dark. */
+export function themeShown(theme: string | undefined, systemDark: boolean): "light" | "dark" {
+  return theme === "dark" || (theme === "system" && systemDark) ? "dark" : "light";
+}
+
+/**
+ * The rows of one company: its code or name equals the document's company (case ignored). Unassigned ("") keeps the rows
+ * no company of the list claims; null keeps every row.
+ */
+export function rowsOfCompany<T extends { company: string }>(rows: T[], code: string | null, companies: { code: string; name: string }[]): T[] {
+  if (code === null) return rows;
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const claims = (c: { code: string; name: string }, r: T) => same(r.company, c.code) || (c.name.trim() !== "" && same(r.company, c.name));
+  if (code === "") return rows.filter((r) => !companies.some((c) => claims(c, r)));
+  const company = companies.find((c) => c.code === code) ?? { code, name: "" };
+  return rows.filter((r) => claims(company, r));
+}
+
+/** The Users and roles board: the person ids in each role, in the order shown. */
+export type RoleBoard = Record<string, string[]>;
+
+export function boardOf(people: { id: string; roles: { role: string }[] }[], roles: string[]): RoleBoard {
+  const board: RoleBoard = Object.fromEntries(roles.map((r) => [r, [] as string[]]));
+  for (const p of people) for (const r of p.roles) if (board[r.role] && !board[r.role].includes(p.id)) board[r.role].push(p.id);
+  return board;
+}
+
+/**
+ * A person dropped on a role: from another role it moves (one role less there), from the directory (from null) it
+ * joins. Dropping where the person already is changes nothing but the move's source.
+ */
+export function dropOnBoard(board: RoleBoard, person: string, from: string | null, to: string): RoleBoard {
+  if (!board[to] || from === to) return board;
+  const next: RoleBoard = Object.fromEntries(Object.entries(board).map(([r, ids]) => [r, [...ids]]));
+  if (from && next[from]) next[from] = next[from].filter((id) => id !== person);
+  if (!next[to].includes(person)) next[to].push(person);
+  return next;
+}
+
+/** The roles one person has on the board, in the board's role order. */
+export function rolesOf(board: RoleBoard, person: string): string[] {
+  return Object.keys(board).filter((r) => board[r].includes(person));
+}
+
+export function leaveRole(board: RoleBoard, person: string, role: string): RoleBoard {
+  return { ...board, [role]: (board[role] ?? []).filter((id) => id !== person) };
+}
+
+/** What Save sends: the roles to give and the roles to take away, against the board as loaded. */
+export function boardChanges(saved: RoleBoard, draft: RoleBoard) {
+  const add: { person: string; role: string }[] = [];
+  const remove: { person: string; role: string }[] = [];
+  for (const role of Object.keys(draft)) {
+    for (const person of draft[role]) if (!(saved[role] ?? []).includes(person)) add.push({ person, role });
+    for (const person of saved[role] ?? []) if (!draft[role].includes(person)) remove.push({ person, role });
+  }
+  return { add, remove };
 }

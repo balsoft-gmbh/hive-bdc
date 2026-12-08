@@ -28,6 +28,9 @@ public sealed class P2PlusCompany
 
     /// <summary>The number range of the invoices made in Hive BDC (<see cref="NumberRange"/>); empty: the company cannot issue them.</summary>
     public string NumberPattern { get; set; } = "";
+
+    /// <summary>The company's color in the console, as #RRGGBB, the same for every user; empty: the console's own gold.</summary>
+    public string Color { get; set; } = "";
 }
 
 /// <summary>Which company an invoice belongs to, or why none.</summary>
@@ -37,6 +40,8 @@ public static class P2PlusCompanies
 {
     public const string Unassigned = "";
     public const string P2PlusConnector = "p2plus";
+
+    public static bool IsColor(string value) => System.Text.RegularExpressions.Regex.IsMatch(value, "^#[0-9A-F]{6}$");
 
     public static bool HasP2Plus(P2PlusCompany company)
         => company.Connectors is { } list ? list.Any(c => string.Equals(c.Trim(), P2PlusConnector, StringComparison.OrdinalIgnoreCase)) : company.Match.Count > 0;
@@ -82,6 +87,8 @@ public static class P2PlusCompanies
                     problems.Add(new("companiesClaimSame", $"{a.Company.Name} ({a.Rule}) and {b.Company.Name} ({b.Rule}) claim the same invoices.",
                         ("a", a.Company.Name), ("ruleA", a.Rule), ("b", b.Company.Name), ("ruleB", b.Rule)));
             }
+        foreach (var c in companies.Where(c => c.Color.Length > 0 && !IsColor(c.Color)))
+            problems.Add(new("companyColorBad", $"{c.Name}: the color {c.Color} is not a color like #1F6FB2.", ("company", c.Name), ("color", c.Color)));
         foreach (var c in companies)
             if (NumberRange.Problem(c.NumberPattern) is { } bad)
                 problems.Add(new("companyRangeBad", $"{c.Name}: {bad}", ("company", c.Name), ("pattern", c.NumberPattern)));

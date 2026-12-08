@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, Copy } from "lucide-react";
 import { saveConfig } from "@/lib/api";
-import { SETUP_LINE, SETUP_TITLE, STEP_NAMES, stepHref, stepLabel } from "@/app/setup/steps";
+import { SETUP_LINE, SETUP_TITLE, STEP_NAMES, reachable, stepHref } from "@/app/setup/steps";
+import { useT } from "./i18n";
 import { ConflictPanel } from "./conflict-panel";
 import { Notice } from "./notice";
 import { PageHeading } from "./page-heading";
@@ -15,14 +16,16 @@ export type Progress = { done: boolean[]; open: number };
 
 /** The steps as the CRM tab bar: number and name, a check once done; every step reached is a link. */
 export function StepBar({ step, progress }: { step: number; progress: Progress }) {
+  const { t } = useT();
   return (
     <nav className="setup-steps-nav" aria-label="Set-up steps">
       <ol className="setup-tabs setup-steps">
-        {STEP_NAMES.map((name, i) => {
+        {STEP_NAMES.map((_, i) => {
           const n = i + 1;
+          const name = t(`setup.step.${n}` as "setup.step.1");
           const now = n === step;
           const done = progress.done[i] && !now;
-          const state = now ? "active" : done ? "done" : n <= progress.open ? "open" : "later";
+          const state = now ? "active" : done ? "done" : n <= reachable(progress.open) ? "open" : "later";
           const inner = (
             <>
               <span className="setup-step-mark" aria-hidden="true">
@@ -31,12 +34,12 @@ export function StepBar({ step, progress }: { step: number; progress: Progress }
               <span className="setup-step-name" aria-hidden="true">
                 {name}
               </span>
-              <span className="sr-only">{stepLabel(i, done)}</span>
+              <span className="sr-only">{t(done ? "setup.stepDone" : "setup.stepLabel", { n, name })}</span>
             </>
           );
           return (
             <li key={n}>
-              {!now && n <= progress.open ? (
+              {!now && n <= reachable(progress.open) ? (
                 <Link className={`setup-tab ${state}`} href={stepHref(n)}>
                   {inner}
                 </Link>

@@ -172,6 +172,9 @@ public sealed partial class LocalStatusServer : BackgroundService
                 case ("GET", "/setup/identity"): GetSetupIdentity(call); return;
                 case ("POST", "/setup/check-source"): PostCheckSource(call); return;
                 case ("POST", "/setup/check-queue"): await PostCheckQueue(call); return;
+                case ("POST", "/setup/check-database"): await PostCheckDatabase(call); return;
+                case ("POST", "/setup/database"): PostDatabase(call); return;
+                case ("POST", "/setup/check-folder"): PostCheckFolder(call); return;
                 case ("GET", "/export/sample"): GetExportSample(call); return;
                 case ("POST", "/setup/test-run"): await PostTestRun(call); return;
                 case ("POST", "/setup/start"): PostPaused(call, paused: false); return;

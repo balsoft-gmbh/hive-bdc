@@ -71,6 +71,7 @@ public static class EditorProgram
     {
         var p2plus = configuration.GetSection($"{SettingsFile.Section}:P2Plus").Get<P2PlusOptions>() ?? new P2PlusOptions();
         if (referenceFolder is not null) p2plus.ReferenceFolder = referenceFolder;
+        p2plus.UseConnectionSource(() => SavedDatabase(configuration));
         if (P2PlusCompanies.Validate(P2PlusCompanies.Effective(p2plus)) is { Count: > 0 } companyProblems)
         {
             problem("The companies in the settings are not usable: " + string.Join(" ", companyProblems.Select(c => c.Text)));
@@ -84,6 +85,16 @@ public static class EditorProgram
         var api = new EditorApi(new P2PlusReader(p2plus), new DraftStore(draftsPath), licensed, p2plus,
             settingsFile is null ? null : new CompanyStore(settingsFile));
         return (api, signIn);
+    }
+
+    /// <summary>The database saved in the wizard, read from the current settings at each use.</summary>
+    internal static string? SavedDatabase(IConfiguration configuration)
+    {
+        string? id = configuration[$"{SettingsFile.Section}:P2Plus:Connection"];
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var connections = configuration.GetSection($"{SettingsFile.Section}:Connections").Get<List<ConnectionOptions>>() ?? [];
+        foreach (var c in connections) c.Normalize();
+        return DatabaseConnection.Find(connections, id);
     }
 
     private static string? Value(string[] args, string name)

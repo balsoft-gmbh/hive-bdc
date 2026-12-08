@@ -44,6 +44,10 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
 
     /// <summary>The licence has the feature p2plus, which the invoices need.</summary>
     public bool Licensed => licensed();
+
+    /// <summary>The local mode's lists after a change on the Users and roles page, without a restart.</summary>
+    public void UseLocalRoles(Dictionary<string, List<string>> roles)
+        => _options.Roles = new Dictionary<string, List<string>>(roles.ToDictionary(kv => kv.Key, kv => kv.Value.ToList()), StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly OwnInvoiceStore _own = own ?? new OwnInvoiceStore(drafts.DbPath, clock);
 
@@ -388,7 +392,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             messages = Messages(P2PlusCompanies.Validate(list)),
             companies = list.Select(c => new
             {
-                c.Code, c.Name, c.Match, c.Seller, c.Layout, c.NumberPattern,
+                c.Code, c.Name, c.Match, c.Seller, c.Layout, c.NumberPattern, c.Color,
                 connectors = P2PlusCompanies.HasP2Plus(c) ? new[] { P2PlusCompanies.P2PlusConnector } : [],
                 layoutFound = c.Layout.Trim().Length > 0 && File.Exists(P2PlusCompanies.LayoutPath(c, SettingsFolder)),
                 problems = P2PlusCompanies.PrintProblems(c, list, SettingsFolder).Select(p => p.Text),
@@ -425,6 +429,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             c.Seller = c.Seller.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key.Trim(), kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase);
             c.Layout = c.Layout.Trim();
             c.NumberPattern = c.NumberPattern.Trim();
+            c.Color = (c.Color ?? "").Trim().ToUpperInvariant();
             c.Connectors = c.Connectors?.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
         }
         if (P2PlusCompanies.Validate(list) is { Count: > 0 } problems)

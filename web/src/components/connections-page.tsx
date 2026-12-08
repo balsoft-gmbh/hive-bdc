@@ -103,7 +103,7 @@ function Connections() {
     },
     { key: "kind", label: "Kind", width: 170, render: ({ c }) => X.connectionKindName(c.kind, kindList) },
     { key: "signs", label: "Signs in", render: ({ c }) => <span className="wrap-cell">{X.signInWords(c)}</span> },
-    { key: "used", label: "Used by", width: 100, render: ({ c }) => <UsedBy uses={X.connectionUses(body, c.id)} /> },
+    { key: "used", label: "Used by", width: 100, render: ({ c }) => <UsedBy uses={X.connectionUses(body, c.id, config?.p2plus?.connection)} /> },
     {
       key: "state",
       label: "State",

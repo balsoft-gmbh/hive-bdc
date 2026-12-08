@@ -3,13 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   andList, cleanAccount, cleanPrefix, companyList, destinationPicks, destinationProblems, featureWords, hasDestination, licenceNote, postBody,
-  roleCommand, runLine, setupNeeded, setupProgress, setupType, typeWords, uniqueId, withBlobSource, withDestinations, withHttpsSource,
+  folderEntries, hostOf, roleCommand, withFolderSource, runLine, setupNeeded, setupProgress, setupRedirect, setupType, typeWords, uniqueId, withBlobSource, withDestinations, withHttpsSource,
   withServiceBusSource,
 } from '../src/lib/logic';
 import * as X from '../src/lib/exportlogic';
 import {
   ENTRA_PATH, ROLES, SETUP_LINE, SETUP_TITLE, STEP_NAMES, busChoiceReady, entryName, inboundAddress, licenceRequest, queueCheckBody, sendLine,
-  shownStep, stepHref, stepLabel, typesWord, upperFirst, type BusChoice,
+  STEP, shownStep, stepHref, stepLabel, typesWord, upperFirst, type BusChoice,
 } from '../src/app/setup/steps';
 
 const fresh = (): any => ({
@@ -179,10 +179,11 @@ test('progress follows licence, source and destinations', () => {
   const status = { license: { state: 'Valid' } };
   let body = withBlobSource(postBody(fresh()), source, waiting, '/home/data/hivebdc/in').body;
   assert.equal(setupProgress({ license: { state: 'Missing' } }, fresh()).open, 1);
-  assert.equal(setupProgress(status, fresh()).open, 2);
-  assert.equal(setupProgress(status, body).open, 3);
+  assert.equal(setupProgress(status, fresh()).open, 3);
+  assert.equal(setupProgress(status, body).open, 5);
   body = withDestinations(body, 'SalesInvoice', [{ kind: 'blob', companies: ['1000', 'DEMF'], settings: { Container: 'out' }, connection: 'fo-storage' }], ['blob']);
-  assert.deepEqual(setupProgress(status, body), { done: [true, true, true, false], open: 4 });
+  assert.deepEqual(setupProgress(status, body), { done: [true, false, true, true, true, false], open: 6 });
+  assert.deepEqual(setupProgress(status, body, 'azure').done, [true, true, true, true, true, false]);
 });
 
 test('mail counts as a destination only with a mailbox set up', () => {
@@ -244,6 +245,8 @@ test('the assistant opens the step asked for while it is reached, else the step 
   assert.equal(shownStep('0', 4), 4);
   assert.equal(shownStep('2.5', 4), 4);
   assert.equal(shownStep('two', 4), 4);
+  assert.equal(shownStep('2', 1), 2);
+  assert.equal(shownStep('3', 1), 1);
   assert.equal(stepHref(2), '/setup/?step=2');
   assert.equal(stepHref(3, 'Sales Invoice&x'), '/setup/?step=3&type=Sales%20Invoice%26x');
 });
@@ -267,7 +270,8 @@ test('the licence request mail names the tenant and the instance address, encode
 });
 
 test('the step names and the Entra path read as the Windows app and the design say', () => {
-  assert.deepEqual(STEP_NAMES, ['Licence', 'Where F&O hands over', 'Where documents go', 'Test run']);
+  assert.deepEqual(STEP_NAMES, ['Licence', 'Sign-in', 'Where Hive BDC reads', 'Companies', 'Where documents go', 'Test run']);
+  assert.deepEqual(STEP, { licence: 1, signIn: 2, source: 3, companies: 4, destinations: 5, testRun: 6 });
   assert.equal(ENTRA_PATH, 'Microsoft Entra admin center > Enterprise applications > Hive BDC sign-in > Users and groups');
   assert.equal(typesWord({ id: 'SalesInvoice', displayName: 'Sales invoice' }), 'sales invoices');
 });
@@ -282,7 +286,7 @@ test('the title has one line of at most 60 characters, and the roles one line ea
 
 test('a step in the step bar is named with its number, and done once it is done', () => {
   assert.equal(stepLabel(0, true), 'Step 1: Licence, done');
-  assert.equal(stepLabel(2, false), 'Step 3: Where documents go');
+  assert.equal(stepLabel(4, false), 'Step 5: Where documents go');
 });
 
 test('a test-run entry reads in the Windows wording: type, then Company and its id', () => {
@@ -427,13 +431,13 @@ test('saving step 2 again reuses the bus connection and keeps what the companies
 test('S4: a company with a Service Bus or web address source counts as set up, one without a source does not', () => {
   const status = { license: { state: 'Valid' } };
   const viaBus = withServiceBusSource(postBody(setupConfig()), bus(), root).body;
-  assert.deepEqual(setupProgress(status, viaBus), { done: [true, true, false, false], open: 3 });
+  assert.deepEqual(setupProgress(status, viaBus), { done: [true, false, true, true, false, false], open: 5 });
   const viaHttps = withHttpsSource(postBody(setupConfig()), 'SalesInvoice', [{ company: '1000', key: 'k' }], root);
-  assert.deepEqual(setupProgress(status, viaHttps), { done: [true, true, false, false], open: 3 });
+  assert.deepEqual(setupProgress(status, viaHttps), { done: [true, false, true, true, false, false], open: 5 });
   const delivering = withDestinations(viaHttps, 'SalesInvoice', [{ kind: 'blob', companies: ['1000'], settings: { Container: 'out' }, connection: 'own' }], ['blob']);
-  assert.deepEqual(setupProgress(status, delivering), { done: [true, true, true, false], open: 4 });
+  assert.deepEqual(setupProgress(status, delivering), { done: [true, false, true, true, true, false], open: 6 });
   const bare = X.addCompany(postBody(setupConfig()), 'SalesInvoice', '1000');
-  assert.deepEqual(setupProgress(status, bare), { done: [true, false, false, false], open: 2 });
+  assert.deepEqual(setupProgress(status, bare), { done: [true, false, false, false, false, false], open: 3 });
   assert.equal(setupNeeded({ ...viaBus, setupOpen: false }), false);
 });
 
@@ -488,4 +492,84 @@ test('step 4 names what to send where for Service Bus and a web address', () => 
     address: 'https://hivebdc.example/inbound/Sales%20Invoice/DE%2FMF',
   });
   assert.equal(inboundAddress('https://h', 'SalesInvoice', '1000'), 'https://h/inbound/SalesInvoice/1000');
+});
+test('only an Azure instance is sent into the assistant and out of it again', () => {
+  assert.equal(setupRedirect('azure', true, '/'), '/setup/');
+  assert.equal(setupRedirect('azure', true, '/account/'), '/setup/');
+  assert.equal(setupRedirect('azure', true, '/setup/'), null);
+  assert.equal(setupRedirect('azure', false, '/setup/'), '/');
+  assert.equal(setupRedirect('azure', false, '/outbound/'), null);
+});
+
+test('the Windows service opens every page as addressed, the assistant included', () => {
+  for (const path of ['/', '/account/', '/service/', '/setup/', '/setup/source/'])
+    for (const needed of [true, false]) assert.equal(setupRedirect('service', needed, path), null);
+});
+
+test('the host is read from /me: the Windows service and the editor name themselves, Azure does not', () => {
+  assert.equal(hostOf({ mode: 'service' }), 'service');
+  assert.equal(hostOf({ mode: 'editor' }), 'editor');
+  assert.equal(hostOf({}), 'azure');
+  assert.equal(hostOf(null), null);
+});
+
+
+test('the invoice database counts as the source, its companies as step 4, and it needs no destination step', () => {
+  const status = { license: { state: 'Valid' } };
+  const db = { ...fresh(), connections: [{ id: 'p2plus-database', kind: 'sqlserver', settings: {}, hasSecret: true }], p2plus: { connection: 'p2plus-database', signIn: true, companies: 0, readingCompanies: 0 } };
+  assert.deepEqual(setupProgress(status, db), { done: [true, true, true, false, true, false], open: 4 });
+  const withCompanies = { ...db, p2plus: { ...db.p2plus, companies: 1, readingCompanies: 1 } };
+  assert.deepEqual(setupProgress(status, withCompanies), { done: [true, true, true, true, true, false], open: 6 });
+  const named = { ...db, connections: [] };
+  assert.equal(setupProgress(status, named).done[2], false);
+});
+
+test('a folder source writes the folder as the input of each company, keeps an existing format, and counts as a source', () => {
+  const body = withFolderSource(postBody(setupConfig()), 'SalesInvoice', ['1000', 'DEMF'], ' D:\\Exports\\Invoices ');
+  const companies = body.documentTypes.find((t: any) => t.id === 'SalesInvoice').companies;
+  assert.deepEqual(companies.map((c: any) => [c.dataAreaId, c.input, c.inputFormat, c.enabled]), [
+    ['1000', 'D:\\Exports\\Invoices', 'Json', true],
+    ['DEMF', 'D:\\Exports\\Invoices', 'Json', true],
+  ]);
+  assert.equal(body.paused, true);
+  assert.equal(folderEntries(body).length, 2);
+  const status = { license: { state: 'Valid' } };
+  assert.deepEqual(setupProgress(status, body), { done: [true, false, true, true, false, false], open: 5 });
+});
+
+test('a folder source gets the destinations chosen in step 5 like any other source', () => {
+  const body = withFolderSource(postBody(setupConfig()), 'SalesInvoice', ['1000'], 'D:\\\\Exports');
+  const out = withDestinations(body, 'SalesInvoice', [{ kind: 'blob', companies: ['1000'], settings: { Container: 'out' }, connection: 'own' }], ['blob']);
+  assert.equal(out.documentTypes.find((t: any) => t.id === 'SalesInvoice').companies[0].targets[0].settings.Container, 'out');
+  assert.deepEqual(setupProgress({ license: { state: 'Valid' } }, out).open, 6);
+});
+
+test('the step bar texts in English are the step names', async () => {
+  const { en } = await import('../src/i18n/en');
+  STEP_NAMES.forEach((name, i) => assert.equal((en as Record<string, string>)[`setup.step.${i + 1}`], name));
+});
+
+test('the invoice pages count as a user of the database connection, so it is not removed while they read it', () => {
+  assert.deepEqual(X.connectionUses({ documentTypes: [], flows: [] }, 'p2plus-database', 'P2Plus-Database'), ['Invoice pages (database)']);
+  assert.deepEqual(X.connectionUses({ documentTypes: [], flows: [] }, 'other', 'p2plus-database'), []);
+});
+
+test('Outbound sets a folder as a company source: the input path, and the former source goes', () => {
+  const viaBus = withServiceBusSource(postBody(setupConfig()), bus(), root).body;
+  const company = viaBus.documentTypes.find((t: any) => t.id === 'SalesInvoice').companies[0];
+  const next = X.setFolderInput(viaBus, 'SalesInvoice', company.dataAreaId, ' \\\\fs01\\exports ');
+  const entry = next.documentTypes.find((t: any) => t.id === 'SalesInvoice').companies[0];
+  assert.equal(entry.input, '\\\\fs01\\exports');
+  assert.equal('source' in entry, false);
+  assert.equal(folderEntries(next).length >= 1, true);
+});
+
+test('Users and roles shows for an Administrator, and on Windows before sign-in is on', async () => {
+  const { managesUsers } = await import('../src/lib/logic');
+  assert.equal(managesUsers({ mode: 'service', signIn: 'local', canChange: false }), true);
+  assert.equal(managesUsers({ mode: 'service', signIn: 'entra', canChange: false }), false);
+  assert.equal(managesUsers({ mode: 'service', signIn: 'entra', canChange: true }), true);
+  assert.equal(managesUsers({ canChange: true }), true);
+  assert.equal(managesUsers({ canChange: false }), false);
+  assert.equal(managesUsers({ mode: 'editor', signIn: 'local', canChange: false }), false);
 });

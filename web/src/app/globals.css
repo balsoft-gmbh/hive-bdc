@@ -1497,6 +1497,12 @@ input[type="color"] {
   .topbar-right {
     gap: 10px;
   }
+  .instance-state .state-text {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .workspace-status {
     display: none;
   }
@@ -4179,4 +4185,158 @@ main.signin-page {
 .role-pill.role-reader {
   background: rgba(107, 114, 128, 0.14);
   color: var(--muted);
+}
+
+.section-heading .link-button {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--brand-text);
+  cursor: pointer;
+}
+.section-heading .link-button:hover {
+  text-decoration: underline;
+}
+.section-heading .link-button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.topbar-center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.topbar .topbar-right {
+  justify-self: end;
+}
+.company-pill {
+  --company: var(--gold);
+  --company-ink: #3d2c00;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 460px;
+  min-height: 38px;
+  padding: 3px 12px 3px 4px;
+  border: 1px solid color-mix(in srgb, var(--company) 55%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--company) 10%, var(--surface));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.company-pill-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--company);
+  color: var(--company-ink);
+}
+.company-pill-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.15;
+}
+.company-pill-text small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.company-pill-text strong {
+  font-size: 14px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.company-pill-code {
+  flex: none;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+.company-pill.changed,
+.workspace-picker.changed {
+  border-color: var(--company, var(--gold));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--company, var(--gold)) 35%, transparent);
+}
+@media (max-width: 1000px) {
+  .company-pill-code,
+  .company-pill-text small {
+    display: none;
+  }
+  .company-pill {
+    max-width: 240px;
+  }
+}
+@media (max-width: 520px) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .topbar-center {
+    display: none;
+  }
+}
+.workspace-picker[style] {
+  border-left: 4px solid var(--company);
+}
+.workspace-picker[style] .workspace-mark {
+  background: var(--company);
+  color: var(--company-ink);
+}
+.company-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--company, var(--gold));
+  vertical-align: middle;
+}
+.company-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.company-color-row input[type="color"] {
+  width: 44px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.company-color-sample {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-weight: 650;
+  font-size: 13px;
+  background: var(--gold);
+  color: #3d2c00;
 }

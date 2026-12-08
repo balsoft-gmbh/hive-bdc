@@ -57,6 +57,7 @@ test("the console of the Windows service has the instance pages and the invoices
     "Connections",
     "Companies",
     "Layout",
+    "Users and roles",
     "Service",
   ]);
   // One card in the sidebar on every page: the company the user works in.
@@ -88,13 +89,13 @@ test("without the licence feature p2plus the menu has no invoice pages (case 3)"
   await mock(request, { "GET /me": { ...service, features: { instance: true, invoices: false } } });
   await page.goto("/");
   await opened(page);
-  expect(words(await menu(page))).toEqual(["Overview", "Document history", "Outbound", "Inbound", "Connections", "Service"]);
+  expect(words(await menu(page))).toEqual(["Overview", "Document history", "Outbound", "Inbound", "Connections", "Users and roles", "Service"]);
 });
 
 test("the Azure instance, which names no features, keeps its instance menu", async ({ page }) => {
   await page.goto("/");
   await opened(page);
-  expect(words(await menu(page))).toEqual(["Overview", "Document history", "Outbound", "Inbound", "Connections", "Service"]);
+  expect(words(await menu(page))).toEqual(["Overview", "Document history", "Outbound", "Inbound", "Connections", "Users and roles", "Service"]);
 });
 
 test("the editor runner shows the invoice pages only and never reads the instance (case 4)", async ({ page, request }) => {
@@ -123,8 +124,59 @@ test("in German the menu, its groups and the breadcrumb are German (case 9)", as
     "Verbindungen",
     "Firmen",
     "Layout",
+    "Benutzer und Rollen",
     "Dienst",
   ]);
   await expect(page.locator(".nav-label")).toHaveText(["ARBEIT", "EINRICHTUNG"]);
   await expect(page.getByRole("navigation", { name: "Pfad" })).toContainText("Rechnungen");
+});
+
+
+test("Overview names the chosen company and lists only its documents, with all companies one click away", async ({ page, request }) => {
+  await mock(request, {
+    "GET /me": { ...service, features: { instance: true, invoices: true } },
+    "GET /history/attention": {
+      events: [
+        { id: 2, documentId: "d-mb", documentNumber: "MB-1", documentType: "SalesInvoice", dataAreaId: "Muster Bau GmbH", step: "export", state: "failed", message: "broken" },
+        { id: 1, documentId: "d-x", documentNumber: "X-1", documentType: "SalesInvoice", dataAreaId: "DEMF", step: "export", state: "failed", message: "broken" },
+      ],
+    },
+  });
+  await page.goto("/");
+  await opened(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview: Muster Bau GmbH (MB)" })).toBeVisible();
+  const grid = page.locator("#attention");
+  await expect(grid.getByText("MB-1")).toBeVisible();
+  await expect(grid.getByText("X-1")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show all companies" }).click();
+  await expect(grid.getByText("X-1")).toBeVisible();
+});
+
+test("the header names the company on every page and follows a switch at once", async ({ page, request }) => {
+  const two = { ...companies, companies: [...companies.companies, { ...companies.companies[0], code: "MH", name: "Muster Holding", match: [] }] };
+  await mock(request, { "GET /me": { ...service, features: { instance: true, invoices: true } }, "GET /invoices/companies": two });
+  await page.goto("/");
+  await opened(page);
+  const pill = page.getByRole("group", { name: "Working in Muster Bau GmbH" });
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText("MB");
+  await page.getByRole("button", { name: "Company: Muster Bau GmbH" }).click();
+  await page.getByRole("menuitemradio", { name: "Muster Holding" }).click();
+  await expect(page.getByRole("group", { name: "Working in Muster Holding" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Now working in Muster Holding." })).toHaveCount(1);
+  for (const path of ["/history/", "/connections/", "/invoices/"]) {
+    await page.goto(path);
+    await opened(page);
+    await expect(page.getByRole("group", { name: "Working in Muster Holding" })).toBeVisible();
+  }
+});
+
+test("a company color set on the Companies page shows in the header for everyone", async ({ page, request }) => {
+  const blue = { ...companies, companies: [{ ...companies.companies[0], color: "#0B3D91" }] };
+  await mock(request, { "GET /me": { ...service, features: { instance: true, invoices: true } }, "GET /invoices/companies": blue });
+  await page.goto("/history/");
+  await opened(page);
+  const pill = page.getByRole("group", { name: "Working in Muster Bau GmbH" });
+  await expect(pill.locator(".company-pill-mark")).toHaveCSS("background-color", "rgb(11, 61, 145)");
+  await expect(pill.locator(".company-pill-mark")).toHaveCSS("color", "rgb(255, 255, 255)");
 });

@@ -12,7 +12,7 @@ import { confirmAction } from "@/components/ui/confirm";
 import { editPath, emptyForm, listBody, listed, toForm, today, type CompanyForm, type CompanyList } from "@/components/companies-parts";
 import { problemText, type ApiProblem, type MessageKey } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
-import { hasP2Plus, numberExample, parseMatch, SELLER_TERMS, withP2Plus, type Company } from "@/lib/p2pluslogic";
+import { hasP2Plus, inkOn, isCompanyColor, numberExample, parseMatch, SELLER_TERMS, withP2Plus, type Company } from "@/lib/p2pluslogic";
 
 // One company of the invoices (design 2026-12-07-companies-list-and-one-card.md): its fields, Save, Cancel back to the
 // list and Delete. The service takes the whole list back, so a save sends the list with this company replaced, added or
@@ -188,6 +188,30 @@ function CompanyEdit() {
               {rangeHint}
             </small>
           </label>
+          <div className="field">
+            <span id="company-color-label">{t("companies.color")}</span>
+            <div className="company-color-row">
+              <input
+                type="color"
+                aria-labelledby="company-color-label"
+                value={isCompanyColor(form.color ?? "") ? (form.color ?? "").toLowerCase() : "#e8a317"}
+                disabled={ro}
+                onChange={(e) => edit({ color: e.target.value.toUpperCase() })}
+              />
+              <span
+                className="company-color-sample"
+                style={isCompanyColor(form.color ?? "") ? { background: form.color, color: inkOn(form.color!) } : undefined}
+              >
+                {form.name || form.code || t("companies.colorSample")}
+              </span>
+              {form.color && !ro && (
+                <button type="button" className="button secondary" onClick={() => edit({ color: "" })}>
+                  {t("companies.colorReset")}
+                </button>
+              )}
+            </div>
+            <small className="muted">{form.color ? t("companies.colorHint") : t("companies.colorNone")}</small>
+          </div>
           <label className="field">
             <span>{t("companies.letterhead")}</span>
             <input value={form.layout} disabled={ro} placeholder="layout/letterhead.docx" onChange={(e) => edit({ layout: e.target.value })} />

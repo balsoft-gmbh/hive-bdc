@@ -2,7 +2,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { setupNeeded } from "@/lib/logic";
+import { hostOf, setupNeeded, setupRedirect } from "@/lib/logic";
 import { legacyConsoleRoute } from "@/lib/updatelogic";
 import { useSettings, type UserSettings } from "./i18n";
 
@@ -83,9 +83,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!known && isEditorPath(window.location.pathname)) return;
-    api("/service/updates")
-      .then(setUpdates)
-      .catch(() => setUpdates(null));
+    // Only an Azure instance updates itself from the console; the Windows service is updated by Setup.
+    if (hostOf(known) === "azure")
+      api("/service/updates")
+        .then(setUpdates)
+        .catch(() => setUpdates(null));
     try {
       const [s, c] = await Promise.all([api("/status"), api("/config")]);
       setStatus(s);
@@ -108,6 +110,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           setError("");
           setLoaded(true);
         } else if (isEditorPath(window.location.pathname)) void refresh();
+        // The first refresh ran before /me was known and left the update view out.
+        else if (hostOf(m) === "azure")
+          api("/service/updates")
+            .then(setUpdates)
+            .catch(() => setUpdates(null));
       })
       .catch((e: Error) => {
         setError(e.message);
@@ -128,13 +135,13 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     void refresh();
   }, [pathname, refresh]);
 
-  // A fresh instance opens on the assistant; once set up, the assistant is gone (failure case 9).
+  // A fresh Azure instance opens on the assistant; once set up, the assistant is gone (failure case 9). The Windows
+  // service opens every page as addressed (design 2026-12-08-windows-console-gaps.md).
   useEffect(() => {
-    if (!loaded || !config || isEditorPath(pathname)) return;
-    const needed = setupNeeded(config);
-    if (needed && !isSetupPath(pathname)) router.replace("/setup/");
-    else if (!needed && isSetupPath(pathname)) router.replace("/");
-  }, [loaded, config, pathname, router]);
+    if (!loaded || !config || !me || isEditorPath(pathname)) return;
+    const target = setupRedirect(hostOf(me), setupNeeded(config), pathname);
+    if (target) router.replace(target);
+  }, [loaded, config, me, pathname, router]);
 
   return <Context.Provider value={{ me, status, config, updates, loaded, error, refresh }}>{children}</Context.Provider>;
 }

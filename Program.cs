@@ -259,9 +259,13 @@ if (runMode == RunModes.Local)
             }
             var invoices = EditorProgram.Invoices(builder.Configuration, extraSettings ?? settingsPath, Balsoft.Hive.BDC.P2Plus.DraftStore.DefaultPath, null, Licensed,
                 problem => consoleLog.LogWarning("{Problem}", problem));
+            // On the network only over HTTPS and with Entra sign-in (design 2026-12-08-console-on-the-network.md).
+            var network = ConsoleNetwork.From(consoleSection["Address"], consoleSection["CertificateThumbprint"], consolePort,
+                invoices?.SignIn is { Enabled: true }, ConsoleNetwork.FromMachineStore, out string? networkProblem);
+            if (networkProblem is not null) consoleLog.LogError("{Problem}", networkProblem);
             return new ConsoleWebHost(invoices?.Api, new ConsoleSite(consoleRoot), consoleLog, appVersion, consolePort, invoices?.SignIn,
                 sp.GetRequiredService<LocalStatusServer>(),
-                new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)));
+                new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)), network);
         });
     }
 }

@@ -39,7 +39,11 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(5);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly ConcurrentDictionary<string, (string Verifier, string Nonce, string ReturnTo, DateTimeOffset At)> _pending = new();
+    private readonly ConcurrentDictionary<string, (string Verifier, string Nonce, string ReturnTo, DateTimeOffset At, string Scopes)> _pending = new();
+    private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _graphTokens = new();
+
+    /// <summary>What the Users and roles page asks Microsoft Graph for, consented when an Administrator first opens it.</summary>
+    public const string GraphScopes = "https://graph.microsoft.com/User.ReadBasic.All https://graph.microsoft.com/Application.Read.All https://graph.microsoft.com/AppRoleAssignment.ReadWrite.All";
     private readonly ConcurrentDictionary<string, EditorSession> _sessions = new();
 
     public bool Enabled => options.Enabled;
@@ -49,16 +53,19 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
     /// <summary>The Entra page that signs the user in and comes back to <paramref name="redirectUri"/>.</summary>
     public string Start(string redirectUri, string returnTo) => Start(redirectUri, returnTo, out _);
 
-    public string Start(string redirectUri, string returnTo, out string startedState)
+    public string Start(string redirectUri, string returnTo, out string startedState) => Start(redirectUri, returnTo, "", out startedState);
+
+    /// <summary>A sign-in that also asks for <paramref name="extraScopes"/>: the access token stays in memory with the session.</summary>
+    public string Start(string redirectUri, string returnTo, string extraScopes, out string startedState)
     {
         var now = _clock.GetUtcNow();
         foreach (var old in _pending.Where(p => now - p.Value.At > PendingLifetime)) _pending.TryRemove(old.Key, out _);
         string state = Random(24), nonce = Random(24), verifier = Random(48);
-        _pending[state] = (verifier, nonce, SafeReturn(returnTo), now);
+        _pending[state] = (verifier, nonce, SafeReturn(returnTo), now, extraScopes.Trim());
         startedState = state;
         string challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         return $"{Authority}/oauth2/v2.0/authorize?client_id={Uri.EscapeDataString(options.ClientId.Trim())}&response_type=code"
-            + $"&redirect_uri={Uri.EscapeDataString(redirectUri)}&response_mode=query&scope={Uri.EscapeDataString("openid profile")}"
+            + $"&redirect_uri={Uri.EscapeDataString(redirectUri)}&response_mode=query&scope={Uri.EscapeDataString(Scopes(extraScopes))}"
             + $"&state={state}&nonce={nonce}&code_challenge={challenge}&code_challenge_method=S256";
     }
 
@@ -79,7 +86,7 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
             ["code"] = code,
             ["redirect_uri"] = redirectUri,
             ["code_verifier"] = pending.Verifier,
-            ["scope"] = "openid profile",
+            ["scope"] = Scopes(pending.Scopes),
         });
         string body;
         try
@@ -107,6 +114,7 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
         var (session, problem) = Check(idToken, pending.Nonce);
         if (session is null) return (null, problem, pending.ReturnTo);
         _sessions[session.Id] = session;
+        if (pending.Scopes.Length > 0 && AccessToken(body) is { } access) _graphTokens[session.Id] = access;
         return (session, null, pending.ReturnTo);
     }
 
@@ -156,8 +164,37 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
         return null;
     }
 
+    public string ClientId => options.ClientId.Trim();
+
+    /// <summary>Keeps a session made elsewhere (tests), with a Graph token when given.</summary>
+    internal void Remember(EditorSession session, string? graphToken = null)
+    {
+        _sessions[session.Id] = session;
+        if (graphToken is not null) _graphTokens[session.Id] = (graphToken, _clock.GetUtcNow() + TimeSpan.FromHours(1));
+    }
+
+    /// <summary>The Microsoft Graph token of this session, while it is valid; null when it was never consented.</summary>
+    public string? GraphToken(string? sessionId)
+        => sessionId is not null && _graphTokens.TryGetValue(sessionId, out var t) && t.Expires > _clock.GetUtcNow() + TimeSpan.FromMinutes(1) ? t.Token : null;
+
+    private static string Scopes(string extra) => extra.Length == 0 ? "openid profile" : "openid profile " + extra;
+
+    private (string, DateTimeOffset)? AccessToken(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("access_token", out var token) || token.GetString() is not { Length: > 0 } value) return null;
+            int seconds = root.TryGetProperty("expires_in", out var e) && e.TryGetInt32(out int s) ? s : 3600;
+            return (value, _clock.GetUtcNow() + TimeSpan.FromSeconds(seconds));
+        }
+        catch (JsonException) { return null; }
+    }
+
     public void End(string? id)
     {
+        if (id is not null) _graphTokens.TryRemove(id, out _);
         if (!string.IsNullOrEmpty(id)) _sessions.TryRemove(id, out _);
     }
 

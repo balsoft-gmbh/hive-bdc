@@ -5,7 +5,7 @@ import { useState } from "react";
 import { KeyRound, LoaderCircle } from "lucide-react";
 import { companyList, postBody, sourceEntries, typeLabel, withHttpsSource } from "@/lib/logic";
 import { newKey } from "@/lib/exportlogic";
-import { inboundAddress, stepHref } from "@/app/setup/steps";
+import { STEP, isDone, inboundAddress, stepHref } from "@/app/setup/steps";
 import { useConsole } from "./console-context";
 import { Notice } from "./notice";
 import { CopyButton, Hint, ICON, Panel, SelectField, StepActions, TextField, holdStep, useConfigSave } from "./setup-parts";
@@ -19,7 +19,7 @@ const keyLine = (stored: boolean, readOnly: boolean) => {
 };
 
 /**
- * Step 2 for a web address (design version 3, decision 2): the type and its companies; Save makes one key per company
+ * Step 3 for a web address (design version 3, decision 2): the type and its companies; Save makes one key per company
  * with the Outbound page's helpers and shows each once. The keys live in this component's state only: nothing in the
  * browser's storage, gone with a reload (S3).
  */
@@ -66,7 +66,7 @@ export function HttpsSource({ progress, readOnly, identity, notes }: SourceProps
       setPlanError((error as Error).message);
       return;
     }
-    holdStep(2);
+    holdStep(STEP.source);
     void save(body, async () => {
       setShown({ type, keys });
       setDirty(false);
@@ -75,9 +75,9 @@ export function HttpsSource({ progress, readOnly, identity, notes }: SourceProps
   };
 
   let next = null;
-  if (!dirty && progress.done[1]) {
+  if (!dirty && isDone(progress, STEP.source)) {
     next = (
-      <Link className="button primary" href={stepHref(3)}>
+      <Link className="button primary" href={stepHref(STEP.companies)}>
         Continue
       </Link>
     );
@@ -145,7 +145,7 @@ export function HttpsSource({ progress, readOnly, identity, notes }: SourceProps
       {planError && <Notice kind="error">{planError}</Notice>}
       {notes}
       {slot}
-      <StepActions back={1} next={next} />
+      <StepActions back={STEP.signIn} next={next} />
     </>
   );
 }

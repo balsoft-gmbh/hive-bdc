@@ -354,14 +354,11 @@ function OwnEditor() {
               <button className="button secondary" disabled={!dirty || !!busy} onClick={() => void save()}>
                 {busy === "save" ? t("common.saving") : dirty ? t("own.saveDraft") : t("common.saved")}
               </button>
-              <button
-                className="button primary"
-                disabled={!!busy || !answer.may.issue || !answer.company?.numberPattern}
-                title={!answer.may.issue ? t("own.noIssueRole") : undefined}
-                onClick={() => void issue()}
-              >
-                <Stamp size={15} /> {busy === "issue" ? t("own.issuing") : t("own.issue")}
-              </button>
+              {answer.may.issue && (
+                <button className="button primary" disabled={!!busy || !answer.company?.numberPattern} onClick={() => void issue()}>
+                  <Stamp size={15} /> {busy === "issue" ? t("own.issuing") : t("own.issue")}
+                </button>
+              )}
             </>
           ) : undefined
         }

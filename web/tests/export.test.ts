@@ -417,6 +417,7 @@ test('the Connections list names each kind and how it signs in, short enough for
   assert.equal(X.signInWords(storage), 'stcontosofo as this instance');
   assert.equal(X.signInWords({ ...storage, hasSecret: true }), 'stcontosofo with a connection string');
   assert.equal(X.signInWords({ kind: 'azure-storage', settings: {}, secret: 'typed' }), 'With a connection string');
+  assert.equal(X.signInWords({ kind: 'sqlserver', settings: { Server: 'sql01', Database: 'Invoices', UserName: 'reader' }, hasSecret: true }), 'sql01/Invoices as reader');
   assert.equal(X.signInWords({ kind: 'servicebus', settings: { Namespace: 'sb-contoso.servicebus.windows.net' } }), 'sb-contoso as this instance');
   assert.equal(X.signInWords({ kind: 'docuware', settings: { Url: 'https://contoso.docuware.example/DocuWare', UserName: 'hivebdc' } }), 'contoso.docuware.example as hivebdc');
   assert.equal(X.signInWords({ kind: 'https', settings: {} }), 'The sender posts with the key');

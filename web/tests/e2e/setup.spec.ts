@@ -31,7 +31,7 @@ import { calls, mock, noSideScroll, onePrimaryAtMost, opened, watchCsp } from ".
 // V1, V2, V5).
 
 const TITLE = "Set up Hive BDC";
-const LINE = "Hive BDC stays paused until you start it in step 4.";
+const LINE = "Hive BDC stays paused until you start it in step 6.";
 const ENTRA = "Microsoft Entra admin center > Enterprise applications > Hive BDC sign-in > Users and groups";
 
 const setupApi = {
@@ -152,7 +152,7 @@ test("a stored licence moves on to step 2", async ({ page, request }) => {
   });
   await page.locator("input[type=file]").setInputFiles({ name: "contoso.lic", mimeType: "text/plain", buffer: Buffer.from("LICENCE-CONTOSO-EXAMPLE") });
   await expect(page.getByRole("heading", { level: 2, name: "Comes from", exact: true })).toBeVisible();
-  await expect(currentStep(page)).toContainText("Where F&O hands over");
+  await expect(currentStep(page)).toContainText("Where Hive BDC reads");
   await expect(stepBar(page).getByRole("link", { name: "Step 1: Licence, done" })).toBeVisible();
   expect(await calls(request)).toEqual([{ method: "POST", path: "/license", body: { content: "LICENCE-CONTOSO-EXAMPLE", fileName: "contoso.lic" } }]);
 });
@@ -194,8 +194,8 @@ test("the source check and the save send the bodies of the former console", asyn
 
   await mock(request, { "GET /config": sourceConfig() });
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
-  await expect(page).toHaveURL(/\/setup\/\?step=3$/);
+  await expect(page.getByRole("heading", { level: 2, name: "Companies per data area" })).toBeVisible();
+  await expect(page).toHaveURL(/\/setup\/\?step=4$/);
 
   const sent = (await calls(request)).filter((c) => c.path !== "/targets/choices");
   expect(sent.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /setup/check-source", "POST /setup/check-source", "POST /config"]);
@@ -228,7 +228,7 @@ test("a connection string goes with the check and the save, and a folder in the 
   await expect(page.locator(".setup-plan")).toBeVisible();
   await mock(request, { "GET /config": sourceConfig() });
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Companies per data area" })).toBeVisible();
   const [check, save] = (await calls(request)).filter((c) => c.path !== "/targets/choices");
   expect(check.body).toEqual({
     accountUrl: "https://stcontosofo.blob.core.windows.net",
@@ -277,8 +277,8 @@ test("Service Bus: Save and check stores the Outbound body first, then checks th
   await expect(copy).toHaveAttribute("title", "Copy the command");
   await expect(copy).toHaveText("");
   await expect(page.getByRole("heading", { level: 2, name: "Service Bus", exact: true })).toBeVisible();
-  await expect(currentStep(page)).toContainText("Where F&O hands over");
-  await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=3");
+  await expect(currentStep(page)).toContainText("Where Hive BDC reads");
+  await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=4");
   await onePrimaryAtMost(page);
 
   const sent = await calls(request);
@@ -309,7 +309,7 @@ test("Service Bus: Save and check stores the Outbound body first, then checks th
   expect((await calls(request))[2].body).toEqual({ connection: "servicebus", queue: "bdc-export", topic: "", subscription: "" });
 
   await page.getByRole("link", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Companies per data area" })).toBeVisible();
 });
 
 test("Service Bus: a topic read with a connection string goes with the save and the check", async ({ page, request }) => {
@@ -340,7 +340,7 @@ test("Service Bus: a topic read with a connection string goes with the save and 
 
 test("Service Bus: no check without a saved connection, after a refused save or before Save both (S2)", async ({ page, request }) => {
   await mock(request, { "GET /status": licensed(), "GET /config": sourceConfig(), "POST /setup/check-queue": queueOk() });
-  await openStep(page, "Comes from", "/setup/?step=2");
+  await openStep(page, "Comes from", "/setup/?step=3");
   await page.getByRole("radio", { name: /Azure Service Bus/ }).check();
   await expect(page.getByRole("button", { name: "Check access" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save and check" })).toBeDisabled();
@@ -415,9 +415,9 @@ test("a web address shows each new key once with its address, and nothing of it 
     await button.click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
   }
-  await expect(page).toHaveURL(/\/setup\/\?step=2$/);
-  await expect(currentStep(page)).toContainText("Where F&O hands over");
-  await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=3");
+  await expect(page).toHaveURL(/\/setup\/\?step=3$/);
+  await expect(currentStep(page)).toContainText("Where Hive BDC reads");
+  await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=4");
   await onePrimaryAtMost(page);
 
   const kept = () => page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
@@ -571,11 +571,11 @@ for (const [who, me] of [
       [httpsConfig(), "Web address"],
     ] as const) {
       await mock(request, { "GET /status": licensed(), "GET /config": config });
-      await openStep(page, heading, "/setup/?step=2");
+      await openStep(page, heading, "/setup/?step=3");
       await expect(page.getByText("An administrator is setting Hive BDC up.", { exact: false })).toBeVisible();
       await expect(page.locator("main").getByRole("button"), heading).toHaveCount(0);
       for (const control of await page.locator("main input, main select").all()) await expect(control).toBeDisabled();
-      await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=3");
+      await expect(page.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/setup/?step=4");
       await expect(page.getByLabel("Companies", { exact: true })).toHaveValue("1000, DEMF");
       if (heading === "Service Bus") {
         await expect(page.getByLabel("Namespace", { exact: true })).toHaveValue("sb-contoso.servicebus.windows.net");
@@ -616,25 +616,26 @@ test("a reload in step 3 resumes at step 3; an address ahead of the progress ope
   await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
   await expect(currentStep(page)).toContainText("Where documents go");
 
-  await openStep(page, "Sales invoices go to", "/setup/?step=3");
+  await openStep(page, "Sales invoices go to", "/setup/?step=5");
   await page.reload();
   await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
 
-  await openStep(page, "Sales invoices go to", "/setup/?step=4");
+  await openStep(page, "Sales invoices go to", "/setup/?step=6");
   await expect(stepBar(page).getByRole("link", { name: /Test run/ })).toHaveCount(0);
   await expect(stepBar(page).locator(".setup-tab.later")).toContainText("Test run");
 
   await openStep(page, "Licence", "/setup/?step=1");
-  await expect(stepBar(page).getByRole("link")).toHaveCount(2);
-  await expect(stepBar(page).getByRole("link", { name: "Step 2: Where F&O hands over, done" })).toBeVisible();
-  await expect(stepBar(page).locator(".setup-tab.done svg")).toHaveCount(1);
+  await expect(stepBar(page).getByRole("link")).toHaveCount(4);
+  await expect(stepBar(page).getByRole("link", { name: "Step 3: Where Hive BDC reads, done" })).toBeVisible();
+  await expect(stepBar(page).locator(".setup-tab.done svg")).toHaveCount(3);
+  await expect(stepBar(page).getByRole("link", { name: "Step 4: Companies, done" })).toBeVisible();
   await stepBar(page).getByRole("link", { name: /Where documents go/ }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
 });
 
 test("a viewer follows every step without a button to act, and nothing is sent", async ({ page, request }) => {
   await mock(request, { "GET /me": viewer });
-  for (const step of [...steps, { name: "step 3 set", status: licensed(), config: destinationConfig(), heading: "Sales invoices go to", path: "/setup/?step=3" }]) {
+  for (const step of [...steps, { name: "step 3 set", status: licensed(), config: destinationConfig(), heading: "Sales invoices go to", path: "/setup/?step=5" }]) {
     await mock(request, { "GET /status": step.status, "GET /config": step.config });
     await openStep(page, step.heading, "path" in step ? step.path : "/setup/");
     await expect(page.getByText("An administrator is setting Hive BDC up.", { exact: false })).toBeVisible();
@@ -664,7 +665,7 @@ test("a save refused because someone else saved shows who did, and Save both sen
 
   await mock(request, { "POST /config": { ok: true }, "GET /config": sourceConfig() });
   await panel.getByRole("button", { name: "Save both" }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Sales invoices go to" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Companies per data area" })).toBeVisible();
   const posted = (await calls(request)).filter((c) => c.path === "/config");
   expect(posted).toHaveLength(2);
   expect(posted[0].body.saveBoth).toBeUndefined();
@@ -785,3 +786,24 @@ for (const theme of ["light", "dark"]) {
     });
   });
 }
+// The Windows service reads its documents from folders the assistant does not know: every page opens as addressed, the
+// assistant only by its own address, and the console never asks for the Azure update view
+// (design 2026-12-08-windows-console-gaps.md, failure cases 1 and 4).
+test("on the Windows service no page is sent into the assistant and no update view is asked for", async ({ page, request }) => {
+  await mock(request, {
+    "GET /me": { name: "Anna Weber", roles: ["Administrator"], canRetry: true, canChange: true, version: "1.16.0", mode: "service", signIn: "entra", features: { instance: true, invoices: true } },
+    "GET /status": licensed(),
+    "GET /config": freshConfig(),
+  });
+  const updates: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.endsWith("/service/updates")) updates.push(r.url());
+  });
+  for (const path of ["/account/", "/", "/setup/"]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await expect(page).toHaveURL(new RegExp(path.replace(/\//g, "\\/") + "$"));
+  }
+  await expect(page.getByRole("heading", { level: 1, name: TITLE, exact: true })).toBeVisible();
+  expect(updates).toEqual([]);
+});

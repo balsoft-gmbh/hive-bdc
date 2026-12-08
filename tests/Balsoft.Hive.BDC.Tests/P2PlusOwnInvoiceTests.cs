@@ -132,6 +132,24 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         Assert.Equal("B{yy}{MM}/{nn}", Json(fine)["companies"]![1]!["numberPattern"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task ACompanyColorIsSavedForEveryoneAndOnlyAsHex()
+    {
+        var api = Api();
+        var bad = Company("MB");
+        bad.Color = "blue";
+        var refused = await Call(api, "PUT", "/invoices/companies", body: new[] { bad });
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("is not a color", Json(refused)["error"]!.GetValue<string>());
+        var good = Company("MB");
+        good.Color = " #1f6fb2 ";
+        Assert.Equal(200, (await Call(api, "PUT", "/invoices/companies", body: new[] { good })).Status);
+        var listed = await Call(api, "GET", "/invoices/companies", user: "clerk");
+        Assert.Equal("#1F6FB2", Json(listed)["companies"]![0]!["color"]!.GetValue<string>());
+        Assert.Equal(200, (await Call(api, "PUT", "/invoices/companies", body: new[] { Company("MB") })).Status);
+        Assert.Equal("", Json(await Call(api, "GET", "/invoices/companies"))["companies"]![0]!["color"]!.GetValue<string>());
+    }
+
     // ── issue ──────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -541,6 +559,22 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         Assert.Equal(200, (await Call(api, "POST", "/invoices/own/issue", "id=" + Id(invoice), invoice.ToJsonString(), roles: [EditorRoles.Issue])).Status);
         Assert.Equal(403, (await Call(api, "GET", "/invoices", "q=", roles: [])).Status); // E4
         Assert.Equal(403, (await Call(api, "PUT", "/invoices/companies", body: new[] { Company() }, roles: [EditorRoles.Write])).Status);
+    }
+
+    [Fact]
+    public async Task AFinanceUserSavesDraftsButCannotIssueAndAFinanceManagerCan()
+    {
+        var api = Api();
+        var invoice = await Ready(api);
+        string[] user = AppRoles.Expand([AppRoles.FinanceUser]).ToArray();
+        Assert.Equal(200, (await Call(api, "PUT", "/invoices/own", "id=" + Id(invoice), invoice.ToJsonString(), roles: user)).Status);
+        var refused = await Call(api, "POST", "/invoices/own/issue", "id=" + Id(invoice), invoice.ToJsonString(), roles: [AppRoles.FinanceUser]);
+        Assert.Equal(403, refused.Status);
+        var me = Json(await Call(api, "GET", "/invoices/me", roles: [AppRoles.FinanceUser]));
+        Assert.False(me["issue"]!.GetValue<bool>());
+        Assert.True(me["write"]!.GetValue<bool>());
+        var other = await Ready(api);
+        Assert.Equal(200, (await Call(api, "POST", "/invoices/own/issue", "id=" + Id(other), other.ToJsonString(), roles: [AppRoles.FinanceManager])).Status);
     }
 
     [Theory]

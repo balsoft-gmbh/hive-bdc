@@ -176,7 +176,22 @@ export type Company = {
   numberPattern?: string;
   /** "p2plus" when the company's invoices also come from P2Plus. */
   connectors?: string[];
+  /** The company's color in the console as #RRGGBB, the same for every user; empty: the console's gold. */
+  color?: string;
 };
+
+/** True for a color the service keeps: #RRGGBB. */
+export const isCompanyColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value.trim());
+
+/** Dark or white text on the company color, whichever reads better (WCAG relative luminance). */
+export function inkOn(color: string): "#1b1b1b" | "#ffffff" {
+  const channel = (i: number) => {
+    const v = parseInt(color.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
+  return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? "#1b1b1b" : "#ffffff";
+}
 
 export type CompanyState = Company & { layoutFound: boolean; problems: string[]; messages?: ApiProblem[] };
 export type CompanyList = { editable: boolean; problems: string[]; messages?: ApiProblem[]; companies: CompanyState[] };

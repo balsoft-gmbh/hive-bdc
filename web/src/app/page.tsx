@@ -7,8 +7,9 @@ import { PageHeading } from "@/components/page-heading";
 import { StatCard } from "@/components/stat-card";
 import { UpdateNotice } from "@/components/update-notice";
 import { useConsole } from "@/components/console-context";
+import { useCompany } from "@/components/p2plus-company";
 import { api } from "@/lib/api";
-import { attentionRows, germanDate, licenceWorks } from "@/lib/logic";
+import { attentionRows, germanDate, licenceWorks, rowsOfCompany } from "@/lib/logic";
 
 type Row = ReturnType<typeof attentionRows>[number] & { id: string };
 
@@ -19,6 +20,12 @@ export default function OverviewPage() {
   const [error, setError] = useState("");
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState<string>("");
+  const [allCompanies, setAllCompanies] = useState(false);
+  const { list, code } = useCompany();
+  const companies = list?.companies ?? [];
+  const company = code === null ? null : companies.find((c) => c.code === code) ?? null;
+  const companyName = code === "" ? "Unassigned" : company ? `${company.name || company.code} (${company.code})` : "";
+  const shown = rows && code !== null && !allCompanies ? rowsOfCompany(rows, code, companies) : rows;
 
   useEffect(() => {
     Promise.all([api("/metrics?recent=0"), api("/history/attention?limit=200")])
@@ -43,7 +50,7 @@ export default function OverviewPage() {
 
   const licence = status?.license;
   const licenceOk = licenceWorks(licence);
-  const count = rows?.length ?? 0;
+  const count = shown?.length ?? 0;
   const columns: GridColumn<Row>[] = [
     {
       key: "number",
@@ -70,7 +77,10 @@ export default function OverviewPage() {
 
   return (
     <>
-      <PageHeading title="Overview" description="What was delivered and what needs a look." />
+      <PageHeading
+        title={companyName ? `Overview: ${companyName}` : "Overview"}
+        description={companyName ? "What needs a look in this company, and what was delivered in all companies." : "What was delivered and what needs a look."}
+      />
       <UpdateNotice view={updates} />
       {error && (
         <div className="error-banner" role="alert">
@@ -81,14 +91,14 @@ export default function OverviewPage() {
         <StatCard
           title="Delivered today"
           value={metrics ? metrics.today : "…"}
-          note={metrics ? `${metrics.month} this month` : undefined}
+          note={metrics ? `${metrics.month} this month, all companies` : undefined}
           icon={CircleCheck}
           accent="green"
         />
         <StatCard
           title="Need attention"
-          value={rows ? count : "…"}
-          note={rows ? (count ? "Listed below" : "Nothing open") : undefined}
+          value={shown ? count : "…"}
+          note={shown ? (count ? "Listed below" : "Nothing open") + (companyName && !allCompanies ? ` for ${companyName}` : "") : undefined}
           icon={AlertCircle}
           accent={count ? "gold" : "green"}
         />
@@ -105,6 +115,14 @@ export default function OverviewPage() {
         <div className="section-heading">
           <div>
             <h2 id="attention-heading">Needs attention</h2>
+            {companyName && rows && (
+              <p className="muted">
+                {allCompanies ? "All companies" : `${companyName}: ${count} of ${rows.length} in all companies`}{" "}
+                <button type="button" className="link-button" onClick={() => setAllCompanies((a) => !a)}>
+                  {allCompanies ? `Show ${companyName} only` : "Show all companies"}
+                </button>
+              </p>
+            )}
           </div>
           <Link href="/history/" className="inline-link">
             Document history <ArrowRight size={15} />
@@ -113,9 +131,9 @@ export default function OverviewPage() {
         <DataGrid
           label="Documents that need attention"
           columns={columns}
-          rows={rows ?? []}
+          rows={shown ?? []}
           busy={rows === null && !error}
-          empty="Every document went through."
+          empty={companyName && !allCompanies ? `Every document of ${companyName} went through.` : "Every document went through."}
           actionsWidth="200px"
           actions={(row) =>
             results[row.id] ? (

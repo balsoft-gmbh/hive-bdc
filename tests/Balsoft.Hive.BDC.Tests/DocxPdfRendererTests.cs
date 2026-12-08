@@ -104,6 +104,49 @@ public class DocxPdfRendererTests
         return new DocxLayout(model.DefaultTab, model.CompatibilityMode).Layout(model.Body, model.MarginLeft, model.PageWidth - model.MarginLeft - model.MarginRight);
     }
 
+    // ── Empty paragraphs at the end of the body (design 2026-12-08-trailing-empty-page.md) ──
+
+    [Fact]
+    public void EmptyParagraphsAtTheEndOfTheBodyNeverOpenAPage()
+    {
+        int fit = Enumerable.Range(1, 120).TakeWhile(n => PageText(Document(body => Lines(body, n))).Count == 1).Last();
+        var pages = PageText(Document(body => { Lines(body, fit); for (int i = 0; i < 6; i++) body.Append(new Paragraph()); }));
+        Assert.Single(pages);
+        Assert.Contains($"Zeile {fit - 1}", pages[0]);
+    }
+
+    [Fact]
+    public void EmptyParagraphsBeforeMoreTextStillTakeTheirRoom()
+    {
+        int fit = Enumerable.Range(1, 120).TakeWhile(n => PageText(Document(body => Lines(body, n))).Count == 1).Last();
+        var pages = PageText(Document(body =>
+        {
+            Lines(body, fit);
+            for (int i = 0; i < 6; i++) body.Append(new Paragraph());
+            body.Append(new Paragraph(new Run(new Text("Schluss"))));
+        }));
+        Assert.Equal(2, pages.Count);
+        Assert.Contains("Schluss", pages[1]);
+    }
+
+    [Fact]
+    public void APageIsCutOnlyWhileSomethingIsLeftToDraw()
+    {
+        var g = new Galley { Height = 900 };
+        for (double y = 0; y < 900; y += 12) g.Keep.Add((y, y + 12));
+        g.Content.Add(new TextItem(0, 405, 396, 408, "Ende", new PdfSharp.Drawing.XFont("Arial", 10), PdfSharp.Drawing.XColors.Black,
+            false, false, null, 20, null));
+        Assert.Single(DocxPdfRenderer.Paginate(g, _ => 0, _ => 500));
+        g.Content.Add(new TextItem(0, 609, 600, 612, "Mehr", new PdfSharp.Drawing.XFont("Arial", 10), PdfSharp.Drawing.XColors.Black,
+            false, false, null, 20, null));
+        Assert.Equal(2, DocxPdfRenderer.Paginate(g, _ => 0, _ => 500).Count);
+    }
+
+    private static void Lines(Body body, int count)
+    {
+        for (int i = 0; i < count; i++) body.Append(new Paragraph(new Run(new Text($"Zeile {i}"))));
+    }
+
     [Fact]
     public void TheRepeatedHeaderCarriesNoTextOfTheFirstBodyRow()
     {

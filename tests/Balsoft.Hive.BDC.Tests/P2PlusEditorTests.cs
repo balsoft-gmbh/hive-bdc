@@ -20,9 +20,9 @@ public sealed class P2PlusEditorTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { /* best effort */ }
     }
 
-    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null) => P2PlusRow.Of(
+    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null, bool noPosting = false) => P2PlusRow.Of(
         ("RECHNUNG", no + "   "), ("AOWERK", "12"), ("AOZIELGRP", "C"), ("AOPRODGRP", ""), ("ART", art),
-        ("DATUM", date ?? new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
+        ("DATUM", date ?? new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", noPosting ? null : new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
         ("RECHNUNGADR", ""), ("ADRESSE", "K100"), ("AUFTRAG", "M-2025-AB-10001"), ("IHREBESTELLUNG", "PO 7"),
         ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", null), ("FIRMA", "F1"),
         ("NETTOERLOES", 100m), ("USTPREIS", 19m), ("BRUTTO", gross), ("AOBETREFF", "Line one\r\n  Line   two\r\n\r\n"),
@@ -484,6 +484,25 @@ public sealed class P2PlusEditorTests : IDisposable
     private static P2PlusRow BillTo(string firma1, string firma2, string firma3 = "") => P2PlusRow.Of(("ADRESSE", "K200"), ("FIRMA", "F1"),
         ("FIRMA1", firma1), ("FIRMA2", firma2), ("ANREDE", ""), ("FIRMA3", firma3), ("STRASSE", "Weg 1"), ("AOINDZONE", ""),
         ("LAND", "D"), ("PLZ", "12345"), ("ORT", "Stadt"));
+
+    [Fact]
+    public void TheInvoiceDateIsTheP2PlusDateOnTheDraftThePrintAndTheEInvoice()
+    {
+        var printed = P2PlusInvoiceMapper.Map(Record(Invoice(date: new DateTime(2026, 4, 7))));
+        var draft = ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(new DateOnly(2026, 3, 31), printed.PostingDate);
+        Assert.Equal(new DateOnly(2026, 4, 7), draft.Date);
+        Assert.Equal("07.04.2026", InvoiceLayout.Data(draft, printed, null).Fields["InvoiceDate"]);
+        Assert.Equal("2026-04-07", EInvoiceExport.Content(Ready(draft), printed, Seller, EInvoiceExport.XRechnung).Fields["BT-2"]);
+    }
+
+    [Fact]
+    public void WithoutAPostingDateTheInvoiceDateIsTheP2PlusDate()
+    {
+        var record = Record(Invoice(date: new DateTime(2026, 4, 7), noPosting: true));
+        var draft = ReworkEngine.Propose(P2PlusInvoiceMapper.Map(record), new Dictionary<string, InvoiceView?>(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(new DateOnly(2026, 4, 7), draft.Date);
+    }
 
     private static (InvoiceView Printed, ReworkDraft Draft) WithBuyer(P2PlusRow billTo)
     {

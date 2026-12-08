@@ -403,6 +403,13 @@ for (const [from, to] of [
   });
 }
 
+test("a finance user saves a draft but has no Issue button", async ({ page, request }) => {
+  await mock(request, { "GET /invoices/own": { ...answer, may: { write: true, issue: false, editIssued: false } } });
+  await page.goto("/invoices/own/?id=NEW-1");
+  await expect(page.getByRole("button", { name: "Delete draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Issue" })).toHaveCount(0);
+});
+
 test("an issued invoice is read only and offers its kept files, XRechnung only when it was made", async ({ page, request }) => {
   const issued = { ...own, number: "B2612/01", status: "issued", issue: 1, issuedBy: "clerk", issuedAt: "2026-12-06T15:00:00Z" };
   const version = { issue: 1, at: "2026-12-06T15:00:00Z", by: "clerk", reason: "", number: "B2612/01", zugferd: true, xrechnung: true, notes: "" };
@@ -453,4 +460,17 @@ test("problems from the service read in German: a refused save and a company's s
   ).toBeVisible();
   await expect(page.getByText("can give the same number")).toHaveCount(0);
   await expect(page.getByLabel("Nummernkreis (Hive-BDC-Rechnungen)")).toHaveValue("R{yyyy}-{nnnn}");
+});
+
+
+test("an administrator picks a company color, sees a sample and saves it for everyone", async ({ page, request }) => {
+  await mock(request, { "PUT /invoices/companies": companies });
+  await page.goto("/invoices/companies/edit/?code=HO");
+  await expect(page.getByText("Standard color.", { exact: false })).toBeVisible();
+  await page.getByLabel("Color").fill("#0b3d91");
+  await expect(page.locator(".company-color-sample")).toHaveCSS("background-color", "rgb(11, 61, 145)");
+  await page.getByRole("button", { name: "Save" }).click();
+  const put = (await calls(request)).find((c) => c.method === "PUT" && c.path === "/invoices/companies");
+  expect(put!.body.find((c: { code: string }) => c.code === "HO").color).toBe("#0B3D91");
+  expect(put!.body.find((c: { code: string }) => c.code === "MB").color).toBe("");
 });

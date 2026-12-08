@@ -1,7 +1,7 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionRows, changeLine, conflictView, dayLine, germanDate, greeting, initials, licenceLine, newestFirst, stepLabel, topRole, typeLabel } from '../src/lib/logic';
+import { attentionRows, boardChanges, boardOf, dropOnBoard, leaveRole, changeLine, conflictView, dayLine, germanDate, greeting, initials, licenceLine, newestFirst, rowsOfCompany, stepLabel, themeShown, topRole, typeLabel } from '../src/lib/logic';
 
 test('the highest role wins and unknown roles are ignored', () => {
   assert.equal(topRole(['viewer', 'Administrator']), 'Administrator');
@@ -104,4 +104,41 @@ test('a document type is named as in the Windows app: its name, else its ID', ()
   assert.equal(typeLabel({ id: 'SalesInvoice', displayName: 'Sales invoice' }), 'Sales invoice');
   assert.equal(typeLabel({ id: 'SalesInvoice', displayName: '  ' }), 'SalesInvoice');
   assert.equal(typeLabel({ id: 'SalesInvoice' }), 'SalesInvoice');
+});
+
+test("the console is light unless dark is chosen, and follows the system only when asked to", () => {
+  assert.equal(themeShown(undefined, true), "light");
+  assert.equal(themeShown("light", true), "light");
+  assert.equal(themeShown("dark", false), "dark");
+  assert.equal(themeShown("system", true), "dark");
+  assert.equal(themeShown("system", false), "light");
+});
+
+test('Overview lists the attention rows of the chosen company by its code or name, Unassigned the rest', () => {
+  const companies = [{ code: 'A-SB', name: 'Alpha Bau GmbH' }, { code: 'A-HOLD', name: 'Alpha Holding' }];
+  const rows = [{ company: 'Alpha Bau GmbH' }, { company: 'a-hold' }, { company: 'DEMF' }];
+  assert.deepEqual(rowsOfCompany(rows, 'A-SB', companies), [rows[0]]);
+  assert.deepEqual(rowsOfCompany(rows, 'A-HOLD', companies), [rows[1]]);
+  assert.deepEqual(rowsOfCompany(rows, '', companies), [rows[2]]);
+  assert.equal(rowsOfCompany(rows, null, companies).length, 3);
+});
+
+test('the role board moves a person between roles, adds from the directory, and Save sends only the difference', () => {
+  const roles = ['Administrator', 'FinanceManager', 'FinanceUser', 'Viewer'];
+  const saved = boardOf([{ id: 'eva', roles: [{ role: 'FinanceUser' }] }, { id: 'max', roles: [{ role: 'Viewer' }, { role: 'Ghost' }] }], roles);
+  assert.deepEqual(saved, { Administrator: [], FinanceManager: [], FinanceUser: ['eva'], Viewer: ['max'] });
+  let draft = dropOnBoard(saved, 'eva', 'FinanceUser', 'FinanceManager');
+  assert.deepEqual(draft.FinanceUser, []);
+  assert.deepEqual(draft.FinanceManager, ['eva']);
+  assert.deepEqual(saved.FinanceUser, ['eva']);
+  draft = dropOnBoard(draft, 'ana', null, 'Viewer');
+  draft = dropOnBoard(draft, 'ana', null, 'Viewer');
+  assert.deepEqual(draft.Viewer, ['max', 'ana']);
+  draft = leaveRole(draft, 'max', 'Viewer');
+  assert.deepEqual(boardChanges(saved, draft), {
+    add: [{ person: 'eva', role: 'FinanceManager' }, { person: 'ana', role: 'Viewer' }],
+    remove: [{ person: 'eva', role: 'FinanceUser' }, { person: 'max', role: 'Viewer' }],
+  });
+  assert.deepEqual(boardChanges(saved, dropOnBoard(saved, 'eva', 'FinanceUser', 'FinanceUser')), { add: [], remove: [] });
+  assert.equal(dropOnBoard(saved, 'eva', null, 'Nope'), saved);
 });

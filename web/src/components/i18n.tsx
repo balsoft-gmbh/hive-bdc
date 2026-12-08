@@ -3,6 +3,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, u
 import { apiMessage, isLanguage, localeOf, pickLanguage, STORAGE_KEY, translate, type Args, type Language, type MessageKey } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import { DEFAULT_TIME_ZONE, FORMATS, knownZone, setFormatting, type Format } from "@/lib/format";
+import { themeShown } from "@/lib/logic";
 
 // The user's settings (design 2026-12-06-user-settings.md): language, time zone, format, theme and start page. A signed-in
 // user's settings live on the server and follow them to every browser; the browser keeps a copy so a page paints at once.
@@ -59,7 +60,7 @@ function readLocal(): UserSettings {
     const language = localStorage.getItem(STORAGE_KEY);
     const theme = localStorage.getItem(THEME_KEY);
     if (!saved.language && isLanguage(language)) saved.language = language;
-    if (!saved.theme && (theme === "light" || theme === "dark")) saved.theme = theme;
+    if (!saved.theme && (theme === "light" || theme === "dark" || theme === "system")) saved.theme = theme;
     return saved;
   } catch {
     return {};
@@ -71,8 +72,8 @@ function writeLocal(settings: UserSettings) {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     if (settings.language) localStorage.setItem(STORAGE_KEY, settings.language);
     else localStorage.removeItem(STORAGE_KEY);
-    // The script in the page head paints this theme before React starts; "system" leaves it to the system.
-    if (settings.theme === "light" || settings.theme === "dark") localStorage.setItem(THEME_KEY, settings.theme);
+    // The script in the page head paints this theme before React starts; without one it paints light.
+    if (settings.theme) localStorage.setItem(THEME_KEY, settings.theme);
     else localStorage.removeItem(THEME_KEY);
   } catch {
     // Storage can be blocked; the settings then last until the page closes.
@@ -99,7 +100,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const language = pickLanguage(settings.language, browser);
   const format: Format = settings.format ?? (language === "de" ? "de" : "en");
   const timeZone = settings.timeZone ?? DEFAULT_TIME_ZONE;
-  const shownTheme = settings.theme === "light" || settings.theme === "dark" ? settings.theme : systemDark ? "dark" : "light";
+  const shownTheme = themeShown(settings.theme, systemDark);
   // Set before the pages render, so every date and amount below reads the user's format.
   setFormatting(format, timeZone);
 

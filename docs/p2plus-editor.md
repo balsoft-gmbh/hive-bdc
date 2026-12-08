@@ -17,7 +17,7 @@ licence feature `p2plus`.
 The invoices are part of the one Hive BDC console: Invoices under WORK, Companies and Layout under SET UP, next to
 Overview, Outbound, Inbound, Connections and Service. On a server the Windows service serves that console when
 `HiveBDC:Console:Enabled` is true (`HiveBDC:Console:Port`, default 5090; `HiveBDC:Console:Root` for another console
-folder), on 127.0.0.1 only. The invoice pages show when the licence has the feature `p2plus`. With Entra sign-in the
+folder), on 127.0.0.1 only. To reach it from other computers set `HiveBDC:Console:Address` to its https address (for example `https://server.example.local:5090`, the port is the console port) and `HiveBDC:Console:CertificateThumbprint` to a certificate with private key in the machine store (LocalMachine\My); the console then answers over HTTPS on every address, accepts that host name besides 127.0.0.1 and localhost, and needs Entra sign-in (without it, or with a wrong address or certificate, it logs the reason and stays on 127.0.0.1). Add `{address}/signin` as a redirect URI of the app registration and open the port in the Windows firewall. The invoice pages show when the licence has the feature `p2plus`. With Entra sign-in the
 app roles Viewer, Operator and Administrator decide on the instance pages as on an Azure instance; without sign-in the
 instance pages are read only (every user of a terminal server shares 127.0.0.1) and changes stay in the dashboard.
 `--settings <file.json>` adds a settings file on top of `appsettings.json`, and `HIVEBDC_DATA_DIR` moves the ledger,
@@ -43,9 +43,15 @@ HIVEBDC_P2PLUS_CONNECTION='Server=...;Database=...;User ID=...;Password=...' \
 
 then open `http://127.0.0.1:5090/invoices/` (old `/p2plus/...` bookmarks go on to the new pages).
 
-- The connection is needed only when a company has the P2Plus connector. It comes from the environment variable `HIVEBDC_P2PLUS_CONNECTION`, or from
-  `HiveBDC:P2Plus:ConnectionString` in `appsettings.json`. The variable wins. Keep the password out of the command
-  line; every connection is opened with `ApplicationIntent=ReadOnly`, and the login only needs `SELECT`.
+- The connection is needed only when a company has the P2Plus connector. Set it up in the console under `/setup/`,
+  step 3 "Where Hive BDC reads", tile "Invoice database (P2Plus)": server, database, SQL login and password, and
+  "Trust the server certificate" (off by default). "Test connection" opens the database read-only, counts the
+  invoices in `RECHNUNG` and warns when the login could write them. Save stores it as connection `p2plus-database` of
+  kind `sqlserver` in `HiveBDC:Connections` (the password protected like every connection secret and never sent
+  back) and names it in `HiveBDC:P2Plus:Connection`; the invoice pages use it at once, without a restart. The
+  connection is always encrypted and opened with `ApplicationIntent=ReadOnly`; the login only needs `SELECT`.
+- Older installs keep working: the environment variable `HIVEBDC_P2PLUS_CONNECTION` wins, then
+  `HiveBDC:P2Plus:ConnectionString`, then the connection saved in the set-up. Keep a password out of the command line.
 - The editor listens on 127.0.0.1 only and answers nothing from another address. Sign-in and roles: below. The Host header must be `127.0.0.1`, `localhost` or `[::1]` with the editor's
   port, so a web page that points its own name at 127.0.0.1 gets 403 "unknown host". A save, delete or recalculation
   that carries an `Origin` other than the editor's own gets 403 "foreign origin"; calls without an `Origin` (curl,
@@ -85,7 +91,13 @@ number; two ranges that can give the same number are refused. Without a range a 
 ## Sign-in and roles
 
 Without `HiveBDC:P2Plus:SignIn` the editor uses the Windows account Hive BDC runs as (local mode). With it, every page and
-call needs an Entra ID sign-in, and the app roles of the token decide:
+call needs an Entra ID sign-in, and the app roles of the token decide. On the console of the Windows service, set it up
+under `/setup/`, step 2 "Sign-in": the tenant ID and the client ID, "Check tenant" asks Entra for the tenant's OpenID
+metadata, and Save writes the section below and turns sign-in on at once. The step lists what IT enters in the app
+registration, with copy buttons. The same form sits on the Service page under "Sign-in", where an Administrator
+changes it later and everyone else reads it. Until sign-in is on, anyone at the machine can save it there (as local mode allows
+every other change); once it is on, only a signed-in Administrator changes it. On Azure, App Service signs people in
+and the step only says so.
 
 ```json
 { "HiveBDC": { "P2Plus": { "SignIn": { "TenantId": "<tenant id>", "ClientId": "<app id>" } } } }
@@ -99,8 +111,21 @@ call needs an Entra ID sign-in, and the app roles of the token decide:
 | `Invoices.EditIssued` | change an issued invoice, with a reason |
 | `Companies.Manage` | change companies, number ranges and letterheads |
 
-- The app registration is a public client (no secret) with the redirect URIs `http://localhost` and
-  `http://127.0.0.1` under "Mobile and desktop applications", and the five app roles above; users or groups get them
+IT gives people one of four business roles; each is a bundle of the permissions above and of the instance roles. The
+permission values keep working on their own, so a registration made before the business roles needs no change.
+
+| Business role | Display name | Includes |
+|---|---|---|
+| `Administrator` | Administrator | everything |
+| `FinanceManager` | Finance manager | `Invoices.Read`, `Invoices.Write`, `Invoices.Issue`, `Invoices.EditIssued` and `Operator` |
+| `FinanceUser` | Finance user | `Invoices.Read` and `Invoices.Write`; drafts only, no issue |
+| `Viewer` | Viewer | read only |
+
+The sign-in step lists the four roles with their values for IT to create in the app registration.
+
+- The app registration is a public client (no secret) with the redirect URIs `http://127.0.0.1/signin` and
+  `http://localhost/signin` under "Mobile and desktop applications" (Entra ignores the port of a loopback address), the
+  five app roles above and, for the console of the Windows service, `Viewer`, `Operator` and `Administrator`; users or groups get them
   under Enterprise applications. The editor signs in with the authorization code flow and PKCE, takes the id_token
   from the token endpoint and checks issuer, audience, tenant, expiry and nonce.
 - The session is an HttpOnly cookie, kept in memory for 8 hours; a restart signs everyone out. "Sign out" in the
@@ -110,7 +135,25 @@ call needs an Entra ID sign-in, and the app roles of the token decide:
   without a list is everyone's, except `Invoices.EditIssued`, which nobody has until someone is named. The account
   is the one Hive BDC runs as, not the person at the browser: under the Windows service every caller gets the
   service account's roles. Use Entra sign-in as soon as more than one person works with the invoices. With Entra
-  sign-in the lists are ignored.
+  sign-in the lists are ignored. A business role works here too (`{ "FinanceUser": [ "DOMAIN\\user" ] }`).
+
+### Console address and certificate
+
+By default the console answers on `http://127.0.0.1:5090` only. To reach it from other machines, the sign-in step and
+the Service page take a console address (`https://host:port`) and a certificate from the machine store
+(LocalMachine\My, with a private key and Server Authentication). "Check address" says whether the certificate covers
+the host name and is still valid. Once an address is saved, the redirect URI IT enters is `{address}/signin` instead
+of the two loopback ones. The service listens on the new address after its next restart.
+
+### Users and roles
+
+An Administrator manages who has which role under SET UP, "Users and roles". With Entra sign-in the page works through
+Microsoft Graph with the Administrator's own delegated token: the first visit asks for consent to
+`User.ReadBasic.All`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All` (the last one needs an admin
+consent in the tenant), and nothing is stored but the token in the session. The page lists the people with a role,
+finds a person in the directory, ticks a role on or off and removes a person. When Entra refuses the change the page
+turns read only and says that IT must assign the role under Enterprise applications. In local mode the page edits
+`HiveBDC:P2Plus:Roles` by Windows account. On Azure the page only says where IT assigns the roles.
 
 ## Languages
 

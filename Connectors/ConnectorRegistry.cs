@@ -34,6 +34,7 @@ public sealed class ConnectorRegistry
         registry.RegisterConnectionKind(ConnectionKinds.AzureStorage, () => new AzureStorageConnectionKind());
         registry.RegisterConnectionKind(ConnectionKinds.Https, () => new HttpsConnectionKind());
         registry.RegisterConnectionKind(ConnectionKinds.ServiceBus, () => new ServiceBusConnectionKind());
+        registry.RegisterConnectionKind(ConnectionKinds.SqlServer, () => new Balsoft.Hive.BDC.P2Plus.SqlServerConnectionKind());
         registry.RegisterInbound("folder", _ => new FolderInboundTarget());
         registry.RegisterInbound("blob", options => new BlobInboundTarget(options, (c, container) => AzureBlobStore.For(c, container)));
         registry.RegisterInbound(ConnectionKinds.ServiceBus,

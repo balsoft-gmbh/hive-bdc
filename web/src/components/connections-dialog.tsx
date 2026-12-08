@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, Cable, FileArchive, HardDrive, MessagesSquare } from "lucide-react";
+import { ArrowLeft, Cable, Database, FileArchive, HardDrive, MessagesSquare } from "lucide-react";
 import { TogglePill } from "./toggle-pill";
 import { BdcDialog, ConfirmStrip, CopyCode, Facts, Field, ICON, RemoveButton, Result, post } from "./outbound-parts";
 import { change, draft, forgetTest, recordTest, useDraft } from "./save-bar";
@@ -18,7 +18,7 @@ export type Editing = { what: "new" } | { what: "connection"; id: string } | { w
 type Answer = { ok: boolean; message: string } | "busy" | null;
 
 const KEPT = "Goes to Key Vault and is never shown again.";
-const KIND_ICONS: Record<string, typeof Cable> = { "azure-storage": HardDrive, servicebus: MessagesSquare, docuware: FileArchive };
+const KIND_ICONS: Record<string, typeof Cable> = { "azure-storage": HardDrive, servicebus: MessagesSquare, docuware: FileArchive, sqlserver: Database };
 
 function SecretInput({ id, stored, value, onChange, disabled }: { id: string; stored: boolean; value: string; onChange: (v: string) => void; disabled?: boolean }) {
   return (
@@ -240,8 +240,9 @@ async function testSaved(c: any): Promise<void> {
 /** Remove at the bottom left: a connection still in use says who uses it, an unused one asks Keep or Remove. */
 function useRemoval(id: string, onClose: () => void) {
   const state = useDraft();
+  const { config } = useConsole();
   const [asking, setAsking] = useState(false);
-  const uses = X.connectionUses(state.body, id);
+  const uses = X.connectionUses(state.body, id, config?.p2plus?.connection);
   const strip = asking ? (
     uses.length ? (
       <Notice kind="warn">Still used by {uses.join(", ")}. Change those first.</Notice>
@@ -323,7 +324,7 @@ function EditConnection({ id, kinds, ro, onClose }: { id: string; kinds: any[]; 
       <Facts
         items={[
           ["Kind", X.connectionKindName(c.kind, kinds)],
-          ["Used by", usedBy(X.connectionUses(state.body, c.id))],
+          ["Used by", usedBy(X.connectionUses(state.body, c.id, config?.p2plus?.connection))],
           ["Last test", lastTest(state.tests[c.id])],
         ]}
       />
@@ -378,7 +379,7 @@ function KeyDialog({ c, ro, onClose }: { c: any; ro: boolean; onClose: () => voi
         items={[
           ["Kind", "Web address key"],
           ["Key", shown ? "New, goes to Key Vault when you save" : stored || c.secret ? "Stored in Key Vault" : "No key yet"],
-          ["Used by", usedBy(X.connectionUses(state.body, c.id))],
+          ["Used by", usedBy(X.connectionUses(state.body, c.id, config?.p2plus?.connection))],
         ]}
       />
       {shown && (

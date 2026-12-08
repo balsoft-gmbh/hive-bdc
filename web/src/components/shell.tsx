@@ -16,6 +16,7 @@ import {
   LoaderCircle,
   LogOut,
   UserCog,
+  UsersRound,
   Menu,
   Moon,
   ServerCog,
@@ -32,12 +33,12 @@ import {
 import { type MessageKey } from "@/i18n";
 import { useSettings, useT } from "./i18n";
 import { chooseStartCompany } from "./p2plus-company";
-import { initials, licenceLine, topRole } from "@/lib/logic";
+import { initials, licenceLine, managesUsers, topRole } from "@/lib/logic";
 import { updateBadge } from "@/lib/updatelogic";
 import { BrandLogo } from "./brand-logo";
 import { featuresOf, isEditorPath, isSetupPath, useConsole, type Features } from "./console-context";
 import { useCrumbLevels } from "./crumbs";
-import { CompanyPicker } from "./p2plus-company";
+import { CompanyAnnouncer, CompanyBadge, CompanyPicker } from "./p2plus-company";
 
 // The CRM shell (balsoft-crm crm-workspace.tsx, as the Hive ERP copies it): sidebar with the brand, the instance card,
 // the navigation and the account control; top bar with breadcrumb, the instance state and the theme switch. The
@@ -45,7 +46,7 @@ import { CompanyPicker } from "./p2plus-company";
 // the invoices (design 2026-12-06-one-console-with-invoices.md); each page shows when its feature is there.
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
-type Page = { href: string; label: MessageKey; sub?: MessageKey; icon: Icon; feature: keyof Features };
+type Page = { href: string; label: MessageKey; sub?: MessageKey; icon: Icon; feature: keyof Features; admin?: boolean };
 
 export const PAGES: { label: MessageKey; pages: Page[] }[] = [
   {
@@ -64,6 +65,7 @@ export const PAGES: { label: MessageKey; pages: Page[] }[] = [
       { href: "/connections/", label: "nav.connections", icon: Cable, feature: "instance" },
       { href: "/invoices/companies/", label: "nav.companies", icon: Building2, feature: "invoices" },
       { href: "/invoices/layout/", label: "nav.layout", icon: LayoutTemplate, feature: "invoices" },
+      { href: "/users/", label: "nav.users", icon: UsersRound, feature: "instance", admin: true },
       { href: "/service/", label: "nav.service", icon: ServerCog, feature: "instance" },
     ],
   },
@@ -167,7 +169,7 @@ function InstanceState() {
   return (
     <span className={`instance-state${running && !paused ? "" : " off"}`} title={licence.text}>
       <span className="dot" aria-hidden="true" />
-      {text}
+      <span className="state-text">{text}</span>
     </span>
   );
 }
@@ -293,7 +295,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // invoices (Azure). On the server itself the host is 127.0.0.1, which names nothing.
   const serverName = /^(127|localhost|\[::1\])$/.test(instance) || instance === "" ? t("nav.thisServer") : instance;
   const holder = status?.license?.customer as string | undefined;
-  const groups = PAGES.map((g) => ({ ...g, pages: g.pages.filter((p) => me && features[p.feature]) })).filter((g) => g.pages.length > 0);
+  const groups = PAGES.map((g) => ({ ...g, pages: g.pages.filter((p) => me && features[p.feature] && (!p.admin || managesUsers(me))) })).filter((g) => g.pages.length > 0);
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">
@@ -350,10 +352,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="main-shell" inert={compact && mobileMenu}>
         <header className="topbar">
-          <button className="icon-button mobile-toggle" aria-label={t("nav.open")} onClick={() => setMobileMenu(true)}>
-            <Menu size={20} />
-          </button>
-          <Breadcrumb page={page} home={home} />
+          <div className="topbar-left">
+            <button className="icon-button mobile-toggle" aria-label={t("nav.open")} onClick={() => setMobileMenu(true)}>
+              <Menu size={20} />
+            </button>
+            <Breadcrumb page={page} home={home} />
+          </div>
+          <div className="topbar-center">
+            {features.invoices && <CompanyBadge />}
+            {features.invoices && <CompanyAnnouncer />}
+          </div>
           <div className="topbar-right">
             {features.instance && <InstanceState />}
             {themeButton}

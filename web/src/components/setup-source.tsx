@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Container, Globe, LoaderCircle, MessagesSquare, ShieldCheck } from "lucide-react";
+import { Container, Database, FolderInput, Globe, LoaderCircle, MessagesSquare, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { andList, cleanPrefix, postBody, roleCommand, setupType, sourceEntries, typeWords, withBlobSource } from "@/lib/logic";
-import { companiesWord, stepHref, typesWord } from "@/app/setup/steps";
+import { andList, cleanPrefix, folderEntries, hasDatabase, hostOf, postBody, roleCommand, setupType, sourceEntries, typeWords, withBlobSource } from "@/lib/logic";
+import { STEP, isDone, companiesWord, stepHref, typesWord } from "@/app/setup/steps";
 import { useConsole } from "./console-context";
 import { Notice } from "./notice";
+import { useT } from "./i18n";
 import { BusSource } from "./setup-source-bus";
+import { DatabaseSource } from "./setup-source-database";
+import { FolderSource } from "./setup-source-folder";
 import { HttpsSource } from "./setup-source-https";
 import { CopyButton, Hint, ICON, Loading, Panel, Result, StepActions, StepFrame, TextField, useConfigSave, type Progress } from "./setup-parts";
 
@@ -47,13 +50,20 @@ function PlanNote({ check, config }: { check: any; config: any }) {
   );
 }
 
-/** Step 2: the three ways F&O hands over. The form of the kind already saved opens first. */
+/** Step 3: where Hive BDC reads: F&O in three ways, the invoice database or a folder. The form of the kind already saved opens first. */
 export function SourceStep({ progress, readOnly }: { progress: Progress; readOnly: boolean }) {
-  const { config } = useConsole();
+  const { config, me } = useConsole();
+  const { t } = useT();
+  const windows = hostOf(me) !== "azure";
   const [identity, setIdentity] = useState<any>(null);
   const [identityError, setIdentityError] = useState("");
-  const saved = sourceEntries(config)[0]?.company.source.kind;
-  const [kind, setKind] = useState<string>(SOURCES.some((s) => s.value === saved) ? saved : "blob");
+  const tiles = [
+    ...SOURCES,
+    { value: "database", title: t("source.database"), text: t("source.databaseText"), icon: Database },
+    ...(windows ? [{ value: "folder", title: t("source.folder"), text: t("source.folderText"), icon: FolderInput }] : []),
+  ];
+  const saved = sourceEntries(config)[0]?.company.source.kind || (hasDatabase(config) ? "database" : folderEntries(config).length ? "folder" : "");
+  const [kind, setKind] = useState<string>(tiles.some((s) => s.value === saved) ? saved : windows ? "database" : "blob");
 
   useEffect(() => {
     api("/setup/identity")
@@ -70,13 +80,13 @@ export function SourceStep({ progress, readOnly }: { progress: Progress; readOnl
   const props: SourceProps = { progress, readOnly, identity, notes };
 
   return (
-    <StepFrame step={2} progress={progress} readOnly={readOnly}>
+    <StepFrame step={STEP.source} progress={progress} readOnly={readOnly}>
       <fieldset className="setup-group">
         <legend>
           <h2 className="setup-group-title">Comes from</h2>
         </legend>
         <div className="setup-tiles setup-choose">
-          {SOURCES.map((s) => (
+          {tiles.map((s) => (
             <label key={s.value} className="setup-tile">
               <input type="radio" name="source" value={s.value} checked={kind === s.value} disabled={readOnly} onChange={() => setKind(s.value)} />
               <span className="setup-tile-icon">
@@ -90,7 +100,17 @@ export function SourceStep({ progress, readOnly }: { progress: Progress; readOnl
           ))}
         </div>
       </fieldset>
-      {kind === "servicebus" ? <BusSource {...props} /> : kind === "https" ? <HttpsSource {...props} /> : <BlobSource {...props} />}
+      {kind === "database" ? (
+        <DatabaseSource progress={progress} readOnly={readOnly} />
+      ) : kind === "folder" ? (
+        <FolderSource progress={progress} readOnly={readOnly} />
+      ) : kind === "servicebus" ? (
+        <BusSource {...props} />
+      ) : kind === "https" ? (
+        <HttpsSource {...props} />
+      ) : (
+        <BlobSource {...props} />
+      )}
     </StepFrame>
   );
 }
@@ -110,7 +130,7 @@ function BlobSource({ progress, readOnly, identity, notes }: SourceProps) {
   const [check, setCheck] = useState<any>(null);
   const [checkLine, setCheckLine] = useState<{ ok: boolean; text: string } | null>(null);
   const [checking, setChecking] = useState(false);
-  const [dirty, setDirty] = useState(!progress.done[1]);
+  const [dirty, setDirty] = useState(!isDone(progress, STEP.source));
   const { save, slot, busy } = useConfigSave();
 
   const edit = (set: (value: any) => void) => (value: any) => {
@@ -152,7 +172,7 @@ function BlobSource({ progress, readOnly, identity, notes }: SourceProps) {
     );
     void save(planned.body, async () => {
       await refresh();
-      router.push(stepHref(3));
+      router.push(stepHref(STEP.companies));
     });
   };
 
@@ -162,7 +182,7 @@ function BlobSource({ progress, readOnly, identity, notes }: SourceProps) {
   let next = null;
   if (!dirty) {
     next = (
-      <Link className="button primary" href={stepHref(3)}>
+      <Link className="button primary" href={stepHref(STEP.companies)}>
         Continue
       </Link>
     );
@@ -256,7 +276,7 @@ function BlobSource({ progress, readOnly, identity, notes }: SourceProps) {
       </Panel>
       {notes}
       {slot}
-      <StepActions back={1} next={next} />
+      <StepActions back={STEP.signIn} next={next} />
     </>
   );
 }

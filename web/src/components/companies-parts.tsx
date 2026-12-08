@@ -15,6 +15,7 @@ export const toForm = (c: Company): CompanyForm => ({
   seller: { ...c.seller },
   layout: c.layout,
   numberPattern: c.numberPattern ?? "",
+  color: c.color ?? "",
   connectors: c.connectors ?? (c.match.length > 0 ? ["p2plus"] : []),
   matchText: c.match.join(", "),
 });
@@ -26,6 +27,7 @@ export const emptyForm = (): CompanyForm => ({
   seller: {},
   layout: "",
   numberPattern: "",
+  color: "",
   connectors: [],
   matchText: "",
 });
@@ -42,13 +44,14 @@ export const editPath = (code: string) => `/invoices/companies/edit/?code=${enco
 
 /** The company list as the service takes it back. */
 export const listBody = (companies: Company[]) =>
-  companies.map(({ code, name, match, seller, layout, numberPattern, connectors }) => ({
+  companies.map(({ code, name, match, seller, layout, numberPattern, color, connectors }) => ({
     code,
     name,
     match,
     seller,
     layout,
     numberPattern,
+    color: color ?? "",
     connectors,
   }));
 

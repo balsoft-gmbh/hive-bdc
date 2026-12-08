@@ -22,7 +22,8 @@ public static class ApiRoles
 
     public static bool Allows(IReadOnlyCollection<string> roles, string needed)
     {
-        bool Has(string role) => roles.Contains(role, StringComparer.OrdinalIgnoreCase);
+        var expanded = Balsoft.Hive.BDC.P2Plus.AppRoles.Expand(roles);
+        bool Has(string role) => expanded.Contains(role, StringComparer.OrdinalIgnoreCase);
         return needed switch
         {
             Viewer => Has(Viewer) || Has(Operator) || Has(Administrator),

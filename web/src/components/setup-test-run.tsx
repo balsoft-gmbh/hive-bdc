@@ -5,11 +5,13 @@ import { useState } from "react";
 import { Dropdown, Option } from "@fluentui/react-components";
 import { LoaderCircle, Play } from "lucide-react";
 import { api, type ApiError } from "@/lib/api";
-import { sourceEntries } from "@/lib/logic";
-import { entryName, sendLine } from "@/app/setup/steps";
+import { folderEntries, hasDatabase, sourceEntries } from "@/lib/logic";
+import { STEP, entryName, sendLine } from "@/app/setup/steps";
 import { useConsole } from "./console-context";
+import { useT } from "./i18n";
 import { Notice } from "./notice";
 import { Facts, Hint, ICON, Panel, StepActions, StepFrame, type Progress } from "./setup-parts";
+import { TestPrint } from "./setup-test-print";
 import { TestRunCard } from "./test-run-card";
 
 type Entry = { type: any; company: any };
@@ -17,7 +19,7 @@ type Entry = { type: any; company: any };
 const nameOf = (entry: Entry) => entryName(entry.type, entry.company.dataAreaId);
 
 /**
- * Step 4: a test run for the Blob sources (the service runs one for Blob only, TestRuns.cs); for Service Bus and a web
+ * Step 6: a test run for the Blob sources (the service runs one for Blob only, TestRuns.cs); for Service Bus and a web
  * address the step names what to send where (design version 3, decision 3, variant A). Start opens the overview.
  */
 export function TestRunStep({ progress, readOnly }: { progress: Progress; readOnly: boolean }) {
@@ -26,6 +28,8 @@ export function TestRunStep({ progress, readOnly }: { progress: Progress; readOn
   const all: Entry[] = sourceEntries(config);
   const entries = all.filter((e) => e.company.source.kind === "blob");
   const others = all.filter((e) => e.company.source.kind !== "blob");
+  const folders = folderEntries(config);
+  const { t } = useT();
   const [choice, setChoice] = useState("0");
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{ entry: Entry; answer: any } | null>(null);
@@ -80,7 +84,7 @@ export function TestRunStep({ progress, readOnly }: { progress: Progress; readOn
   );
 
   return (
-    <StepFrame step={4} progress={progress} readOnly={readOnly}>
+    <StepFrame step={STEP.testRun} progress={progress} readOnly={readOnly}>
       {entries.length > 0 && (
         <Panel id="run-heading" title="Test run" line="Runs the first waiting export through every step, for real. The others wait for Start.">
           <div className="setup-run">
@@ -138,8 +142,14 @@ export function TestRunStep({ progress, readOnly }: { progress: Progress; readOn
           />
         </Panel>
       )}
+      {folders.length > 0 && (
+        <Panel id="folders-heading" title={t("testRun.folderTitle")} line={t("testRun.folderLine")}>
+          <Facts items={folders.map((entry) => ({ label: nameOf(entry), value: <code>{entry.company.input}</code> }))} />
+        </Panel>
+      )}
+      {hasDatabase(config) && <TestPrint readOnly={readOnly} />}
       {startError && <Notice kind="error">{startError}</Notice>}
-      <StepActions back={3} next={next} />
+      <StepActions back={STEP.destinations} next={next} />
     </StepFrame>
   );
 }

@@ -15,6 +15,7 @@ export const SERVICE_TABS = [
   { id: "licence", title: "Licence" },
   { id: "updates", title: "Updates" },
   { id: "log", title: "Technical log" },
+  { id: "signin", title: "Sign-in" },
 ] as const;
 export type ServiceTab = (typeof SERVICE_TABS)[number]["id"];
 
@@ -28,10 +29,10 @@ export function tabHref(tab: ServiceTab) {
 }
 
 /** The CRM tab bar of the Service page; Updates carries the count of offered updates, as the menu does. */
-export function ServiceTabs({ current, count }: { current: ServiceTab; count: number }) {
+export function ServiceTabs({ current, count, signIn }: { current: ServiceTab; count: number; signIn: boolean }) {
   return (
     <nav className="setup-tabs service-tabs" aria-label="Service sections">
-      {SERVICE_TABS.map((t) => (
+      {SERVICE_TABS.filter((t) => signIn || t.id !== "signin").map((t) => (
         <Link
           key={t.id}
           href={tabHref(t.id)}

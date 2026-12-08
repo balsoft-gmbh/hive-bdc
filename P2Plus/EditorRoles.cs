@@ -25,11 +25,13 @@ public static class EditorRoles
     {
         if (signedInRoles is not null)
         {
-            bool Has(string r) => signedInRoles.Contains(r, StringComparer.OrdinalIgnoreCase);
+            var expanded = AppRoles.Expand(signedInRoles);
+            bool Has(string r) => expanded.Contains(r, StringComparer.OrdinalIgnoreCase);
             // Every invoice role reads; Write is needed for the rest of the work on drafts.
             return role == Read ? All.Any(Has) : Has(role);
         }
         if (role == Read) return true;
+        if (local is not null && Bundled(role, user, local)) return true;
         var names = local is not null && local.TryGetValue(role, out var list)
             ? list.Select(n => n.Trim()).Where(n => n.Length > 0).ToList()
             : [];
@@ -38,9 +40,66 @@ public static class EditorRoles
         return who.Length > 0 && names.Any(n => string.Equals(Bare(n), who, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Local mode: the person is listed under a business role whose bundle has the permission.</summary>
+    private static bool Bundled(string role, string? user, IReadOnlyDictionary<string, List<string>> local)
+    {
+        string who = Bare(user ?? "");
+        if (who.Length == 0) return false;
+        return local.Any(kv => AppRoles.IsBusiness(kv.Key)
+            && kv.Value.Any(n => string.Equals(Bare(n.Trim()), who, StringComparison.OrdinalIgnoreCase))
+            && AppRoles.Expand([kv.Key]).Contains(role, StringComparer.OrdinalIgnoreCase));
+    }
+
     private static string Bare(string name)
     {
         int slash = name.LastIndexOf('\\');
         return (slash < 0 ? name : name[(slash + 1)..]).Trim();
+    }
+}
+
+/// <summary>
+/// The four app roles a company assigns (Ertugrul 2026-12-08): each a bundle of the permission values the checks use.
+/// A token with the permission values themselves keeps working.
+/// </summary>
+public static class AppRoles
+{
+    public const string Administrator = "Administrator";
+    public const string FinanceManager = "FinanceManager";
+    public const string FinanceUser = "FinanceUser";
+    public const string Viewer = "Viewer";
+
+    /// <summary>What IT creates in the app registration: value and display name.</summary>
+    public static readonly (string Value, string DisplayName, string Description)[] ForIt =
+    [
+        (Administrator, "Administrator", "Everything: connections, sign-in, companies, letterheads, number ranges, service, users and roles, and all invoice rights."),
+        (FinanceManager, "Finance manager", "Makes, issues and changes issued invoices (with a reason), and retries documents."),
+        (FinanceUser, "Finance user", "Makes and saves drafts and reworks and downloads what exists; does not issue."),
+        (Viewer, "Viewer", "Reads invoices, PDFs, history and status."),
+    ];
+
+    private static readonly Dictionary<string, string[]> Bundles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Administrator] = ["Administrator", "Operator", "Viewer", EditorRoles.Read, EditorRoles.Write, EditorRoles.Issue, EditorRoles.EditIssued, EditorRoles.ManageCompanies],
+        [FinanceManager] = ["Operator", "Viewer", EditorRoles.Read, EditorRoles.Write, EditorRoles.Issue, EditorRoles.EditIssued],
+        [FinanceUser] = ["Viewer", EditorRoles.Read, EditorRoles.Write],
+        [Viewer] = ["Viewer", EditorRoles.Read],
+    };
+
+    public static bool IsBusiness(string role) => Bundles.ContainsKey(role.Trim());
+
+    /// <summary>The roles with every business role's permissions added; other values stay as they are.</summary>
+    public static IReadOnlyList<string> Expand(IEnumerable<string> roles)
+    {
+        var result = new List<string>();
+        void Add(string r)
+        {
+            if (!result.Contains(r, StringComparer.OrdinalIgnoreCase)) result.Add(r);
+        }
+        foreach (var role in roles)
+        {
+            Add(role);
+            if (Bundles.TryGetValue(role.Trim(), out var bundle)) foreach (var p in bundle) Add(p);
+        }
+        return result;
     }
 }
