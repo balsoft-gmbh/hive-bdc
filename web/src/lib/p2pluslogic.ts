@@ -106,6 +106,12 @@ export type ReworkDraft = {
   acceptanceDate: string | null;
   yourOrder: string;
   yourReference: string;
+  /** The buyer's own order number next to the purchase order; printed and sent in the note. */
+  customerOrderNo: string;
+  contractNo: string;
+  tenderNo: string;
+  periodStart: string | null;
+  periodEnd: string | null;
   buyerReference: string;
   buyerEInvoiceAddress: string;
   dueDate: string | null;
@@ -116,6 +122,7 @@ export type ReworkDraft = {
   /** Null until edited: the print then takes P2Plus's contact. */
   onSite: Contact | null;
   contact: Contact | null;
+  customerContact: Contact | null;
   positions: DraftPosition[];
   deductions: DeductionBlock[];
   totals: DraftTotals;
@@ -413,13 +420,18 @@ export function changed(a: ReworkDraft | null, b: ReworkDraft | null) {
   return strip(a) !== strip(b);
 }
 
-/** The contact the print shows: the clerk's edit, else P2Plus's. */
-export function contactOf(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact"): Contact {
-  return draft[which] ?? { name: printed[which]?.name ?? "", phone: printed[which]?.phone ?? "", email: printed[which]?.email ?? "" };
+/** The contacts of the header in the order the editors show them. */
+export const CONTACTS = ["customerContact", "onSite", "contact"] as const;
+export type ContactKey = (typeof CONTACTS)[number];
+
+/** The contact the print shows: the clerk's edit, else P2Plus's. P2Plus has no customer contact. */
+export function contactOf(draft: ReworkDraft, printed: InvoiceView, which: ContactKey): Contact {
+  const source = which === "customerContact" ? null : printed[which];
+  return draft[which] ?? { name: source?.name ?? "", phone: source?.phone ?? "", email: source?.email ?? "" };
 }
 
 /** One contact field changed; the other fields keep what the print showed until then. */
-export function setContact(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact", change: Partial<Contact>): ReworkDraft {
+export function setContact(draft: ReworkDraft, printed: InvoiceView, which: ContactKey, change: Partial<Contact>): ReworkDraft {
   return { ...draft, [which]: { ...contactOf(draft, printed, which), ...change } };
 }
 

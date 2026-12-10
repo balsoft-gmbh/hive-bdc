@@ -6,8 +6,8 @@ import { addPosition, changed, describePosition, editPosition, fileNameOf, order
 
 const draft = (): ReworkDraft => ({
   shape: 1, invoiceNo: 'M-2026-AR-21001', version: 0, title: 'Schlussrechnung', date: '2026-03-10', postingDate: null,
-  acceptanceDate: null, yourOrder: '', yourReference: '', buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
-  initials: '', onSite: null, contact: null,
+  acceptanceDate: null, yourOrder: '', yourReference: '', customerOrderNo: '', contractNo: '', tenderNo: '', periodStart: null, periodEnd: null, buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
+  initials: '', onSite: null, contact: null, customerContact: null,
   positions: [{ position: 1, text: 'Item', quantity: 1, unit: 'Stück', unitPrice: 100, total: 100, vatRate: 19, vat: 19, articleNo: 'A', description: '', source: 'p2plus', included: true, rule: null, edited: false }],
   deductions: [{ invoiceNo: 'M-2025-AR-20001', numberPrinted: '12C20001', kind: 'prepayment', date: null, net: 50, vat: 9.5, gross: 59.5, included: true, payments: [{ date: '2025-12-01', amount: 30 }, { date: null, amount: 29.5 }], unresolved: false }],
   totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
@@ -112,6 +112,8 @@ test('a contact edit starts from what P2Plus printed', () => {
   const printed = { onSite: { name: 'Erika', phone: '0123', email: 'e@x.de' }, contact: { name: 'Office', phone: '', email: '' } } as unknown as InvoiceView;
   const d = draft();
   assert.deepEqual(contactOf(d, printed, 'onSite'), { name: 'Erika', phone: '0123', email: 'e@x.de' });
+  assert.deepEqual(contactOf(d, printed, 'customerContact'), { name: '', phone: '', email: '' });
+  assert.deepEqual(setContact(d, printed, 'customerContact', { name: 'Petra' }).customerContact, { name: 'Petra', phone: '', email: '' });
   const edited = setContact(d, printed, 'onSite', { phone: '0999' });
   assert.deepEqual(edited.onSite, { name: 'Erika', phone: '0999', email: 'e@x.de' });
   assert.equal(edited.contact, null);

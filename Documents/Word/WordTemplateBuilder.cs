@@ -110,11 +110,23 @@ public static class WordTemplateBuilder
             Table(new[] { InfoLabelLeft, InfoValueLeft, InfoLabelRight, InfoValueRight }, new OpenXmlElement?[] {
                 Row(InfoCell("Leitweg-ID / Ihre Referenz:", InfoLabelLeft), ValueCell(Field("BT-10", "BT-10 Käuferreferenz", V("BT-10")), InfoValueLeft),
                     InfoCell("Bestellnummer:", InfoLabelRight), ValueCell(Field("BT-13", "BT-13 Bestellnummer", V("BT-13")), InfoValueRight)),
+                V("BT-12").Length == 0 && V("BT-17").Length == 0 ? null
+                    : Row(InfoCell("Vertragsnummer:", InfoLabelLeft), ValueCell(Field("BT-12", "BT-12 Vertragsnummer", V("BT-12")), InfoValueLeft),
+                        InfoCell("Vergabenummer:", InfoLabelRight), ValueCell(Field("BT-17", "BT-17 Vergabenummer", V("BT-17")), InfoValueRight)),
                 V("BT-25").Length == 0 ? null
                     : Row(InfoCell("Korrektur zu Rechnung:", InfoLabelLeft), ValueCell(Field("BT-25", "BT-25 Vorausgegangene Rechnung", V("BT-25")), InfoValueLeft),
                         InfoCell("vom:", InfoLabelRight), ValueCell(Date("BT-26", "BT-26 Datum der vorausgegangenen Rechnung", V("BT-26")), InfoValueRight)),
                 Row(InfoCell("Leistungszeitraum von:", InfoLabelLeft), ValueCell(Date("BT-73", "BT-73 Leistungszeitraum von", V("BT-73")), InfoValueLeft),
                     InfoCell("bis:", InfoLabelRight), ValueCell(Date("BT-74", "BT-74 Leistungszeitraum bis", V("BT-74")), InfoValueRight)),
+                V("BT-72").Length == 0 ? null
+                    : Row(InfoCell("Liefer- bzw. Abnahmedatum:", InfoLabelLeft), ValueCell(Date("BT-72", "BT-72 Liefer- bzw. Abnahmedatum", V("BT-72")), InfoValueLeft),
+                        InfoCell("", InfoLabelRight), InfoCell("", InfoValueRight)),
+                V("BT-56").Length == 0 && V("BT-57").Length == 0 && V("BT-58").Length == 0 ? null
+                    : Row(InfoCell("Ansprechpartner Kunde:", InfoLabelLeft), ValueCell(Field("BT-56", "BT-56 Ansprechpartner Kunde", V("BT-56")), InfoValueLeft),
+                        InfoCell("Telefon:", InfoLabelRight), ValueCell(Field("BT-57", "BT-57 Telefon Kunde", V("BT-57")), InfoValueRight)),
+                V("BT-58").Length == 0 ? null
+                    : Row(InfoCell("E-Mail Kunde:", InfoLabelLeft), ValueCell(Field("BT-58", "BT-58 E-Mail Kunde", V("BT-58")), InfoValueLeft),
+                        InfoCell("", InfoLabelRight), InfoCell("", InfoValueRight)),
                 Row(InfoCell("E-Rechnungsadresse:", InfoLabelLeft), ValueCell(Field("BT-49", "BT-49 E-Rechnungsadresse Käufer", V("BT-49")), InfoValueLeft),
                     InfoCell("E-Rechnung:", InfoLabelRight), ValueCell(Drop(WordInvoiceReader.FormatTag, "E-Rechnung Format", Formats,
                         V(WordInvoiceReader.FormatTag).Length > 0 ? V(WordInvoiceReader.FormatTag) : "xrechnung"), InfoValueRight)),

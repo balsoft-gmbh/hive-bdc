@@ -56,6 +56,11 @@ const draft = {
   acceptanceDate: null,
   yourOrder: "",
   yourReference: "",
+  customerOrderNo: "",
+  contractNo: "",
+  tenderNo: "",
+  periodStart: null,
+  periodEnd: null,
   buyerReference: "",
   buyerEInvoiceAddress: "",
   dueDate: null,
@@ -64,6 +69,7 @@ const draft = {
   initials: "",
   onSite: null,
   contact: null,
+  customerContact: null,
   positions: [
     {
       position: 1,

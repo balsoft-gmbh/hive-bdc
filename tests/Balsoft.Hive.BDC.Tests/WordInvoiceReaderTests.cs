@@ -41,7 +41,7 @@ public class WordInvoiceReaderTests
         Assert.Equal("Musterbau GmbH", (string?)j["senderName"]);
         Assert.Equal("DE123456789", (string?)j["senderVatId"]);
         Assert.Equal("Erika Muster", (string?)j["BT-41"]);
-        Assert.Equal("2026-03-01", (string?)j["servicePeriodFrom"]);
+        Assert.Equal("2026-03-01", (string?)j["BT-73"]);
         Assert.Equal("Bauvorhaben Kita Sonnenweg\nHaus B", (string?)j["notes"]);
         Assert.Equal(19m, (decimal?)j["vatRate"]);
         var lines = j["lineItems"]!.AsArray();

@@ -178,10 +178,11 @@ The printed header follows the Word invoices P2Plus produced:
 |---|---|
 | Invoice number | AOWERK + AOZIELGRP + AOPRODGRP + last 5 digits for AR invoices, else the type letter + last 4 |
 | Order | `{AOWERK}-{AOZIELGRP}{AOPRODGRP}-{AUFTRAG}` of the order |
-| Your order | IHREBESTELLUNG + " vom " + BESTELLDATUM |
+| Purchase order no. | IHREBESTELLUNG + " vom " + BESTELLDATUM |
+| Your reference | IHRTEXT |
 | Serial numbers | serial numbers of the order with STATUS other than 4, first and last and the count |
-| Acceptance | PROJEKT.AO_ISTABNAHME when it is on or before the invoice date |
-| On site | VERTRETER.NAME "Last, First" as "First Last", phone and mail of its address |
+| Delivery or acceptance date | PROJEKT.AO_ISTABNAHME when it is on or before the invoice date |
+| On-site contact | VERTRETER.NAME "Last, First" as "First Last", phone and mail of its address: the seller's person, not the customer's |
 
 ## The proposed rework
 
@@ -263,6 +264,7 @@ company has a letterhead, a company without one cannot print.
   items only.
 - Fields: ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
   CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
+  CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email,
   SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName. Lists:
   Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
   (VatRate.Rate, .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
@@ -293,6 +295,14 @@ the reasons are listed above the tabs.
   date go into the e-invoice and the PDF prints them as "Korrektur zu Rechnung ... vom ..." (XRechnung BR-DE-26 wants
   this on every 384). When P2Plus does not have that invoice, its number is used without a date. The editor shows it
   as "Corrects" in the header.
+- Purchase order no. (BT-13) is sent without a trailing " vom dd.MM.yyyy"; with only a date there is no BT-13. A
+  letterhead prints the field as typed.
+- Contract no. (BT-12), tender no. (BT-17), service period (BT-73, BT-74) and customer contact (BT-56 to BT-58) are not
+  in P2Plus; the clerk types them. A period that ends before it starts stops the e-invoice.
+- The customer's order no. is a second number next to the purchase order. EN 16931 has no term for it (BT-14 is the
+  seller's own order), so it is a line in the note (BT-22).
+- The delivery or acceptance date is BT-72; without one BT-72 is the invoice date.
+- The seller contact (BT-41 to BT-43) is the contact in the header, as printed; the company's own BT-41 to BT-43 win.
 - Units: Stück H87, none LS (lump sum), others mapped where known, else C62.
 - Buyer name (BT-44): the recipient lines that hold the P2Plus name (FIRMA1 and FIRMA2, so one or two), joined with
   a space; a clerk's edit of those lines wins. FIRMA2 is sometimes a department ("Rechnungsstelle"), which then

@@ -12,6 +12,7 @@ import { api, ApiError } from "@/lib/api";
 import {
   addPosition,
   berlinTime,
+  CONTACTS,
   describePosition,
   editPosition,
   germanDay,
@@ -22,6 +23,7 @@ import {
   pickBuyer,
   removePosition,
   type Contact,
+  type ContactKey,
   type CustomerHit,
   type OwnAnswer,
   type OwnInvoice,
@@ -290,8 +292,8 @@ function OwnEditor() {
   const problemText = (p: Problem) => translateProblem(language, p);
   const draftField = <K extends keyof ReworkDraft>(key: K, value: ReworkDraft[K]) => update({ ...invoice, draft: { ...d, [key]: value } });
   const buyerField = (key: keyof OwnInvoice["buyer"], value: string) => update({ ...invoice, buyer: { ...invoice.buyer, [key]: value } });
-  const contact = (which: "onSite" | "contact") => d[which] ?? EMPTY_CONTACT;
-  const setContactField = (which: "onSite" | "contact", change: Partial<Contact>) => draftField(which, { ...contact(which), ...change });
+  const contact = (which: ContactKey) => d[which] ?? EMPTY_CONTACT;
+  const setContactField = (which: ContactKey, change: Partial<Contact>) => draftField(which, { ...contact(which), ...change });
   const current = answer.versions.at(-1);
   const file = (v: number, format: string) => `/api/invoices/own/file?id=${encodeURIComponent(id)}&v=${v}&format=${format}`;
   const pattern = answer.company?.numberPattern;
@@ -582,6 +584,26 @@ function OwnEditor() {
                 <span>{t("own.yourReference")}</span>
                 <input value={d.yourReference} onChange={(e) => draftField("yourReference", e.target.value)} />
               </label>
+              <label className="field">
+                <span>{t("own.customerOrder")}</span>
+                <input value={d.customerOrderNo ?? ""} onChange={(e) => draftField("customerOrderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.contractNo")}</span>
+                <input value={d.contractNo ?? ""} onChange={(e) => draftField("contractNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.tenderNo")}</span>
+                <input value={d.tenderNo ?? ""} onChange={(e) => draftField("tenderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.periodStart")}</span>
+                <DateField label={t("own.periodStart")} value={d.periodStart ?? null} onCommit={(v) => draftField("periodStart", v)} />
+              </label>
+              <label className="field">
+                <span>{t("own.periodEnd")}</span>
+                <DateField label={t("own.periodEnd")} value={d.periodEnd ?? null} onCommit={(v) => draftField("periodEnd", v)} />
+              </label>
               {invoice.kind === "correction" && (
                 <>
                   <label className="field">
@@ -600,9 +622,9 @@ function OwnEditor() {
               )}
             </div>
             <div className="editor-grid contacts">
-              {(["onSite", "contact"] as const).map((which) => {
+              {CONTACTS.map((which) => {
                 const c = contact(which);
-                const label = which === "onSite" ? t("own.onSite") : t("own.contact");
+                const label = t(`own.${which}`);
                 return (
                   <Fragment key={which}>
                     <label className="field">

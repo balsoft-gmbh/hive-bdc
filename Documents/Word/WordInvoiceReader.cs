@@ -77,7 +77,7 @@ public static class WordInvoiceReader
         ["BT-43"] = "senderEmail",
         ["BT-44"] = "recipientName", ["BT-48"] = "recipientVatId", ["BT-50"] = "recipientStreet",
         ["BT-52"] = "recipientCity", ["BT-53"] = "recipientPostcode", ["BT-55"] = "recipientCountry",
-        ["BT-73"] = "servicePeriodFrom", ["BT-74"] = "servicePeriodTo", ["BT-84"] = "bankIban",
+        ["BT-84"] = "bankIban",
         ["BT-118"] = "vatCategory", ["BT-119"] = "vatRate",
         // printed totals: checked against the lines, recomputed for the XML
         ["BT-106"] = "lineTotalAmount", ["BT-109"] = "netAmount", ["BT-110"] = "taxAmount",

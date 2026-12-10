@@ -405,6 +405,26 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ACopyTakesTheReferencesAndTheCustomerContactButNotTheServicePeriod() // H6
+    {
+        var api = Api();
+        var invoice = await Ready(api);
+        var draft = invoice["draft"]!.AsObject();
+        draft["contractNo"] = "V-1";
+        draft["tenderNo"] = "T-2";
+        draft["customerOrderNo"] = "A-3";
+        draft["periodStart"] = "2026-01-01";
+        draft["periodEnd"] = "2026-03-31";
+        draft["customerContact"] = new JsonObject { ["name"] = "Petra Kunde", ["phone"] = "0789", ["email"] = "p@example.test" };
+        Assert.Equal(200, (await Issue(api, invoice)).Status);
+        var copy = Json(await Call(api, "POST", "/invoices/own", body: new { company = "MB", kind = "invoice", copyId = Id(invoice) }))["invoice"]!["draft"]!;
+        Assert.Equal(["V-1", "T-2", "A-3"], new[] { "contractNo", "tenderNo", "customerOrderNo" }.Select(k => copy[k]!.GetValue<string>()));
+        Assert.Equal("Petra Kunde", copy["customerContact"]!["name"]!.GetValue<string>());
+        Assert.Null(copy["periodStart"]);
+        Assert.Null(copy["periodEnd"]);
+    }
+
+    [Fact]
     public async Task ACorrectionNamesTheInvoiceItCorrects()
     {
         var api = Api();

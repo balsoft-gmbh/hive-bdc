@@ -7,6 +7,7 @@ namespace Balsoft.Hive.BDC.P2Plus;
 /// The values a customer's letterhead is filled with, from the reworked invoice. Field names (all optional in a
 /// layout): ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
 /// CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
+/// CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email,
 /// SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName; lists
 /// Positions (Position.No, Position.Number, Position.Title, Position.Description, Position.Quantity, Position.Unit,
 /// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate, VatRate.Net, VatRate.Vat) and
@@ -43,6 +44,14 @@ public static class InvoiceLayout
         d["OrderNo"] = printed.OrderNo;
         d["YourOrder"] = draft.YourOrder;
         d["YourReference"] = draft.YourReference;
+        d["CustomerOrderNo"] = draft.CustomerOrderNo.Trim();
+        d["ContractNo"] = draft.ContractNo.Trim();
+        d["TenderNo"] = draft.TenderNo.Trim();
+        d["PeriodStart"] = Date(draft.PeriodStart);
+        d["PeriodEnd"] = Date(draft.PeriodEnd);
+        d["CustomerContactName"] = draft.CustomerContact?.Name.Trim() ?? "";
+        d["CustomerContactPhone"] = draft.CustomerContact?.Phone.Trim() ?? "";
+        d["CustomerContactEmail"] = draft.CustomerContact?.Email.Trim() ?? "";
         d["SerialRange"] = printed.SerialRange;
         d["DeliveryDate"] = Date(printed.DeliveryDate);
         d["AcceptanceDate"] = Date(draft.AcceptanceDate);

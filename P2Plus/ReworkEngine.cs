@@ -100,8 +100,23 @@ public sealed class ReworkDraft
     public DateOnly? Date { get; set; }
     public DateOnly? PostingDate { get; set; }
     public DateOnly? AcceptanceDate { get; set; }
+
+    /// <summary>The buyer's order as P2Plus prints it ("PO 7 vom 02.11.2025"); BT-13 is sent without the date.</summary>
     public string YourOrder { get; set; } = "";
     public string YourReference { get; set; } = "";
+
+    /// <summary>The buyer's second order number. EN 16931 has no term for it (BT-14 is the seller's own), so it goes into the note.</summary>
+    public string CustomerOrderNo { get; set; } = "";
+
+    /// <summary>BT-12. Not in P2Plus; typed by the clerk.</summary>
+    public string ContractNo { get; set; } = "";
+
+    /// <summary>BT-17. Not in P2Plus; typed by the clerk.</summary>
+    public string TenderNo { get; set; } = "";
+
+    /// <summary>BT-73 and BT-74, the service period. Not in P2Plus; typed by the clerk.</summary>
+    public DateOnly? PeriodStart { get; set; }
+    public DateOnly? PeriodEnd { get; set; }
 
     /// <summary>BT-10: the buyer's reference, for a public buyer the Leitweg-ID. Not in P2Plus; typed by the clerk.</summary>
     public string BuyerReference { get; set; } = "";
@@ -120,6 +135,9 @@ public sealed class ReworkDraft
     /// <summary>The contacts printed in the header; null on a draft saved before they were editable (the P2Plus ones print).</summary>
     public DraftContact? OnSite { get; set; }
     public DraftContact? Contact { get; set; }
+
+    /// <summary>BT-56 to BT-58: the buyer's contact. Not in P2Plus; typed by the clerk.</summary>
+    public DraftContact? CustomerContact { get; set; }
     public List<DraftPosition> Positions { get; set; } = [];
     public List<DeductionBlock> Deductions { get; set; } = [];
     public DraftTotals Totals { get; set; } = new();

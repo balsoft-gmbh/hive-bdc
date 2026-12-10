@@ -221,6 +221,33 @@ test("an Anzahlung line shows only as its deduction block, not under the positio
   await expect(page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" })).toBeChecked();
 });
 
+test("the references, the service period and the customer contact are sent with the save", async ({ page, request }) => {
+  await mock(request, { "POST /p2plus/recalculate": draft, "PUT /p2plus/draft": { ...draft, version: 1 } });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await expect(page.getByLabel("Purchase order no.")).toHaveValue("PO 7 vom 02.11.2025");
+  await expect(page.getByLabel("Customer contact", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("On-site contact", { exact: true })).toHaveValue(contact.name);
+  await page.getByLabel("Customer's order no.").fill("A-3");
+  await page.getByLabel("Contract no.").fill("V-1");
+  await page.getByLabel("Tender no.").fill("T-2");
+  for (const [label, day] of [["Service period from", "01.01.2026"], ["Service period to", "31.03.2026"]]) {
+    await page.getByRole("textbox", { name: label }).fill(day);
+    await page.getByRole("textbox", { name: label }).blur();
+  }
+  await page.getByLabel("Customer contact", { exact: true }).fill("Petra Kunde");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await calls(request)).filter((c) => c.method === "PUT").length).toBe(1);
+  const put = (await calls(request)).find((c) => c.method === "PUT")!;
+  expect(put.body).toMatchObject({
+    customerOrderNo: "A-3",
+    contractNo: "V-1",
+    tenderNo: "T-2",
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+    customerContact: { name: "Petra Kunde", phone: "", email: "" },
+  });
+});
+
 test("a save another window made first is reported, not overwritten", async ({ page, request }) => {
   await mock(request, {
     "POST /p2plus/recalculate": draft,

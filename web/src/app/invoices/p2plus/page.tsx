@@ -14,6 +14,7 @@ import {
   amount,
   changed,
   addPosition,
+  CONTACTS,
   contactOf,
   describePosition,
   editPosition,
@@ -385,6 +386,26 @@ function Editor() {
                 <input value={draft.yourReference} onChange={(e) => field("yourReference", e.target.value)} />
               </label>
               <label className="field">
+                <span>{t("own.customerOrder")}</span>
+                <input value={draft.customerOrderNo ?? ""} onChange={(e) => field("customerOrderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.contractNo")}</span>
+                <input value={draft.contractNo ?? ""} onChange={(e) => field("contractNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.tenderNo")}</span>
+                <input value={draft.tenderNo ?? ""} onChange={(e) => field("tenderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("own.periodStart")}</span>
+                <DateField label={t("own.periodStart")} value={draft.periodStart ?? null} onCommit={(v) => field("periodStart", v)} />
+              </label>
+              <label className="field">
+                <span>{t("own.periodEnd")}</span>
+                <DateField label={t("own.periodEnd")} value={draft.periodEnd ?? null} onCommit={(v) => field("periodEnd", v)} />
+              </label>
+              <label className="field">
                 <span>{t("own.due")}</span>
                 <DateField label={t("own.due")} value={draft.dueDate} onCommit={(v) => field("dueDate", v)} />
               </label>
@@ -415,9 +436,9 @@ function Editor() {
               )}
             </div>
             <div className="editor-grid contacts">
-              {(["onSite", "contact"] as const).map((which) => {
+              {CONTACTS.map((which) => {
                 const c = contactOf(draft, p, which);
-                const label = which === "onSite" ? t("own.onSite") : t("own.contact");
+                const label = t(`own.${which}`);
                 return (
                   <Fragment key={which}>
                     <label className="field">
