@@ -2,6 +2,14 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.16.1",
+      "date": "2026-12-14",
+      "changes": [
+        "A cash discount that the ERP exports with a negative amount or percent (credit notes) is used as its absolute value: the payment terms text and the #SKONTO# line are written again instead of being skipped.",
+        "An invoice with VAT category O (not subject to VAT) on a line, allowance or charge leaves out the seller and buyer VAT identifiers and the seller tax representative (BR-O-02). The seller is identified by senderLegalRegistrationId (BT-30); without it and without senderId, the VAT identifier is written as seller identifier (BT-29) with a warning."
+      ]
+    },
+    {
       "version": "1.16.0",
       "date": "2026-12-08",
       "changes": [
