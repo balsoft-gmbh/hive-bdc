@@ -88,14 +88,14 @@ register (BT-30) nor the legal information (BT-33, e.g. registered office, regis
 | `reference` | BT-10 / BT-13 | fills buyer reference and purchase order when no own key is sent |
 | `senderId`, `senderGln` | BT-29, BT-29-0 | seller number at the buyer, GLN (13 digits) |
 | `recipientId`, `recipientGln` | BT-46, BT-46-0 | buyer number, GLN |
-| `recipientVatId` | BT-48 | |
+| `recipientVatId` | BT-48 | left out when a line or charge has VAT category `O` (BR-O-02), like `senderVatId` (BT-31) and the tax representative (BG-11); the seller is then identified by `senderLegalRegistrationId` (BT-30) or, without it and without `senderId`, by the VAT id as BT-29 (with a warning) |
 | `vatRate`, `vatCategory` | BT-119, BT-118 | header default for the lines; category UNTDID 5305: `S`, `Z`, `E`, `AE`, `K`, `G`, `O`, `L`, `M` |
 | `vatNote` | BT-120 | VAT exemption reason text; with several exempt categories on one invoice it belongs to the first, the others get their default |
 | `notes` | BT-22 | free invoice note |
 | `legalNotice` | BT-22 | legal information, written as note with subject `REG` |
 | `servicePeriodFrom`, `servicePeriodTo` | BT-134, BT-135 | service period of every line |
 | `paymentTermsText` | BT-20 | payment terms text |
-| `cashDiscountDate`, `cashDiscountPercent`, `cashDiscountAmount`, `cashDiscountDays` | BT-20 | one cash discount (Skonto); several as the list `cashDiscounts` with `date`, `percent`, `amount`, `days` |
+| `cashDiscountDate`, `cashDiscountPercent`, `cashDiscountAmount`, `cashDiscountDays` | BT-20 | one cash discount (Skonto); several as the list `cashDiscounts` with `date`, `percent`, `amount`, `days`; a negative amount or percent (credit note) is used as its absolute value |
 | `bankIban`, `bankSwift`, `bankAccountHolder` | BT-84, 86, 85 | one account; several as `bankAccounts` with the same keys per entry |
 | `zrKennzeichen` | BT-12 | settlement house contract number, padded to 4 digits |
 

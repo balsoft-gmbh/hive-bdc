@@ -145,6 +145,98 @@ public class InvoiceMapperTests
         Assert.Equal(25, Assert.Single(mapped.CashDiscounts).Days);
     }
 
+    [Fact]
+    public void NegativeCashDiscountAmountOnACreditNoteKeepsTheSkonto()
+    {
+        // AX 2012 credit note: 8041.02 net, 1527.79 VAT, 9568.81 gross, all negative; Skonto -287.06 is 3 % of the gross.
+        var warnings = new List<string>();
+        var mapped = InvoiceMapper.Map(Invoice("""
+            , "invoiceTypeCode": "381", "issueDate": "2025-02-18", "dueDate": "2025-03-20",
+              "paymentTermsText": "14 Tage 3%  / 30 Tage netto", "cashDiscountDate": "2025-03-04", "cashDiscountAmount": "-287.06"
+            """, """
+            [ { "description": "A", "quantity": "-157.00", "unit": "kg", "unitPrice": "22.79", "lineChargeAmount": "157.00", "lineNetAmount": "-3735.03" },
+              { "description": "B", "quantity": "-90.00", "unit": "kg", "unitPrice": "22.79", "lineChargeAmount": "90.00", "lineNetAmount": "-2141.10" },
+              { "description": "C", "quantity": "-91.00", "unit": "kg", "unitPrice": "22.79", "lineChargeAmount": "91.00", "lineNetAmount": "-2164.89" } ]
+            """), warnings.Add);
+        Assert.Equal(9568.81m, mapped.CalculateTotals().TaxInclusiveAmount);
+        var discount = Assert.Single(mapped.CashDiscounts);
+        Assert.Equal(3m, discount.Percent);
+        Assert.Equal(14, discount.Days);
+        Assert.Contains("Bei Zahlung bis 04.03.2025 3 % Skonto (287.06 EUR)", mapped.PaymentTerms);
+        Assert.DoesNotContain(warnings, w => w.Contains("cash discount"));
+    }
+
+    [Fact]
+    public void NegativeCashDiscountPercentIsUsedAsItsAbsoluteValue()
+    {
+        var mapped = InvoiceMapper.Map(Invoice(""", "invoiceTypeCode": "381", "cashDiscountDate": "2026-10-01", "cashDiscountPercent": "-2" """));
+        Assert.Equal(2m, Assert.Single(mapped.CashDiscounts).Percent);
+        Assert.Contains("2 % Skonto", mapped.PaymentTerms);
+    }
+
+    // ── Category O (not subject to VAT): BR-O-02/03/04, BR-56, BR-CO-26 ──
+
+    private const string NotSubjectLines = """
+        [ { "description": "Service", "quantity": "1", "unitPrice": "9580.25", "vatCategory": "O", "vatRate": "0" },
+          { "description": "Fee", "quantity": "1", "unitPrice": "670.62", "vatCategory": "O", "vatRate": "0" } ]
+        """;
+
+    [Fact]
+    public void CategoryOLeavesOutEveryVatIdentifierAndUsesTheVatIdAsSellerIdWithoutRegisterNumber()
+    {
+        var warnings = new List<string>();
+        var mapped = InvoiceMapper.Map(Invoice("""
+            , "vatRate": "0", "vatNote": "not taxable - § 3a UStG", "recipientCountry": "MY", "recipientVatId": "MY123456",
+              "senderTaxId": "122/5730/0123", "taxRepresentativeName": "Rep GmbH", "taxRepresentativeVatId": "DE123456788", "taxRepresentativeCountry": "DE"
+            """, NotSubjectLines), warnings.Add);
+        Assert.Null(mapped.Seller.VatIdentifier);
+        Assert.Null(mapped.Buyer.VatIdentifier);
+        Assert.Null(mapped.SellerTaxRepresentative);
+        Assert.Equal("122/5730/0123", mapped.Seller.TaxRegistrationIdentifier);
+        var id = Assert.Single(mapped.Seller.Identifiers);
+        Assert.Equal("DE123456788", id.Value);
+        Assert.Null(id.Scheme);
+        Assert.Contains(warnings, w => w.Contains("senderLegalRegistrationId"));
+        Assert.Contains(warnings, w => w.Contains("tax representative"));
+        var issues = Balsoft.Hive.EInvoice.Validation.InvoiceValidator.Validate(mapped, InvoiceProfile.EN16931).Issues;
+        Assert.DoesNotContain(issues, i => i.RuleId is "BR-O-02" or "BR-CO-26" or "BR-56");
+    }
+
+    [Fact]
+    public void CategoryOWithARegisterNumberIdentifiesTheSellerByIt()
+    {
+        var mapped = InvoiceMapper.Map(Invoice(""", "vatRate": "0", "senderLegalRegistrationId": "HRB 12345" """, NotSubjectLines));
+        Assert.Null(mapped.Seller.VatIdentifier);
+        Assert.Equal("HRB 12345", mapped.Seller.LegalRegistrationIdentifier?.Value);
+        Assert.Empty(mapped.Seller.Identifiers);
+    }
+
+    [Fact]
+    public void CategoryOWithASellerIdAddsNoVatIdAsIdentifier()
+    {
+        var mapped = InvoiceMapper.Map(Invoice(""", "vatRate": "0", "senderId": "99001" """, NotSubjectLines));
+        Assert.Null(mapped.Seller.VatIdentifier);
+        Assert.Equal("99001", Assert.Single(mapped.Seller.Identifiers).Value);
+    }
+
+    [Fact]
+    public void CategoryOOnAHeaderChargeAlsoLeavesOutTheVatIdentifiers()
+    {
+        var mapped = InvoiceMapper.Map(Invoice("""
+            , "vatRate": "0", "chargeTotalAmount": "20.00", "documentChargeVatCategory": "O"
+            """, """[ { "description": "A", "quantity": "1", "unitPrice": "100", "vatCategory": "O" } ]"""));
+        Assert.Null(mapped.Seller.VatIdentifier);
+    }
+
+    [Fact]
+    public void StandardRateKeepsTheVatIdentifiers()
+    {
+        var mapped = InvoiceMapper.Map(Invoice(""", "recipientVatId": "DE123456788" """));
+        Assert.Equal("DE123456788", mapped.Seller.VatIdentifier);
+        Assert.Equal("DE123456788", mapped.Buyer.VatIdentifier);
+        Assert.Empty(mapped.Seller.Identifiers);
+    }
+
     // ── 1.3.4: header charge total (BT-99) and sellerItemId ──
 
     // What the minimal fixture lacks for a clean XRechnung pre-flight (BR-DE-3/4/6/7/8/9/15, PEPPOL R010/R020).

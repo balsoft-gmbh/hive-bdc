@@ -386,6 +386,8 @@ public static partial class InvoiceMapper
         // After the lines and the header charge: a cash discount given as an amount only needs the gross total.
         AddPaymentTerms(inv, data, issueDate, warn);
 
+        ApplyNotSubjectToVat(inv, warn, info);
+
         // ── VAT exemption reasons ───────────────────────────────────────────
         // E, AE, K, G and O need a reason in the breakdown (BT-120). The export's vatNote and vatExemptionReasonCode belong
         // to one category; with several, each further category gets its own default text so no reason lands on the wrong one.
@@ -542,6 +544,32 @@ public static partial class InvoiceMapper
     }
 
     /// <summary>UNTDID 5305 category from the export, else S, or E for a 0 % rate.</summary>
+    /// <summary>
+    /// BR-O-02/03/04: an invoice with a line, allowance or charge in category O carries no seller, buyer or tax
+    /// representative VAT identifier (BT-31, BT-48, BT-63); BR-56 makes the tax representative go with its VAT id.
+    /// BR-CO-26 still needs a seller identifier: the register number (BT-30) when sent, else the VAT id as BT-29.
+    /// </summary>
+    private static void ApplyNotSubjectToVat(Invoice inv, Action<string>? warn, Action<string>? info)
+    {
+        if (!inv.Lines.Any(l => l.VatCategory == VatCategory.NotSubjectToVat)
+            && !inv.AllowancesAndCharges.Any(a => a.VatCategory == VatCategory.NotSubjectToVat)) return;
+
+        string? sellerVat = inv.Seller.VatIdentifier;
+        if (sellerVat is not null || inv.Buyer.VatIdentifier is not null)
+            info?.Invoke("e-invoice VAT category O: seller and buyer VAT identifiers (BT-31, BT-48) left out (BR-O-02)");
+        inv.Seller.VatIdentifier = null;
+        inv.Buyer.VatIdentifier = null;
+        if (inv.SellerTaxRepresentative is not null)
+        {
+            warn?.Invoke("VAT category O: the seller tax representative (BG-11) is left out, it cannot be written without its VAT identifier (BR-O-02, BR-56).");
+            inv.SellerTaxRepresentative = null;
+        }
+
+        if (sellerVat is null || inv.Seller.LegalRegistrationIdentifier is not null || inv.Seller.Identifiers.Count > 0) return;
+        inv.Seller.Identifiers.Add(new SchemedIdentifier(sellerVat, null));
+        warn?.Invoke("VAT category O: the seller VAT identifier is written as seller identifier (BT-29); send the commercial register number as senderLegalRegistrationId (BT-30) instead.");
+    }
+
     private static VatCategory ResolveCategory(string? category, decimal rate, Action<string>? warn)
     {
         string c = (category ?? "").Trim();
@@ -672,25 +700,27 @@ public static partial class InvoiceMapper
         {
             var date = ParseDate(d.Date);
             int? days = d.Days > 0 ? d.Days : date.HasValue ? Math.Max(0, (date.Value.Date - issueDate.Date).Days) : null;
-            if (d.Percent <= 0m && d.Amount <= 0m)
+            // A credit note exports the discount with the document's sign; the e-invoice carries it positive.
+            decimal discountAmount = Math.Abs(d.Amount);
+            decimal percentValue = Math.Abs(d.Percent);
+            if (percentValue == 0m && discountAmount == 0m)
             {
                 warn?.Invoke($"cash discount until {d.Date} has neither a percentage nor an amount; skipped.");
                 continue;
             }
-            decimal percentValue = d.Percent;
-            if (percentValue <= 0m)
+            if (percentValue == 0m)
             {
                 // AX 2009 journals carry the discount amount and date, not the percent: derive it
                 // from the gross total so the text and the #SKONTO# term carry the real rate.
-                decimal gross = inv.CalculateTotals().TaxInclusiveAmount;
-                if (gross > 0m) percentValue = Math.Round(d.Amount / gross * 100m, 2, MidpointRounding.AwayFromZero);
+                decimal gross = Math.Abs(inv.CalculateTotals().TaxInclusiveAmount);
+                if (gross > 0m) percentValue = Math.Round(discountAmount / gross * 100m, 2, MidpointRounding.AwayFromZero);
             }
             if (days is null)
             {
-                warn?.Invoke($"cash discount ({d.Percent} %) has no date and no day count; skipped.");
+                warn?.Invoke($"cash discount ({percentValue} %) has no date and no day count; skipped.");
                 continue;
             }
-            string amount = d.Amount > 0m ? $" ({d.Amount.ToString("0.00", CultureInfo.InvariantCulture)} {inv.Currency})" : "";
+            string amount = discountAmount > 0m ? $" ({discountAmount.ToString("0.00", CultureInfo.InvariantCulture)} {inv.Currency})" : "";
             string percent = percentValue.ToString("0.##", CultureInfo.InvariantCulture);
             lines.Add(date.HasValue
                 ? $"Bei Zahlung bis {date.Value:dd.MM.yyyy} {percent} % Skonto{amount}"
