@@ -166,7 +166,7 @@ public sealed class AxDocument
     public IReadOnlyList<AxCashDiscount> EffectiveCashDiscounts()
     {
         if (CashDiscounts is { Count: > 0 }) return CashDiscounts;
-        bool any = !string.IsNullOrWhiteSpace(CashDiscountDate) || CashDiscountPercent > 0m || CashDiscountAmount > 0m || CashDiscountDays > 0;
+        bool any = !string.IsNullOrWhiteSpace(CashDiscountDate) || CashDiscountPercent != 0m || CashDiscountAmount != 0m || CashDiscountDays > 0;
         return any
             ? new[] { new AxCashDiscount { Date = CashDiscountDate, Percent = CashDiscountPercent, Amount = CashDiscountAmount, Days = CashDiscountDays } }
             : Array.Empty<AxCashDiscount>();
