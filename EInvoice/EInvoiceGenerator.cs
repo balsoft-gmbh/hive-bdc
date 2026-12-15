@@ -21,7 +21,7 @@ namespace Balsoft.Hive.BDC.EInvoice;
 public static class EInvoiceGenerator
 {
     /// <summary>
-    /// The profile of a document's output (Factur-X 1.09 / ZUGFeRD 2.5, section 4): ZUGFeRD is EN 16931, ZUGFeRD together
+    /// The profile of a document's output (Factur-X 1.10 / ZUGFeRD 2.6, section 4): ZUGFeRD is EN 16931, ZUGFeRD together
     /// with XRechnung is the XRECHNUNG level inside the PDF, the XML output (also for an unknown eInvoiceType) is XRechnung 3.0.
     /// </summary>
     public static InvoiceProfile ProfileFor(AxDocument data)

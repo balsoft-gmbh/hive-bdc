@@ -261,7 +261,7 @@ Handlers:
 
 - **EInvoice** — `eInvoiceType = xrechnung` writes `{documentNumber}.xml` (EN 16931 /
   XRechnung 3.0.2, CII syntax); `eInvoiceType = zugferd` writes `{documentNumber}.pdf`
-  (PDF/A-3 carrier with CII XML of ZUGFeRD 2.5.2 / Factur-X 1.09.2 profile EN 16931 embedded as `factur-x.xml`,
+  (PDF/A-3 carrier with CII XML of ZUGFeRD 2.6 / Factur-X 1.10 profile EN 16931 embedded as `factur-x.xml`,
   BT-24 `urn:cen.eu:en16931:2017`, no BT-23, so the receiver checks EN 16931 and not the German BR-DE rules);
   `eInvoiceType = zugferd-xrechnung` (any value with both words) writes the PDF with an XRechnung 3.0 inside
   (`xrechnung.xml`, level XRECHNUNG) for public buyers who accept a PDF;
