@@ -114,14 +114,14 @@ public sealed class ConsoleNetworkTests : IDisposable
         await host.StartAsync(CancellationToken.None);
         int port = await host.Started;
         string? presented = null;
-        using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, c, _, _) => { presented = c?.Thumbprint; return true; } };
+        // /signin answers with a redirect to Microsoft; followed, the callback would see Microsoft's certificate.
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, ServerCertificateCustomValidationCallback = (_, c, _, _) => { presented = c?.Thumbprint; return true; } };
         using var client = new HttpClient(handler);
         var request = new HttpRequestMessage(HttpMethod.Get, $"https://127.0.0.1:{port}/signin");
         request.Headers.Host = $"sdo.example.test:{port}";
         var response = await client.SendAsync(request);
         Assert.NotNull(presented);
-        // macOS hands an in-memory key to TLS as a copy with its own thumbprint; Windows serves the store certificate itself.
-        if (OperatingSystem.IsWindows()) Assert.Equal(_cert.Thumbprint, presented);
+        Assert.Equal(_cert.Thumbprint, presented);
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);
         Assert.StartsWith("https://login.microsoftonline.com/", response.Headers.Location!.ToString());
         await host.StopAsync(CancellationToken.None);
