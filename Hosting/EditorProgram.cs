@@ -82,9 +82,17 @@ public static class EditorProgram
             problem("Entra sign-in is set: the Roles lists in the settings are ignored; the app roles of the token decide.");
         if (!licensed())
             problem("The licence does not include feature p2plus; the invoice pages open but refuse every invoice.");
-        var api = new EditorApi(new P2PlusReader(p2plus), new DraftStore(draftsPath), licensed, p2plus,
-            settingsFile is null ? null : new CompanyStore(settingsFile));
-        return (api, signIn);
+        try
+        {
+            var api = new EditorApi(new P2PlusReader(p2plus), new DraftStore(draftsPath), licensed, p2plus,
+                settingsFile is null ? null : new CompanyStore(settingsFile));
+            return (api, signIn);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            problem($"The invoice database {draftsPath} could not be opened or updated, so the invoice pages are off; the file is unchanged: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>The database saved in the wizard, read from the current settings at each use.</summary>

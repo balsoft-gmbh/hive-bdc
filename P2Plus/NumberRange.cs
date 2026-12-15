@@ -37,37 +37,17 @@ public static class NumberRange
     public static long Last(string pattern)
         => Parse(pattern, out _)?.OfType<Counter>().FirstOrDefault() is { } c ? (long)Math.Pow(10, c.Width) - 1 : 0;
 
-    /// <summary>
-    /// True when the two patterns can give the same number. Every part has a fixed width, so they overlap exactly when
-    /// they are equally long and agree at each place: a digit part matches any digit, a letter only the same letter.
-    /// </summary>
-    public static bool Overlaps(string a, string b)
+    /// <summary>The counter inside a number that fits the pattern on that date ("B2611/10" is 10); null when it does not fit.</summary>
+    public static long? CounterOf(string pattern, DateOnly date, string number)
     {
-        var x = Shape(a);
-        var y = Shape(b);
-        if (x is null || y is null || x.Count != y.Count) return false;
-        for (int i = 0; i < x.Count; i++)
-        {
-            char p = x[i], q = y[i];
-            bool fits = p == '\0' ? q == '\0' || char.IsAsciiDigit(q) : q == '\0' ? char.IsAsciiDigit(p) : p == q;
-            if (!fits) return false;
-        }
-        return true;
-    }
-
-    private static List<char>? Shape(string pattern)
-    {
-        var tokens = Parse(pattern, out _);
-        if (tokens is null) return null;
-        var shape = new List<char>();
-        foreach (var t in tokens)
-            switch (t)
-            {
-                case Literal l: shape.Add(char.ToUpperInvariant(l.Value)); break;
-                case DatePart d: shape.AddRange(Enumerable.Repeat('\0', d.Format.Length)); break;
-                case Counter c: shape.AddRange(Enumerable.Repeat('\0', c.Width)); break;
-            }
-        return shape;
+        if (pattern.Trim().Length == 0 || Problem(pattern) is not null) return null;
+        var around = Period(pattern, date).Split("{n}");
+        string text = number.Trim();
+        if (text.Length <= around[0].Length + around[1].Length || !text.StartsWith(around[0], StringComparison.OrdinalIgnoreCase)
+            || !text.EndsWith(around[1], StringComparison.OrdinalIgnoreCase)) return null;
+        string digits = text[around[0].Length..^around[1].Length];
+        return digits.All(char.IsAsciiDigit) && long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long counter)
+               && counter <= Last(pattern) && string.Equals(Format(pattern, date, counter), text, StringComparison.OrdinalIgnoreCase) ? counter : null;
     }
 
     private static string Build(string pattern, DateOnly date, long? counter)

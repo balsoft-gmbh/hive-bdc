@@ -10,6 +10,11 @@ public sealed record IssuedFiles(byte[] Pdf, byte[]? Zugferd, byte[]? XRechnung,
 public sealed record IssuedVersion(int Issue, string At, string By, string Reason, string Number, bool Zugferd,
     [property: System.Text.Json.Serialization.JsonPropertyName("xrechnung")] bool XRechnung, string Notes);
 
+/// <summary>An invoice of the file the company already has; <paramref name="Different"/> when the file now says something else.</summary>
+public sealed record ImportExisting(OwnInvoice Invoice, bool Different);
+
+public sealed record ImportSaved(List<OwnInvoice> Created, List<ImportExisting> Existing);
+
 public enum OwnOutcome { Done, Missing, Conflict, Issued, NotIssued, RangeFull, Taken }
 
 /// <summary>
@@ -29,11 +34,12 @@ public sealed class OwnInvoiceStore
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dbPath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false, DefaultTimeout = 60 }.ToString();
         using var conn = Open();
+        NumbersPerCompany(conn);
         Execute(conn, """
             CREATE TABLE IF NOT EXISTS own_invoices (
                 id TEXT NOT NULL PRIMARY KEY,
                 company TEXT NOT NULL COLLATE NOCASE,
-                number TEXT NULL COLLATE NOCASE UNIQUE,
+                number TEXT NULL COLLATE NOCASE,
                 status TEXT NOT NULL,
                 version INTEGER NOT NULL,
                 body TEXT NOT NULL,
@@ -56,12 +62,68 @@ public sealed class OwnInvoiceStore
                 period TEXT NOT NULL,
                 last INTEGER NOT NULL,
                 PRIMARY KEY (company, period));
+            CREATE UNIQUE INDEX IF NOT EXISTS own_invoices_company_number ON own_invoices (company, number);
+            CREATE TABLE IF NOT EXISTS import_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company TEXT NOT NULL COLLATE NOCASE,
+                profile TEXT NOT NULL,
+                name TEXT NOT NULL,
+                content BLOB NOT NULL,
+                at TEXT NOT NULL,
+                by TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS buyer_vat_ids (
+                company TEXT NOT NULL COLLATE NOCASE,
+                customer_no TEXT NOT NULL COLLATE NOCASE,
+                vat_id TEXT NOT NULL,
+                PRIMARY KEY (company, customer_no));
             """);
+    }
+
+    /// <summary>
+    /// Up to 1.16 a number was unique in the whole installation; two companies can use the same one. SQLite cannot drop a
+    /// column constraint, so the table is copied, in one transaction: on any error the old table stays as it was.
+    /// </summary>
+    private static void NumbersPerCompany(SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+        using (var read = conn.CreateCommand())
+        {
+            read.Transaction = tx;
+            read.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'own_invoices'";
+            if (read.ExecuteScalar() is not string sql || !sql.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase)) return;
+        }
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            CREATE TABLE own_invoices_next (
+                id TEXT NOT NULL PRIMARY KEY,
+                company TEXT NOT NULL COLLATE NOCASE,
+                number TEXT NULL COLLATE NOCASE,
+                status TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                saved_at TEXT NOT NULL);
+            INSERT INTO own_invoices_next (id, company, number, status, version, body, saved_at)
+                SELECT id, company, number, status, version, body, saved_at FROM own_invoices;
+            DROP TABLE own_invoices;
+            ALTER TABLE own_invoices_next RENAME TO own_invoices;
+            """;
+        cmd.ExecuteNonQuery();
+        tx.Commit();
     }
 
     private string Now() => _clock.GetUtcNow().ToString("O");
 
     public OwnInvoice Create(OwnInvoice invoice, string user)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        Insert(conn, tx, invoice, user);
+        tx.Commit();
+        return invoice;
+    }
+
+    private void Insert(SqliteConnection conn, SqliteTransaction tx, OwnInvoice invoice, string user)
     {
         invoice.Id = "NEW-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
         invoice.Status = OwnInvoice.Drafted;
@@ -72,8 +134,8 @@ public sealed class OwnInvoiceStore
         invoice.CreatedBy = user;
         invoice.CreatedAt = Now();
         invoice.Draft.InvoiceNo = invoice.Id;
-        using var conn = Open();
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "INSERT INTO own_invoices (id, company, number, status, version, body, saved_at) VALUES ($id, $company, NULL, $status, 1, $body, $at)";
         cmd.Parameters.AddWithValue("$id", invoice.Id);
         cmd.Parameters.AddWithValue("$company", invoice.Company);
@@ -81,7 +143,105 @@ public sealed class OwnInvoiceStore
         cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(invoice, DraftStore.Json));
         cmd.Parameters.AddWithValue("$at", invoice.CreatedAt);
         cmd.ExecuteNonQuery();
-        return invoice;
+    }
+
+    /// <summary>
+    /// Saves the invoices of one Excel file and the file itself, all or nothing. A number the company already has is not
+    /// made again: its draft is replaced only when <paramref name="replace"/> names it, an issued invoice never.
+    /// </summary>
+    public ImportSaved Import(string company, string profile, string fileName, byte[] file, IReadOnlyList<OwnInvoice> invoices,
+        IReadOnlySet<string> replace, string user)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var known = OfCompany(conn, tx, company);
+        var created = new List<OwnInvoice>();
+        var existing = new List<ImportExisting>();
+        long fileId = 0;
+        foreach (var invoice in invoices)
+        {
+            var stored = known.FirstOrDefault(k => string.Equals(k.IsIssued ? k.Number : k.AssignedNumber, invoice.AssignedNumber, StringComparison.OrdinalIgnoreCase));
+            if (stored is not null && (stored.IsIssued || !replace.Contains(invoice.AssignedNumber)))
+            {
+                existing.Add(new ImportExisting(stored, Differs(stored, invoice)));
+                continue;
+            }
+            if (fileId == 0) fileId = KeepFile(conn, tx, company, profile, fileName, file, user);
+            invoice.Import!.FileId = fileId;
+            invoice.Import.FileName = fileName;
+            if (stored is null) Insert(conn, tx, invoice, user);
+            else
+            {
+                var origin = invoice.Import;
+                Keep(invoice, stored);
+                invoice.Import = origin;
+                invoice.Version = stored.Version + 1;
+                Write(conn, tx, invoice, number: null);
+            }
+            created.Add(invoice);
+        }
+        tx.Commit();
+        return new ImportSaved(created, existing);
+    }
+
+    private static bool Differs(OwnInvoice a, OwnInvoice b)
+        => a.Draft.Totals.RemainingNet != b.Draft.Totals.RemainingNet || a.Draft.Totals.RemainingGross != b.Draft.Totals.RemainingGross
+           || a.Draft.Date != b.Draft.Date || a.CustomerNo != b.CustomerNo || a.Buyer.Name != b.Buyer.Name || a.Buyer.Street != b.Buyer.Street
+           || a.Buyer.Postcode != b.Buyer.Postcode || a.Buyer.City != b.Buyer.City
+           || !a.Draft.Positions.Select(p => p.Text).SequenceEqual(b.Draft.Positions.Select(p => p.Text));
+
+    private static List<OwnInvoice> OfCompany(SqliteConnection conn, SqliteTransaction tx, string company)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT body, version FROM own_invoices WHERE company = $company";
+        cmd.Parameters.AddWithValue("$company", company);
+        using var reader = cmd.ExecuteReader();
+        var list = new List<OwnInvoice>();
+        while (reader.Read())
+            if (Parse(reader.GetString(0), reader.GetInt64(1)) is { } invoice) list.Add(invoice);
+        return list;
+    }
+
+    private long KeepFile(SqliteConnection conn, SqliteTransaction tx, string company, string profile, string name, byte[] content, string user)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO import_files (company, profile, name, content, at, by) VALUES ($company, $profile, $name, $content, $at, $by) RETURNING id";
+        cmd.Parameters.AddWithValue("$company", company);
+        cmd.Parameters.AddWithValue("$profile", profile);
+        cmd.Parameters.AddWithValue("$name", name);
+        cmd.Parameters.AddWithValue("$content", content);
+        cmd.Parameters.AddWithValue("$at", Now());
+        cmd.Parameters.AddWithValue("$by", user);
+        return (long)cmd.ExecuteScalar()!;
+    }
+
+    /// <summary>The VAT ID a clerk entered earlier for this customer of the company; "" when none is kept.</summary>
+    public string BuyerVatId(string company, string customerNo)
+    {
+        if (customerNo.Trim().Length == 0) return "";
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT vat_id FROM buyer_vat_ids WHERE company = $company AND customer_no = $customer";
+        cmd.Parameters.AddWithValue("$company", company);
+        cmd.Parameters.AddWithValue("$customer", customerNo.Trim());
+        return cmd.ExecuteScalar() as string ?? "";
+    }
+
+    private static void KeepBuyerVatId(SqliteConnection conn, SqliteTransaction tx, OwnInvoice invoice)
+    {
+        if (invoice.CustomerNo.Trim().Length == 0 || invoice.Draft.BuyerVatId.Trim().Length == 0) return;
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO buyer_vat_ids (company, customer_no, vat_id) VALUES ($company, $customer, $vat)
+            ON CONFLICT(company, customer_no) DO UPDATE SET vat_id = $vat
+            """;
+        cmd.Parameters.AddWithValue("$company", invoice.Company);
+        cmd.Parameters.AddWithValue("$customer", invoice.CustomerNo.Trim());
+        cmd.Parameters.AddWithValue("$vat", invoice.Draft.BuyerVatId.Trim());
+        cmd.ExecuteNonQuery();
     }
 
     public OwnInvoice? Load(string id)
@@ -114,6 +274,7 @@ public sealed class OwnInvoiceStore
         Keep(invoice, stored);
         invoice.Version = stored.Version + 1;
         Write(conn, tx, invoice, number: null);
+        KeepBuyerVatId(conn, tx, invoice);
         tx.Commit();
         return (OwnOutcome.Done, invoice.Version);
     }
@@ -136,7 +297,8 @@ public sealed class OwnInvoiceStore
     }
 
     /// <summary>
-    /// Starts an issue: takes the write lock, checks the version and takes the next number of the period. Nothing is kept
+    /// Starts an issue: takes the write lock, checks the version and takes the invoice's assigned number or else the next
+    /// number of the period that no other invoice of the company has or is assigned. Nothing is kept
     /// until <see cref="IssueTicket.Complete"/>; disposing the ticket without it gives the number back.
     /// </summary>
     public (OwnOutcome Outcome, IssueTicket? Ticket, long Version) BeginIssue(string id, long expectedVersion, string companyCode, string pattern, DateOnly date)
@@ -150,6 +312,18 @@ public sealed class OwnInvoiceStore
             if (stored is null) return Fail(OwnOutcome.Missing, 0);
             if (stored.IsIssued) return Fail(OwnOutcome.Issued, stored.Version);
             if (stored.Version != expectedVersion) return Fail(OwnOutcome.Conflict, stored.Version);
+            var taken = OfCompany(conn, tx, companyCode).Where(o => !string.Equals(o.Id, stored.Id, StringComparison.Ordinal))
+                .Select(o => o.IsIssued ? o.Number : o.AssignedNumber).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string assigned = stored.AssignedNumber.Trim();
+            if (assigned.Length > 0 && taken.Contains(assigned)) return Fail(OwnOutcome.Taken, stored.Version);
+            long? counter = assigned.Length > 0 ? NumberRange.CounterOf(pattern, date, assigned) : null;
+            if (assigned.Length > 0 && counter is null)
+            {
+                var outside = new IssueTicket(this, conn, tx, stored, assigned);
+                conn = null!;
+                tx = null;
+                return (OwnOutcome.Done, outside, stored.Version);
+            }
             string period = NumberRange.Period(pattern, date);
             long last;
             using (var read = conn.CreateCommand())
@@ -160,15 +334,15 @@ public sealed class OwnInvoiceStore
                 read.Parameters.AddWithValue("$period", period);
                 last = read.ExecuteScalar() is long l ? l : 0;
             }
-            long next = last + 1;
-            if (next > NumberRange.Last(pattern)) return Fail(OwnOutcome.RangeFull, stored.Version);
-            string number = NumberRange.Format(pattern, date, next);
-            using (var taken = conn.CreateCommand())
+            string number = assigned;
+            long next = Math.Max(last, counter ?? 0);
+            if (assigned.Length == 0)
             {
-                taken.Transaction = tx;
-                taken.CommandText = "SELECT COUNT(*) FROM own_invoices WHERE number = $number";
-                taken.Parameters.AddWithValue("$number", number);
-                if ((long)taken.ExecuteScalar()! > 0) return Fail(OwnOutcome.Taken, stored.Version);
+                do
+                {
+                    if (++next > NumberRange.Last(pattern)) return Fail(OwnOutcome.RangeFull, stored.Version);
+                    number = NumberRange.Format(pattern, date, next);
+                } while (taken.Contains(number));
             }
             using (var write = conn.CreateCommand())
             {
@@ -270,6 +444,7 @@ public sealed class OwnInvoiceStore
         issued.Version = stored.Version + 1;
         Write(conn, tx, issued, number);
         AddVersion(conn, tx, issued, files, at, user, "");
+        KeepBuyerVatId(conn, tx, issued);
         tx.Commit();
     }
 
@@ -286,6 +461,8 @@ public sealed class OwnInvoiceStore
         invoice.IssuedBy = stored.IssuedBy;
         invoice.IssuedAt = stored.IssuedAt;
         invoice.Changes = stored.Changes;
+        invoice.AssignedNumber = stored.AssignedNumber;
+        invoice.Import = stored.Import;
         invoice.Shape = OwnInvoice.CurrentShape;
         invoice.Draft.InvoiceNo = stored.Id;
     }

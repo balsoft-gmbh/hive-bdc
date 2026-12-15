@@ -99,7 +99,8 @@ public static class WordTemplateBuilder
                         Para(Field("BT-44", "BT-44 Käufer Name", V("BT-44"))),
                         Para(Field("BT-50", "BT-50 Käufer Straße", V("BT-50"))),
                         Para(Field("BT-53", "BT-53 Käufer PLZ", V("BT-53")), Plain(" "), Field("BT-52", "BT-52 Käufer Ort", V("BT-52"))),
-                        Para(Field("BT-55", "BT-55 Käufer Land", V("BT-55").Length > 0 ? V("BT-55") : "DE"))),
+                        Para(Field("BT-55", "BT-55 Käufer Land", V("BT-55").Length > 0 ? V("BT-55") : "DE")),
+                        V("BT-48").Length == 0 ? null : Para(Small("USt-IdNr.: "), Field("BT-48", "BT-48 Käufer USt-IdNr.", V("BT-48"), size: 14))),
                     Cell(ContactColumn,
                         Info("Datum:", Date("BT-2", "BT-2 Rechnungsdatum", V("BT-2"))),
                         Info("Projekt:", Field("BT-11", "BT-11 Projektnummer", V("BT-11"))),
@@ -126,7 +127,11 @@ public static class WordTemplateBuilder
             Para(),
             Totals(V),
             Para(),
-            Para(Label("Zahlbar bis "), Date("BT-9", "BT-9 Fälligkeitsdatum", V("BT-9")), Plain(" ohne Abzug.")),
+            V("BT-120").Length == 0 ? null : Para(Field("BT-120", "BT-120 Grund der Steuerbefreiung", V("BT-120"))),
+            V("BT-20").Length == 0
+                ? Para(Label("Zahlbar bis "), Date("BT-9", "BT-9 Fälligkeitsdatum", V("BT-9")), Plain(" ohne Abzug."))
+                : Para(Label("Zahlungsbedingung: "), Field("BT-20", "BT-20 Zahlungsbedingung", V("BT-20")), Plain(", fällig am "),
+                    Date("BT-9", "BT-9 Fälligkeitsdatum", V("BT-9"))),
             new SectionProperties(
                 new HeaderReference { Type = HeaderFooterValues.Default, Id = headerId },
                 new FooterReference { Type = HeaderFooterValues.Default, Id = footerId },
@@ -175,7 +180,8 @@ public static class WordTemplateBuilder
                 ValueCell(Field("BT-126", "BT-126 Position", L("BT-126").Length > 0 || content.Lines.Count == 0 ? L("BT-126") : n.ToString())),
                 new TableCell(Width(w[1]),
                     Para(Field("BT-153", "BT-153 Bezeichnung", L("BT-153"), bold: true)),
-                    BlockField("BT-154", "BT-154 Beschreibung", L("BT-154"))),
+                    BlockField("BT-154", "BT-154 Beschreibung", L("BT-154")),
+                    L("BT-151").Length == 0 ? null : Para(Small("USt-Kategorie: "), Field("BT-151", "BT-151 USt-Kategorie", L("BT-151"), size: 14))),
                 ValueCell(Field("BT-129", "BT-129 Menge", L("BT-129")), w[2], right: true),
                 ValueCell(Drop("BT-130", "BT-130 Einheit", Units, L("BT-130")), w[3]),
                 ValueCell(Field("BT-146", "BT-146 Einzelpreis", L("BT-146")), w[4], right: true),

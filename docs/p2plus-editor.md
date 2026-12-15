@@ -80,13 +80,55 @@ issued invoice starts a correction that names it (BT-25, BT-26).
   `Invoices.EditIssued` can change it with a reason; that keeps a new version with its own files, and the list of
   versions shows who changed what and why.
 
+### Invoices from an Excel file
+
+A company that keeps its monthly invoices in Excel gets an import (`Imports` of the company in the settings file; the
+Companies page keeps it but does not edit it). Its invoice list then takes an .xlsx, dropped or chosen: every row
+becomes a draft with the number, buyer, date and amount of the row, as in a Word mail merge.
+
+```json
+"Imports": [ {
+  "Name": "Monthly charge", "FileName": "*Charge*", "Sheet": "Sheet1", "Title": "Rechnung", "Text": "Umlage {Month}",
+  "Initials": "mus", "DueDays": 14, "PaymentTerms": "14 Tage netto", "MonthIsPeriod": true,
+  "Layout": "layout/charge.docx",
+  "Contact": { "Name": "Eva Muster", "Phone": "+49 1234 5678", "Email": "eva@example.test" },
+  "Columns": { "Buyer": "Firma", "Street": "Adresse", "Postcode": "PLZ", "City": "Ort", "CustomerNo": "KundenNr",
+    "NumberStart": "Beleg-Nr.", "Number": "laufende BelegNr", "Date": "Datum", "Month": "Monat", "VatRate": "Prozent",
+    "Net": "Netto", "Vat": "Steuer", "VatNote": "Text 1", "BuyerVatNote": "Ihre USt-IdNr.", "SellerVatNote": "Unsere USt-IdNr." } } ]
+```
+
+- `Columns` names the heading of each value; `NumberStart`, `Month`, `Vat` and the three notes are optional. A named
+  heading that the file lacks refuses the file. `Sheet` empty is the first sheet, `Layout` empty the company's.
+- The import is found by file name and headings. When several or none fit, the page asks.
+- Only stored values are read, no formula is run. The file may hold 5,000 rows and 100 MB unpacked.
+- Refused as a whole: a file that is no .xlsx or has a password, and one whose rows name another company's VAT ID.
+- A row without an amount is skipped. A row with an Excel error, an unreadable amount, date or VAT rate, a negative
+  amount, an amount without a number, or a number that is twice in the file is listed as an error; the other rows
+  become drafts. Rows with neither a customer number nor a street are helper rows and are ignored.
+- VAT is calculated from the net amount and the rate; a different VAT in the file is a warning on the draft.
+- At 0 %, the note "Steuerschuldnerschaft des Leistungsempfängers" makes it reverse charge (BT-151 AE). Any other 0 %
+  row needs its reason chosen before the issue. Reverse charge needs the buyer's VAT ID (BT-48); one typed by a clerk is
+  kept per company and customer number and fills the next import.
+- Reverse charge prints its note and both VAT IDs also when the row has no such text. The note is the exemption reason
+  in the XML (BT-120). A printed line that names another VAT ID than BT-48 stops the issue.
+- `PaymentTerms` is printed by `{{PaymentTerms}}` and written as BT-20. With `MonthIsPeriod` the row's month is the
+  service period of the line (BT-134, BT-135); a month that cannot be read is a warning.
+- The same file again changes nothing. A draft whose row changed is replaced only on request, an issued invoice never.
+- "Issue all" issues the drafts one after the other; a refused one stays a draft with its reason.
+- The drafts and the file itself (table `import_files`) are saved together or not at all.
+
 ### Number range
 
 Each company has a `NumberPattern`: `{yyyy}` or `{yy}`, optionally `{MM}`, and one counter `{n}` to `{nnnnnnnnn}`
 (its width), around letters, digits and `- / . _`. Example: `B{yy}{MM}/{nn}` gives B2612/01, B2612/02, and starts
 again at 01 in January 2027. The period is the invoice date. Numbers are gapless per company and period: they are
 taken inside the issue's transaction, so a failed issue gives its number back. The Companies page shows the next
-number; two ranges that can give the same number are refused. Without a range a company cannot issue.
+number. A number is unique inside its company; two companies can use the same one. Without a range a company can issue
+only invoices that have their number from an Excel file. Such a number moves the counter up when it fits the range, and
+a draft that holds one keeps it from being given to another invoice.
+
+A database from version 1.16 or older, where a number was unique for all companies, is converted at the first start.
+When that fails the old table stays and the invoice pages are off, with the reason in the log.
 
 ## Sign-in and roles
 
@@ -263,9 +305,9 @@ company has a letterhead, a company without one cannot print.
   items only.
 - Fields: ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
   CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
-  SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName. Lists:
+  SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName, PaymentTerms, VatNote, BuyerVatNote, SellerVatNote. Lists:
   Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
-  (VatRate.Rate, .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
+  (VatRate.Rate "19,0", .RateExact "19,00", .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
   .Vat, .Gross). Amounts and dates print the German way.
 - A field the editor does not know prints empty and shows as a warning above the PDF; a block without its end, an
   element the renderer cannot draw (floating shapes, text boxes), a missing file or a missing invoice number, date or
@@ -341,6 +383,7 @@ SQL the way the list builds it, so the database filters before the row limit.
 | `GET /invoices/layout/file?company=` | Read | the letterhead .docx; `PUT` (Companies.Manage) with a .docx replaces it |
 | `GET /invoices/preview?id=` | Read | a kept preview PDF |
 | `POST /invoices/own` | Write | a new invoice: `{ company, kind, copyNo, copyId, correctsNo, correctsId }` |
+| `POST /invoices/import?company=&name=&profile=&replace=` | Write | the .xlsx as the body: `{ profile, created, existing, skipped, errors }`, or `{ choose }` with the imports to pick from; `replace` lists the numbers of drafts to overwrite |
 | `GET /invoices/own?id=` | Read | the invoice and its issued versions; `PUT` (Write) saves the draft, `DELETE` (Write) drops it |
 | `POST /invoices/own/recalculate`, `/invoices/own/preview?id=` | Read | totals or the PDF of the invoice in the body, nothing saved |
 | `POST /invoices/own/issue?id=` | Issue | saves and issues; 400 or 422 with `messages` (code, text, args) when a check fails |

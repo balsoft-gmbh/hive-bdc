@@ -7,9 +7,10 @@ namespace Balsoft.Hive.BDC.P2Plus;
 /// The values a customer's letterhead is filled with, from the reworked invoice. Field names (all optional in a
 /// layout): ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
 /// CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
-/// SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName; lists
+/// SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName, PaymentTerms,
+/// VatNote, BuyerVatNote, SellerVatNote; lists
 /// Positions (Position.No, Position.Number, Position.Title, Position.Description, Position.Quantity, Position.Unit,
-/// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate, VatRate.Net, VatRate.Vat) and
+/// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.Net, VatRate.Vat) and
 /// Deductions (Deduction.Ordinal, Deduction.Kind, Deduction.Number, Deduction.Date, Deduction.PaymentDate,
 /// Deduction.Net, Deduction.VatRate, Deduction.Vat, Deduction.Gross). Amounts and dates are set as German invoices
 /// print them.
@@ -48,6 +49,8 @@ public static class InvoiceLayout
         d["AcceptanceDate"] = Date(draft.AcceptanceDate);
         d["Subject"] = string.Join("\n", draft.Subject.Select(l => l.TrimEnd()));
         d["DueDate"] = Date(draft.DueDate);
+        d["PaymentTerms"] = draft.PaymentTerms.Trim();
+        (d["VatNote"], d["BuyerVatNote"], d["SellerVatNote"]) = InvoiceImport.PrintedVatNotes(draft, company?.Seller.GetValueOrDefault("BT-31") ?? "");
         d["SellerName"] = company?.Seller.GetValueOrDefault("BT-27") ?? "";
 
         int number = 0;
@@ -75,6 +78,7 @@ public static class InvoiceLayout
             decimal rateVat = Round(rateNet * rate / 100m);
             var item = d.Add("VatRates");
             item["VatRate.Rate"] = Rate(rate);
+            item["VatRate.RateExact"] = Amount(rate);
             item["VatRate.Net"] = Amount(rateNet);
             item["VatRate.Vat"] = Amount(rateVat);
             net += rateNet;

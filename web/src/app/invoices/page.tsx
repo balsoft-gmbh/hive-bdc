@@ -7,6 +7,7 @@ import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
 import { useCompany, useEditorMe } from "@/components/p2plus-company";
 import { useT } from "@/components/i18n";
+import { InvoiceImport } from "@/components/invoice-import";
 import { kindKey } from "@/i18n";
 import { api } from "@/lib/api";
 import { germanDay, hasP2Plus, money, OWN_KINDS, usesP2Plus, type InvoiceHit, type OwnAnswer } from "@/lib/p2pluslogic";
@@ -82,6 +83,7 @@ function InvoiceList() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [making, setMaking] = useState(false);
+  const [changes, setChanges] = useState(0);
   const { list, code, error: companyError } = useCompany();
   const me = useEditorMe();
   const company = list?.companies.find((c) => c.code === code);
@@ -111,7 +113,7 @@ function InvoiceList() {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, code, companyError]);
+  }, [search, code, companyError, changes]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,6 +151,9 @@ function InvoiceList() {
       />
       {me && !me.read && <Notice kind="error">{t("list.noRole")}</Notice>}
       {making && company && <NewInvoice company={company} p2plus={hasP2Plus(company)} onCancel={() => setMaking(false)} />}
+      {company && canWrite && (company.importNames?.length ?? 0) > 0 && (
+        <InvoiceImport key={company.code} company={company} canIssue={me ? me.issue : true} onChanged={() => setChanges((n) => n + 1)} />
+      )}
       {company && hasP2Plus(company) && company.match.length === 0 && (
         <Notice kind="warn">{withLink(t("list.noMatch", { company: company.name || company.code }))}</Notice>
       )}

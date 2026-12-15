@@ -29,6 +29,19 @@ public sealed class P2PlusCompany
     /// <summary>The number range of the invoices made in Hive BDC (<see cref="NumberRange"/>); empty: the company cannot issue them.</summary>
     public string NumberPattern { get; set; } = "";
 
+    /// <summary>The monthly Excel files that become invoices; set in the settings file. Null in a request: the stored ones stay.</summary>
+    public List<ImportProfile>? Imports { get; set; }
+
+    /// <summary>The company as this invoice prints: with the letterhead of its import when that has its own.</summary>
+    public P2PlusCompany PrintingFor(OwnInvoice invoice)
+    {
+        string layout = Imports?.FirstOrDefault(p => string.Equals(p.Name, invoice.Import?.Profile, StringComparison.OrdinalIgnoreCase))?.Layout.Trim() ?? "";
+        if (layout.Length == 0) return this;
+        var copy = (P2PlusCompany)MemberwiseClone();
+        copy.Layout = layout;
+        return copy;
+    }
+
     /// <summary>The company's color in the console, as #RRGGBB, the same for every user; empty: the console's own gold.</summary>
     public string Color { get; set; } = "";
 }
@@ -92,13 +105,17 @@ public static class P2PlusCompanies
         foreach (var c in companies)
             if (NumberRange.Problem(c.NumberPattern) is { } bad)
                 problems.Add(new("companyRangeBad", $"{c.Name}: {bad}", ("company", c.Name), ("pattern", c.NumberPattern)));
-        var ranged = companies.Where(c => c.NumberPattern.Trim().Length > 0 && NumberRange.Problem(c.NumberPattern) is null).ToList();
-        for (int i = 0; i < ranged.Count; i++)
-            for (int j = i + 1; j < ranged.Count; j++)
-                if (NumberRange.Overlaps(ranged[i].NumberPattern, ranged[j].NumberPattern))
-                    problems.Add(new("companyRangesOverlap",
-                        $"The number ranges of {ranged[i].Name} ({ranged[i].NumberPattern}) and {ranged[j].Name} ({ranged[j].NumberPattern}) can give the same number.",
-                        ("a", ranged[i].Name), ("patternA", ranged[i].NumberPattern), ("b", ranged[j].Name), ("patternB", ranged[j].NumberPattern)));
+        foreach (var c in companies)
+        {
+            foreach (var profile in c.Imports ?? [])
+                if (InvoiceImport.Problem(profile) is { } wrong)
+                    problems.Add(new("companyImportBad", $"{c.Name}: {wrong}.", ("company", c.Name), ("problem", wrong)));
+                else if (profile.Layout.Trim().Length > 0 && !LayoutAllowed(profile.Layout))
+                    problems.Add(new("companyLayoutPath", $"The layout of company {c.Code} must be a .docx file inside the settings folder, given as a relative path ({profile.Layout}).",
+                        ("company", c.Code), ("path", profile.Layout)));
+            foreach (var twice in (c.Imports ?? []).GroupBy(p => p.Name.Trim(), StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+                problems.Add(new("companyImportBad", $"{c.Name}: import {twice.Key} exists twice.", ("company", c.Name), ("problem", $"import {twice.Key} exists twice")));
+        }
         return problems;
     }
 

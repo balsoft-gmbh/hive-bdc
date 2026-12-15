@@ -352,10 +352,7 @@ test("Delete asks first, sends the list without the company and goes back to the
   await dialog.getByRole("button", { name: /Cancel/ }).click();
   expect((await calls(request)).some((c) => c.method === "PUT")).toBe(false);
   await page.getByRole("button", { name: "Delete company" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Continue" })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/invoices\/companies\/$/);
   const put = (await calls(request)).find((c) => c.method === "PUT" && c.path === "/invoices/companies");
   expect(put!.body.map((c: { code: string }) => c.code)).toEqual(["MB"]);
@@ -436,9 +433,9 @@ test("an issued invoice is read only and offers its kept files, XRechnung only w
 
 test("problems from the service read in German: a refused save and a company's setup (L3)", async ({ page, request }) => {
   const problem = {
-    code: "companyRangesOverlap",
-    text: "The number ranges of Muster Bau GmbH (R{yyyy}-{nnnn}) and Holding GmbH (R{yyyy}-{nnnn}) can give the same number.",
-    args: { a: "Muster Bau GmbH", patternA: "R{yyyy}-{nnnn}", b: "Holding GmbH", patternB: "R{yyyy}-{nnnn}" },
+    code: "companiesClaimSame",
+    text: "Muster Bau GmbH (17C) and Holding GmbH (17) claim the same invoices.",
+    args: { a: "Muster Bau GmbH", ruleA: "17C", b: "Holding GmbH", ruleB: "17" },
   };
   const noLayout = { code: "companyNoLayout", text: "Company HO has no layout; set its letterhead on the Companies page.", args: { company: "HO" } };
   await mock(request, {
@@ -455,13 +452,10 @@ test("problems from the service read in German: a refused save and a company's s
   await expect(page.getByText("Firma HO hat kein Layout; hinterlegen Sie den Briefbogen auf der Seite Firmen.")).toBeVisible();
   await page.getByLabel("Nummernkreis (Hive-BDC-Rechnungen)").fill("R{yyyy}-{nnnn}");
   await page.getByRole("button", { name: "Speichern" }).click();
-  await expect(
-    page.getByText("Die Nummernkreise von Muster Bau GmbH (R{yyyy}-{nnnn}) und Holding GmbH (R{yyyy}-{nnnn}) können dieselbe Nummer ergeben."),
-  ).toBeVisible();
-  await expect(page.getByText("can give the same number")).toHaveCount(0);
+  await expect(page.getByText("Muster Bau GmbH (17C) und Holding GmbH (17) beanspruchen dieselben Rechnungen.")).toBeVisible();
+  await expect(page.getByText("claim the same invoices")).toHaveCount(0);
   await expect(page.getByLabel("Nummernkreis (Hive-BDC-Rechnungen)")).toHaveValue("R{yyyy}-{nnnn}");
 });
-
 
 test("an administrator picks a company color, sees a sample and saves it for everyone", async ({ page, request }) => {
   await mock(request, { "PUT /invoices/companies": companies });
@@ -474,3 +468,139 @@ test("an administrator picks a company color, sees a sample and saves it for eve
   expect(put!.body.find((c: { code: string }) => c.code === "HO").color).toBe("#0B3D91");
   expect(put!.body.find((c: { code: string }) => c.code === "MB").color).toBe("");
 });
+
+const importing = { ...companies, companies: companies.companies.map((c) => (c.code === "HO" ? { ...c, importNames: ["Umlage", "Zinsen"] } : c)) };
+const imported = (id: string, number: string, extra = {}) => ({
+  id,
+  number,
+  buyer: `Kunde ${number}`,
+  net: 1365,
+  gross: 1624.35,
+  status: "draft",
+  version: 1,
+  different: false,
+  warnings: [],
+  ...extra,
+});
+const noVatId = { code: "buyerVatIdMissing", text: "Reverse charge needs the buyer's VAT ID; enter it before issuing.", args: {} };
+const importAnswer = {
+  profile: "Umlage",
+  created: [imported("NEW-1", "B2611/03"), imported("NEW-2", "B2611/04", { warnings: [noVatId] })],
+  existing: [imported("NEW-3", "B2611/05", { different: true }), imported("NEW-4", "B2611/06", { status: "issued" })],
+  skipped: [{ row: 9, number: "", buyer: "Kunde Null", reason: { code: "importNoAmount", text: "No amount.", args: {} } }],
+  errors: [
+    { row: 10, number: "B2611/08", buyer: "Kunde X", reason: { code: "importCellError", text: "x", args: { column: "Netto", value: "#REF!" } } },
+  ],
+};
+const excel = { name: "Umlage November.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("PK excel") };
+
+test("a dropped Excel file becomes drafts, and Issue all goes on after a refusal (X13)", async ({ page, request }) => {
+  await mock(request, {
+    "GET /invoices/companies": importing,
+    "POST /invoices/import": importAnswer,
+    "POST /invoices/own/issue?id=NEW-1": answer,
+    "POST /invoices/own/issue?id=NEW-2": { __status: 400, error: noVatId.text, messages: [noVatId] },
+    "POST /invoices/own/issue?id=NEW-3": answer,
+  });
+  const violations = await watchCsp(page);
+  await page.addInitScript(() => localStorage.setItem("hivebdc-p2plus-company", "HO"));
+  await page.goto("/invoices/");
+  const zone = page.getByRole("region", { name: "Invoices from Excel" });
+  const data = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["PK excel"], "Umlage November.xlsx"));
+    return transfer;
+  });
+  await zone.locator(".drop-zone").dispatchEvent("drop", { dataTransfer: data });
+  await expect(zone.getByText("New drafts: 2, already there: 2, errors: 1, skipped: 1")).toBeVisible();
+  await expect(zone.getByText("Row 10 B2611/08 · Kunde X: The cell Netto holds an Excel error (#REF!).")).toBeVisible();
+  await expect(zone.getByRole("row", { name: /B2611\/05/ }).getByText("the Excel file has other values", { exact: false })).toBeVisible();
+  expect((await calls(request)).filter((c) => c.path === "/invoices/import")).toEqual([
+    { method: "POST", path: "/invoices/import", body: "PK excel" },
+  ]);
+
+  page.on("dialog", (d) => void d.accept());
+  await zone.getByRole("button", { name: "Issue all (3)" }).click();
+  await expect(zone.getByRole("row", { name: /B2611\/03/ }).getByText("Issued", { exact: true })).toBeVisible();
+  await expect(zone.getByRole("row", { name: /B2611\/04/ }).getByText("Not issued: Reverse charge needs", { exact: false })).toBeVisible();
+  await expect(zone.getByRole("row", { name: /B2611\/05/ }).getByText("Issued", { exact: true })).toBeVisible();
+  await expect(zone.getByRole("button", { name: "Issue all (1)" })).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("a file that fits several imports asks which one, in German (X2)", async ({ page, request }) => {
+  await mock(request, {
+    "GET /invoices/companies": importing,
+    "POST /invoices/import": { choose: ["Umlage", "Zinsen"] },
+    "POST /invoices/import?company=HO&name=Umlage+November.xlsx&profile=Zinsen": importAnswer,
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("hivebdc-p2plus-company", "HO");
+    localStorage.setItem("hivebdc.language", "de");
+  });
+  await page.goto("/invoices/");
+  await page.getByLabel("Excel-Datei", { exact: true }).setInputFiles(excel);
+  await expect(page.getByText("Welche Rechnungen enthält Umlage November.xlsx?")).toBeVisible();
+  await page.getByRole("button", { name: "Zinsen" }).click();
+  await expect(page.getByText("Neue Entwürfe: 2, schon vorhanden: 2, Fehler: 1, übersprungen: 1")).toBeVisible();
+  // The long German note wraps inside the table instead of being cut off.
+  const cut = await page.locator(".import-result .table-scroll").evaluate((n) => n.scrollWidth - n.clientWidth);
+  expect(cut).toBeLessThanOrEqual(1);
+});
+
+test("a refused file shows its reason; no import area without an import or the write role", async ({ page, request }) => {
+  await mock(request, {
+    "GET /invoices/companies": importing,
+    "POST /invoices/import": { __status: 422, code: "importColumns", error: "x", args: { columns: "Netto1" } },
+  });
+  await page.addInitScript(() => localStorage.setItem("hivebdc-p2plus-company", "HO"));
+  await page.goto("/invoices/");
+  await page.getByLabel("Excel file", { exact: true }).setInputFiles(excel);
+  await expect(page.getByText("The file has no column Netto1; nothing was imported.")).toBeVisible();
+  await mock(request, { "GET /invoices/me": { ...me, write: false } });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Invoices from Excel" })).toHaveCount(0);
+  await mock(request, { "GET /invoices/me": me, "GET /invoices/companies": companies });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "New invoice" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Invoices from Excel" })).toHaveCount(0);
+});
+
+test("an imported draft shows its number, and the VAT ID settles its warning", async ({ page, request }) => {
+  const draftAtZero = { ...draft, vatCategory: "AE", buyerVatId: "", positions: draft.positions.map((p) => ({ ...p, vatRate: 0, vat: 0 })) };
+  const invoice = {
+    ...own,
+    assignedNumber: "B2611/09",
+    import: { profile: "Umlage", fileName: "Umlage November.xlsx", row: 8, warnings: [noVatId] },
+    draft: draftAtZero,
+  };
+  await mock(request, {
+    "GET /invoices/own": { ...answer, company: { ...answer.company, numberPattern: "" }, invoice },
+    "POST /invoices/own/recalculate": draftAtZero,
+  });
+  await page.goto("/invoices/own/?id=NEW-1");
+  await expect(page.getByText("Issuing gives it the number B2611/09 from Umlage November.xlsx.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Issue" })).toBeEnabled();
+  await expect(page.getByLabel("Reason for 0 % VAT")).toHaveValue("AE");
+  await expect(page.getByText("Reverse charge needs the buyer's VAT ID", { exact: false })).toBeVisible();
+  for (const label of ["Payment terms (printed)", "Service period from", "Service period to"]) await expect(page.getByLabel(label)).toBeVisible();
+  await page.getByLabel("Buyer's VAT ID").fill("CHE123456789");
+  await expect(page.getByText("Reverse charge needs the buyer's VAT ID", { exact: false })).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`the import result passes the accessibility check in the ${theme} theme`, async ({ page, request }) => {
+    await mock(request, { "GET /invoices/companies": importing, "POST /invoices/import": importAnswer });
+    await page.addInitScript((shown) => {
+      localStorage.setItem("hivebdc-p2plus-company", "HO");
+      localStorage.setItem("hivebdc.settings", JSON.stringify({ format: "de", theme: shown }));
+    }, theme);
+    await page.goto("/invoices/");
+    await page.getByLabel("Excel file", { exact: true }).setInputFiles(excel);
+    await expect(page.getByText("Rows without an invoice")).toBeVisible();
+    const result = await new AxeBuilder({ page }).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+    await page.screenshot({ path: `test-results/import-${theme}.png`, fullPage: true });
+  });
+}

@@ -35,13 +35,25 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** The body as JSON; a file sent as it is (an Excel import) stays text. */
+function parsed(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
+}
+
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
 }
 
 function file(res: ServerResponse, path: string, status = 200) {
-  const name = path.slice(out.length + 1).split(sep).join("/");
+  const name = path
+    .slice(out.length + 1)
+    .split(sep)
+    .join("/");
   const headers: Record<string, string> = { "Content-Type": types[extname(path)] ?? "application/octet-stream" };
   if (name.endsWith(".html")) {
     const csp = JSON.parse(readFileSync(join(out, "csp.json"), "utf8")) as Record<string, string[]>;
@@ -70,7 +82,7 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith("/api/")) {
     const path = url.pathname.slice(4);
     const body = await readBody(req);
-    if (method !== "GET") calls.push({ method, path, body: body ? JSON.parse(body) : null });
+    if (method !== "GET") calls.push({ method, path, body: body ? parsed(body) : null });
     const answer = routes[`${method} ${path}${url.search}`] ?? routes[`${method} ${path}`];
     if (answer === undefined) return json(res, 404, { error: `No mock for ${method} ${path}.` });
     const status = (answer as { __status?: number }).__status ?? 200;

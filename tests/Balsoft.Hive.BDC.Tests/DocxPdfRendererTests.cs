@@ -43,6 +43,26 @@ public class DocxPdfRendererTests
     }
 
     [Fact]
+    public void ADoubleBorderIsTwoLinesWithOneLineWidthBetween()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            TableCell Cell(string text, params OpenXmlElement[] borders) => new(new TableCellProperties(new TableCellWidth { Width = "3000", Type = TableWidthUnitValues.Dxa },
+                new TableCellBorders(borders)), new Paragraph(new Run(new Text(text))));
+            doc.AddMainDocumentPart().Document = new Document(new Body(new Table(new TableGrid(new GridColumn { Width = "3000" }),
+                new TableRow(Cell("Netto")), new TableRow(Cell("Summe", new BottomBorder { Val = BorderValues.Double, Size = 8, Color = "000000" })), new TableRow(Cell("Ende")))));   // 1 pt
+        }
+        using var pdf = PdfReader.Open(new MemoryStream(Render(ms.ToArray()).Pdf), PdfDocumentOpenMode.Import);
+        // A border is "m l S"; the clip rectangle of a text has more than one l behind its m.
+        var ops = PdfSharp.Pdf.Content.ContentReader.ReadContent(pdf.Pages[0]).OfType<PdfSharp.Pdf.Content.Objects.COperator>().ToList();
+        var heights = ops.Where((o, i) => o.Name == "l" && i + 1 < ops.Count && ops[i + 1].Name == "S")
+            .Select(o => o.Operands[1] is PdfSharp.Pdf.Content.Objects.CReal r ? r.Value : ((PdfSharp.Pdf.Content.Objects.CInteger)o.Operands[1]).Value).ToList();
+        Assert.Equal(2, heights.Count);
+        Assert.Equal(2, Math.Abs(heights[0] - heights[1]), 2);   // centre to centre
+    }
+
+    [Fact]
     public void PaginationCutsBetweenLinesAndKeepsUnsplittableRowsWhole()
     {
         var g = new Galley { Height = 300 };

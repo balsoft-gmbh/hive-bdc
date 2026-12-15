@@ -532,3 +532,48 @@ button.workspace-picker:hover {
 .change-reason .field {
   margin-bottom: 12px;
 }
+
+.invoice-import {
+  margin-bottom: 16px;
+}
+.import-result {
+  margin-top: 12px;
+  padding: 18px 20px;
+}
+.import-result h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.import-result h3 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+.import-result .editor-table td:last-child {
+  min-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.import-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.import-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.import-left {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.import-failed {
+  color: #b4232f;
+}
+:root[data-theme="dark"] .import-failed {
+  color: #f08a92;
+}

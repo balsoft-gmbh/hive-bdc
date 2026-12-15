@@ -46,6 +46,10 @@ public static class EInvoiceExport
         Set("BT-3", TypeCode(printed, deductions.Count > 0));
         Set("BT-5", "EUR");
         Set("BT-9", Iso(draft.DueDate));
+        Set("BT-20", draft.PaymentTerms);
+        // The Word invoice's service period fields; its reader writes them on the lines (BT-134, BT-135).
+        Set("BT-73", Iso(draft.PeriodFrom));
+        Set("BT-74", Iso(draft.PeriodTo));
         Set("BT-10", draft.BuyerReference);
         Set("BT-11", printed.ProjectNo);
         Set("BT-25", printed.CorrectedInvoiceNo);
@@ -61,6 +65,7 @@ public static class EInvoiceExport
         Set("BT-53", a.Postcode);
         Set("BT-52", a.City);
         Set("BT-55", a.Country);
+        Set("BT-48", draft.BuyerVatId);
 
         if (seller is not null)
             foreach (var (term, value) in seller)
@@ -72,12 +77,14 @@ public static class EInvoiceExport
         if (!c.Fields.ContainsKey("BT-43")) Set("BT-43", printed.Contact.Email);
 
         Set("BT-22", Note(draft, deductions));
+        if (draft.VatCategory.Trim().Length > 0 && included.Any(p => p.VatRate == 0m))
+            Set("BT-120", InvoiceImport.PrintedVatNotes(draft, "").Vat);
 
         var byRate = new Dictionary<decimal, decimal>();
         foreach (var p in included)
         {
             decimal price = UnitPriceFor(p);
-            c.Lines.Add(new Dictionary<string, string>
+            var line = new Dictionary<string, string>
             {
                 ["BT-126"] = p.Position.ToString(CultureInfo.InvariantCulture),
                 ["BT-153"] = p.Text.Length > 0 ? p.Text : "Position " + p.Position,
@@ -87,7 +94,9 @@ public static class EInvoiceExport
                 ["BT-152"] = Amount(p.VatRate),
                 ["BT-131"] = Amount(p.Total),
                 ["BT-154"] = p.Description.Trim(),
-            });
+            };
+            if (p.VatRate == 0m && draft.VatCategory.Trim().Length > 0) line["BT-151"] = draft.VatCategory.Trim().ToUpperInvariant();
+            c.Lines.Add(line);
             byRate[p.VatRate] = byRate.GetValueOrDefault(p.VatRate) + p.Total;
         }
         decimal net = byRate.Values.Sum();

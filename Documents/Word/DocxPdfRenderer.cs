@@ -236,7 +236,7 @@ public static class DocxPdfRenderer
             if (line.Kind == "double")
             {
                 bool horizontal = Math.Abs(line.Y1 - line.Y2) < Eps;
-                double gap = Math.Max(line.Width * 1.5, 1);
+                double gap = line.Width * 2;   // between the centres: Word leaves one line width free
                 double ox = horizontal ? 0 : gap / 2, oy = horizontal ? gap / 2 : 0;
                 gfx.DrawLine(pen, line.X1 + dx - ox, line.Y1 + dy - oy, line.X2 + dx - ox, line.Y2 + dy - oy);
                 gfx.DrawLine(pen, line.X1 + dx + ox, line.Y1 + dy + oy, line.X2 + dx + ox, line.Y2 + dy + oy);

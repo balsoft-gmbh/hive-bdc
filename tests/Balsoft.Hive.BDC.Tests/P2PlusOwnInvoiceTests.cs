@@ -109,22 +109,21 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         => Assert.Contains(reason, NumberRange.Problem(pattern));
 
     [Theory]
-    [InlineData("H-{yyyy}-{nnnn}", "H-2026-{nnnn}", true)]
-    [InlineData("H-{yyyy}-{nnnn}", "h-{yyyy}-{nnnn}", true)]
-    [InlineData("H-{yyyy}-{nnnn}", "G-{yyyy}-{nnnn}", false)]
-    [InlineData("B{yy}{MM}/{nn}", "B{yyyy}/{nn}", true)]
-    [InlineData("B{yy}{MM}/{nn}", "H-{yyyy}-{nnnn}", false)]
-    [InlineData("{yyyy}{nn}", "2026AB", false)]
-    public void TwoPatternsOverlapWhenTheyCanGiveTheSameNumber(string a, string b, bool overlap) // N5
-        => Assert.Equal(overlap, NumberRange.Overlaps(a, b));
+    [InlineData("B{yy}{MM}/{nn}", "B2611/10", 10L)]
+    [InlineData("B{yy}{MM}/{nn}", "b2611/06", 6L)]
+    [InlineData("B{yy}{MM}/{nn}", "B2612/10", null)] // another month
+    [InlineData("B{yy}{MM}/{nn}", "B2611/100", null)]
+    [InlineData("B{yy}{MM}/{nn}", "X1", null)]
+    [InlineData("", "B2611/10", null)]
+    public void TheCounterIsReadBackFromANumberOfTheRange(string pattern, string number, long? counter)
+        => Assert.Equal(counter, NumberRange.CounterOf(pattern, new DateOnly(2026, 11, 30), number));
 
     [Fact]
-    public async Task TheCompaniesPageRefusesOverlappingRangesAndARangeWithoutCounter() // N5
+    public async Task TheCompaniesPageAllowsTheSameRangeTwiceAndRefusesARangeWithoutCounter() // N5
     {
         var api = Api();
-        var overlap = await Call(api, "PUT", "/invoices/companies", body: new[] { Company("MB"), Company("XY", "H-2026-{nnnn}") });
-        Assert.Equal(400, overlap.Status);
-        Assert.Contains("can give the same number", Json(overlap)["error"]!.GetValue<string>());
+        var same = await Call(api, "PUT", "/invoices/companies", body: new[] { Company("MB"), Company("XY", "H-2026-{nnnn}") });
+        Assert.Equal(200, same.Status);
         var noCounter = await Call(api, "PUT", "/invoices/companies", body: new[] { Company("MB", "H-{yyyy}") });
         Assert.Equal(400, noCounter.Status);
         var fine = await Call(api, "PUT", "/invoices/companies", body: new[] { Company("MB"), Company("XY", "B{yy}{MM}/{nn}") });

@@ -1,6 +1,7 @@
 namespace Balsoft.Hive.BDC.P2Plus;
 
 /// <summary>A message for the console: a code it translates, the English text, and the values the text names.</summary>
+[method: System.Text.Json.Serialization.JsonConstructor]
 public sealed record EditorMessage(string Code, string Text, Dictionary<string, string> Args)
 {
     public EditorMessage(string code, string text, params (string Key, string Value)[] args)
@@ -55,6 +56,12 @@ public sealed class OwnInvoice
     /// <summary>Empty until the invoice is issued.</summary>
     public string Number { get; set; } = "";
     public string Status { get; set; } = Drafted;
+
+    /// <summary>The number an imported file gave this invoice; the issue takes it instead of the company's range.</summary>
+    public string AssignedNumber { get; set; } = "";
+
+    /// <summary>The Excel row the invoice comes from; null for one made by hand.</summary>
+    public ImportOrigin? Import { get; set; }
     public string CustomerNo { get; set; } = "";
     public string ProjectNo { get; set; } = "";
     public OwnBuyer Buyer { get; set; } = new();
@@ -136,6 +143,19 @@ public sealed class OwnInvoice
             problems.Add(new("buyerAddress", "The buyer's address (street, postcode, city) is missing."));
         if (Buyer.Country.Trim().Length != 2) problems.Add(new("buyerCountry", "The buyer's country is missing (two letters, such as DE)."));
         if (!Draft.Positions.Any(p => p.Included)) problems.Add(new("noPosition", "The invoice has no position."));
+        if (Draft.Positions.Any(p => p.Included && p.VatRate == 0m))
+        {
+            if (Import is not null && Draft.VatCategory.Trim().Length == 0)
+                problems.Add(new("vatCategoryMissing", "The VAT is 0 %, but the reason is missing; choose it before issuing."));
+            if (InvoiceImport.IsReverseCharge(Draft) && Draft.BuyerVatId.Trim().Length == 0)
+                problems.Add(new("buyerVatIdMissing", "Reverse charge needs the buyer's VAT ID; enter it before issuing."));
+        }
+        string vatId = InvoiceImport.Compact(Draft.BuyerVatId), printedVatId = InvoiceImport.VatId(Draft.BuyerVatNote);
+        if (vatId.Length > 0 && printedVatId.Length > 0 && vatId != printedVatId)
+            problems.Add(new("buyerVatNoteDiffers", $"The buyer's VAT ID is {vatId}, but the printed line says {printedVatId}; correct one of them.",
+                ("vatId", vatId), ("printed", printedVatId)));
+        if (Draft.PeriodFrom is null != Draft.PeriodTo is null || Draft.PeriodTo < Draft.PeriodFrom)
+            problems.Add(new("periodInvalid", "The service period needs a first and a last day, the last not before the first."));
         problems.AddRange(PositionProblems(Draft));
         return problems;
     }

@@ -10,6 +10,8 @@ import { useT } from "@/components/i18n";
 import { apiMessage, kindKey, problemText as translateProblem, type Args } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import {
+  openWarnings,
+  ZERO_VAT,
   addPosition,
   berlinTime,
   describePosition,
@@ -213,7 +215,14 @@ function OwnEditor() {
 
   const issue = async () => {
     if (!invoice || !answer?.company) return;
-    if (!window.confirm(t("own.confirmIssue", { company: answer.company.name || answer.company.code }))) return;
+    if (
+      !window.confirm(
+        invoice.assignedNumber
+          ? t("own.confirmIssueAssigned", { number: invoice.assignedNumber })
+          : t("own.confirmIssue", { company: answer.company.name || answer.company.code }),
+      )
+    )
+      return;
     if (await send("issue", `/invoices/own/issue?id=${encodeURIComponent(id)}`, "POST", invoice, t("own.issued"))) setTab("edit");
   };
 
@@ -286,6 +295,7 @@ function OwnEditor() {
   const locked = issued && !editing;
   const d = invoice.draft;
   const sums = d.totals;
+  const zeroVat = d.positions.some((p) => p.vatRate === 0);
   const canWrite = answer.may.write ?? true;
   const problemText = (p: Problem) => translateProblem(language, p);
   const draftField = <K extends keyof ReworkDraft>(key: K, value: ReworkDraft[K]) => update({ ...invoice, draft: { ...d, [key]: value } });
@@ -311,9 +321,11 @@ function OwnEditor() {
         description={
           issued
             ? t("own.issuedBy", { when: berlinTime(invoice.issuedAt), who: invoice.issuedBy, company: answer.company?.name ?? invoice.company })
-            : pattern
-              ? t("own.notIssuedPattern", { company: answer.company?.name ?? invoice.company, pattern })
-              : t("own.notIssued", { company: answer.company?.name ?? invoice.company })
+            : invoice.assignedNumber
+              ? t("own.notIssuedAssigned", { number: invoice.assignedNumber, file: invoice.import?.fileName ?? "" })
+              : pattern
+                ? t("own.notIssuedPattern", { company: answer.company?.name ?? invoice.company, pattern })
+                : t("own.notIssued", { company: answer.company?.name ?? invoice.company })
         }
         actions={
           issued ? (
@@ -355,7 +367,11 @@ function OwnEditor() {
                 {busy === "save" ? t("common.saving") : dirty ? t("own.saveDraft") : t("common.saved")}
               </button>
               {answer.may.issue && (
-                <button className="button primary" disabled={!!busy || !answer.company?.numberPattern} onClick={() => void issue()}>
+                <button
+                  className="button primary"
+                  disabled={!!busy || !(answer.company?.numberPattern || invoice.assignedNumber)}
+                  onClick={() => void issue()}
+                >
                   <Stamp size={15} /> {busy === "issue" ? t("own.issuing") : t("own.issue")}
                 </button>
               )}
@@ -382,6 +398,13 @@ function OwnEditor() {
         <Notice kind="error">
           {problems.map((p, i) => (
             <div key={i}>{problemText(p)}</div>
+          ))}
+        </Notice>
+      )}
+      {!issued && openWarnings(invoice).length > 0 && (
+        <Notice kind="warn">
+          {openWarnings(invoice).map((w, i) => (
+            <div key={i}>{problemText(w)}</div>
           ))}
         </Notice>
       )}
@@ -521,6 +544,36 @@ function OwnEditor() {
                 <input value={d.buyerEInvoiceAddress} onChange={(e) => draftField("buyerEInvoiceAddress", e.target.value)} />
               </label>
             </div>
+            <div className="editor-grid">
+              <label className="field">
+                <span>
+                  {t("own.buyerVatId")} <span className="muted">BT-48</span>
+                </span>
+                <input value={d.buyerVatId ?? ""} onChange={(e) => draftField("buyerVatId", e.target.value)} />
+              </label>
+              {(zeroVat || d.vatCategory) && (
+                <label className="field">
+                  <span>
+                    {t("own.vatCategory")} <span className="muted">BT-151</span>
+                  </span>
+                  <select value={d.vatCategory ?? ""} onChange={(e) => draftField("vatCategory", e.target.value)}>
+                    <option value="">{t("own.vatCategoryNone")}</option>
+                    {ZERO_VAT.map((c) => (
+                      <option key={c} value={c}>
+                        {t(`own.vatCategory${c}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {invoice.import &&
+                (["vatNote", "buyerVatNote", "sellerVatNote"] as const).map((key) => (
+                  <label className="field" key={key}>
+                    <span>{t(`own.${key}`)}</span>
+                    <input value={d[key] ?? ""} onChange={(e) => draftField(key, e.target.value)} />
+                  </label>
+                ))}
+            </div>
             <div className="editor-grid two">
               <label className="field">
                 <span>{t("own.recipient")}</span>
@@ -570,6 +623,20 @@ function OwnEditor() {
                 <span>{t("own.due")}</span>
                 <DateField label={t("own.due")} value={d.dueDate} onCommit={(v) => draftField("dueDate", v)} />
               </label>
+              {invoice.import && (
+                <>
+                  <label className="field">
+                    <span>{t("own.paymentTerms")}</span>
+                    <input value={d.paymentTerms ?? ""} onChange={(e) => draftField("paymentTerms", e.target.value)} />
+                  </label>
+                  {(["periodFrom", "periodTo"] as const).map((key) => (
+                    <label className="field" key={key}>
+                      <span>{t(`own.${key}`)}</span>
+                      <DateField label={t(`own.${key}`)} value={d[key] ?? null} onCommit={(v) => draftField(key, v)} />
+                    </label>
+                  ))}
+                </>
+              )}
               <label className="field">
                 <span>{t("own.acceptance")}</span>
                 <DateField label={t("own.acceptance")} value={d.acceptanceDate} onCommit={(v) => draftField("acceptanceDate", v)} />
@@ -745,7 +812,7 @@ function OwnEditor() {
                 </tr>
               </tbody>
             </table>
-            {d.positions.some((p) => p.vatRate === 0) && <p className="muted small">{t("own.zeroVat")}</p>}
+            {zeroVat && !d.vatCategory && <p className="muted small">{t("own.zeroVat")}</p>}
           </section>
         </fieldset>
       )}

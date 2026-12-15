@@ -113,6 +113,19 @@ export type ReworkDraft = {
   recipient: string[];
   /** The clerk's initials after the invoice date ("14.04.2026/sci"). */
   initials: string;
+  /** BT-151 of the positions at 0 % (AE, E, K, G, O); empty: not said. */
+  vatCategory?: string;
+  /** BT-48. */
+  buyerVatId?: string;
+  /** The VAT lines of an imported file, printed word for word. */
+  vatNote?: string;
+  buyerVatNote?: string;
+  sellerVatNote?: string;
+  /** BT-20 as printed. */
+  paymentTerms?: string;
+  /** Service period, on the lines as BT-134 and BT-135. */
+  periodFrom?: string | null;
+  periodTo?: string | null;
   /** Null until edited: the print then takes P2Plus's contact. */
   onSite: Contact | null;
   contact: Contact | null;
@@ -193,7 +206,7 @@ export function inkOn(color: string): "#1b1b1b" | "#ffffff" {
   return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? "#1b1b1b" : "#ffffff";
 }
 
-export type CompanyState = Company & { layoutFound: boolean; problems: string[]; messages?: ApiProblem[] };
+export type CompanyState = Company & { importNames?: string[]; layoutFound: boolean; problems: string[]; messages?: ApiProblem[] };
 export type CompanyList = { editable: boolean; problems: string[]; messages?: ApiProblem[]; companies: CompanyState[] };
 
 export type LayoutImage = { id: string; part: string; contentType: string; bytes: number };
@@ -428,7 +441,13 @@ export function setContact(draft: ReworkDraft, printed: InvoiceView, which: "onS
 export type OwnBuyer = { name: string; street: string; postcode: string; city: string; country: string; nameLines: number };
 export type OwnChange = { issue: number; by: string; at: string; reason: string };
 
+/** The VAT categories a position at 0 % can have, as the e-invoice names them. */
+export const ZERO_VAT = ["AE", "E", "K", "G", "O"] as const;
+
 export type OwnInvoice = {
+  /** The number an imported file gave the draft; the issue takes it. */
+  assignedNumber?: string;
+  import?: { profile: string; fileName: string; row: number; warnings: ApiProblem[] } | null;
   shape: number;
   id: string;
   company: string;
@@ -450,6 +469,34 @@ export type OwnInvoice = {
   issuedAt: string;
   changes: OwnChange[];
 };
+
+/** The import's warnings that still apply: an entered VAT ID, category or country settles its own. */
+export function openWarnings(invoice: OwnInvoice): ApiProblem[] {
+  const settled: Record<string, string | undefined> = {
+    buyerVatIdMissing: invoice.draft.buyerVatId,
+    vatCategoryMissing: invoice.draft.vatCategory,
+    importCountry: invoice.buyer.country,
+    importPeriod: invoice.draft.periodFrom ?? "",
+  };
+  return (invoice.import?.warnings ?? []).filter((w) => !(w.code && settled[w.code]?.trim()));
+}
+
+export type ImportedInvoice = {
+  id: string;
+  number: string;
+  buyer: string;
+  net: number;
+  gross: number;
+  status: string;
+  version: number;
+  different: boolean;
+  warnings: ApiProblem[];
+};
+export type ImportLeft = { row: number; number: string; buyer: string; reason: ApiProblem };
+export type ImportAnswer = { profile: string; created: ImportedInvoice[]; existing: ImportedInvoice[]; skipped: ImportLeft[]; errors: ImportLeft[] };
+
+/** False when the service asks which import the file is. */
+export const isImported = (a: ImportAnswer | { choose: string[] }): a is ImportAnswer => !("choose" in a);
 
 export type IssuedVersion = {
   issue: number;

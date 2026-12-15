@@ -15,6 +15,7 @@ namespace Balsoft.Hive.BDC.P2Plus;
 ///   PUT    /invoices/layout/texts?company=   changes fixed texts
 ///   GET    /invoices/layout/file?company=   the letterhead .docx;  PUT replaces it
 ///   POST   /invoices/own             makes a new invoice (empty, a copy, or a correction)
+///   POST   /invoices/import?company=&amp;name=&amp;profile=&amp;replace=   an Excel file (the request body): one draft per row
 ///   GET    /invoices/own?id=         one, with its issued versions;  PUT saves the draft;  DELETE drops the draft
 ///   POST   /invoices/own/recalculate totals of the invoice in the request, nothing saved
 ///   POST   /invoices/own/preview?id=&amp;keep=1   the invoice in the request as PDF, kept like /p2plus/preview
@@ -99,6 +100,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
                 case ("GET", "/invoices/layout/file"): LayoutDownload(call); break;
                 case ("PUT", "/invoices/layout/file"): LayoutUpload(call); break;
                 case ("POST", "/invoices/own"): await CreateOwn(call, ct); break;
+                case ("POST", "/invoices/import"): Import(call); break;
                 case ("GET", "/invoices/own"): OwnAnswer(call, call.Query("id") ?? ""); break;
                 case ("PUT", "/invoices/own"): SaveOwn(call); break;
                 case ("DELETE", "/invoices/own"): DeleteOwn(call); break;
@@ -181,7 +183,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var mine = _own.All()
             .Where(o => filter is null || string.Equals(o.Company, filter, StringComparison.OrdinalIgnoreCase))
             .Where(o => !string.Equals(text, "P2Plus", StringComparison.OrdinalIgnoreCase) && OwnMatches(o, text))
-            .Select(o => new ListRow(o.Number, o.Number, o.Kind, o.Draft.Date, BuyerOf(o), o.ProjectNo, o.Draft.Totals.RemainingGross,
+            .Select(o => new ListRow(o.Number, o.IsIssued ? o.Number : o.AssignedNumber, o.Kind, o.Draft.Date, BuyerOf(o), o.ProjectNo, o.Draft.Totals.RemainingGross,
                 false, o.Company, "hive", o.Id, o.Status));
         Respond(call, 200, rows.Concat(mine).OrderByDescending(r => r.Date).ThenByDescending(r => r.InvoiceNo, StringComparer.Ordinal).Take(Math.Max(top, 1) + 50));
     }
@@ -201,7 +203,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         if (t.Length == 0) return true;
         bool Has(string? value) => value is { Length: > 0 } && value.Contains(t, StringComparison.OrdinalIgnoreCase);
         string word = o.Kind switch { "prepayment" => "Prepayment", "correction" => "Correction", _ => "Invoice" };
-        if (Has(o.Number) || Has(o.ProjectNo) || Has(o.CustomerNo) || Has(BuyerOf(o)) || Has(o.Buyer.Name) || Has("Invoice") || Has("Rechnung")
+        if (Has(o.Number) || Has(o.AssignedNumber) || Has(o.ProjectNo) || Has(o.CustomerNo) || Has(BuyerOf(o)) || Has(o.Buyer.Name) || Has("Invoice") || Has("Rechnung")
             || Has(o.IsIssued ? "Issued" : "Draft") || Has(o.IsIssued ? "Ausgestellt" : "Entwurf") || Has(o.Draft.Date?.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture))
             || Has(o.Draft.Totals.RemainingGross.ToString("N2", German)))
             return true;
@@ -393,6 +395,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             companies = list.Select(c => new
             {
                 c.Code, c.Name, c.Match, c.Seller, c.Layout, c.NumberPattern, c.Color,
+                importNames = (c.Imports ?? []).Select(p => p.Name),
                 connectors = P2PlusCompanies.HasP2Plus(c) ? new[] { P2PlusCompanies.P2PlusConnector } : [],
                 layoutFound = c.Layout.Trim().Length > 0 && File.Exists(P2PlusCompanies.LayoutPath(c, SettingsFolder)),
                 problems = P2PlusCompanies.PrintProblems(c, list, SettingsFolder).Select(p => p.Text),
@@ -421,7 +424,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Respond(call, 400, new { error = "The company list in the request could not be read." });
             return;
         }
-        foreach (var c in list)
+        var before = Companies();
+        foreach (var (c, index) in list.Select((c, index) => (c, index)))
         {
             c.Code = c.Code.Trim();
             c.Name = c.Name.Trim();
@@ -430,6 +434,9 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             c.Layout = c.Layout.Trim();
             c.NumberPattern = c.NumberPattern.Trim();
             c.Color = (c.Color ?? "").Trim().ToUpperInvariant();
+            // The page does not send the imports; a company whose code changed is the one at the same place.
+            c.Imports ??= (before.FirstOrDefault(x => string.Equals(x.Code, c.Code, StringComparison.OrdinalIgnoreCase))
+                           ?? (list.Count == before.Count && !list.Any(x => string.Equals(x.Code.Trim(), before[index].Code, StringComparison.OrdinalIgnoreCase)) ? before[index] : null))?.Imports;
             c.Connectors = c.Connectors?.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
         }
         if (P2PlusCompanies.Validate(list) is { Count: > 0 } problems)
@@ -819,6 +826,71 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         OwnAnswer(call, created.Id);
     }
 
+    /// <summary>
+    /// One draft per row of an Excel file. The file's import is found by its name and headings; when several or none fit, the
+    /// answer names the company's imports in <c>choose</c> and nothing is saved.
+    /// </summary>
+    private void Import(ApiCall call)
+    {
+        string code = (call.Query("company") ?? "").Trim();
+        var company = Companies().FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (company is null)
+        {
+            Fail(call, 400, "noCompany", $"There is no company {code}.", ("company", code));
+            return;
+        }
+        var profiles = company.Imports ?? [];
+        if (profiles.Count == 0)
+        {
+            Fail(call, 409, "importNone", $"No Excel import is set up for {company.Name}.", ("company", company.Name));
+            return;
+        }
+        string fileName = (call.Query("name") ?? "").Replace('\\', '/').Split('/')[^1].Trim();
+        if (fileName.Length > 200) fileName = fileName[^200..];
+        string wanted = (call.Query("profile") ?? "").Trim();
+        try
+        {
+            var fitting = wanted.Length > 0
+                ? profiles.Where(p => string.Equals(p.Name, wanted, StringComparison.OrdinalIgnoreCase)).ToList()
+                : InvoiceImport.Fitting(profiles, fileName, call.RawBody);
+            if (fitting.Count != 1)
+            {
+                if (wanted.Length > 0) Fail(call, 404, "importUnknown", $"{company.Name} has no import {wanted}.", ("company", company.Name), ("import", wanted));
+                else Respond(call, 200, new { choose = (fitting.Count > 1 ? fitting : profiles).Select(p => p.Name) });
+                return;
+            }
+            var profile = fitting[0];
+            var read = InvoiceImport.Read(profile, company, call.RawBody, customer => _own.BuyerVatId(company.Code, customer));
+            if (read.Refused is { } refused)
+            {
+                Fail(call, 422, refused.Code, refused.Text, refused.Args.Select(a => (a.Key, a.Value)).ToArray());
+                return;
+            }
+            var replace = (call.Query("replace") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var saved = _own.Import(company.Code, profile.Name, fileName, call.RawBody, read.Invoices, replace, call.User ?? "");
+            Respond(call, 200, new
+            {
+                profile = profile.Name,
+                created = saved.Created.Select(o => Row(o, false)),
+                existing = saved.Existing.Select(e => Row(e.Invoice, e.Different)),
+                skipped = read.Skipped.Select(Left),
+                errors = read.Errors.Select(Left),
+            });
+        }
+        catch (ExcelFileException ex)
+        {
+            Fail(call, 422, ex.Code, ex.Message);
+        }
+
+        static object Row(OwnInvoice o, bool different) => new
+        {
+            o.Id, number = o.IsIssued ? o.Number : o.AssignedNumber, buyer = BuyerOf(o), net = o.Draft.Totals.RemainingNet, gross = o.Draft.Totals.RemainingGross,
+            o.Status, o.Version, different, warnings = Messages(o.Import?.Warnings ?? []),
+        };
+        static object Left(ImportRow r) => new { r.Row, r.Number, r.Buyer, reason = new { r.Reason.Code, text = r.Reason.Text, args = r.Reason.Args } };
+    }
+
     private static readonly TimeZoneInfo Berlin = FindBerlin();
 
     private static TimeZoneInfo FindBerlin()
@@ -840,6 +912,11 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             YourReference = copy.YourReference,
             BuyerReference = copy.BuyerReference,
             BuyerEInvoiceAddress = copy.BuyerEInvoiceAddress,
+            VatCategory = copy.VatCategory,
+            BuyerVatId = copy.BuyerVatId,
+            VatNote = copy.VatNote,
+            BuyerVatNote = copy.BuyerVatNote,
+            SellerVatNote = copy.SellerVatNote,
             Subject = copy.Subject,
             Recipient = copy.Recipient,
             Initials = copy.Initials,
@@ -866,8 +943,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var company = list.FirstOrDefault(c => string.Equals(c.Code, invoice.Company, StringComparison.OrdinalIgnoreCase));
         var problems = company is null
             ? [CompanyGone(invoice.Company)]
-            : P2PlusCompanies.PrintProblems(company, list, SettingsFolder);
-        if (company is not null && company.NumberPattern.Trim().Length == 0 && !invoice.IsIssued)
+            : P2PlusCompanies.PrintProblems(company.PrintingFor(invoice), list, SettingsFolder);
+        if (company is not null && company.NumberPattern.Trim().Length == 0 && invoice.AssignedNumber.Length == 0 && !invoice.IsIssued)
             problems.Add(new("noRange", $"Company {company.Code} has no number range, so its invoices cannot be issued yet; set it on the Companies page.",
                 ("company", company.Code)));
         Respond(call, 200, new
@@ -951,7 +1028,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             OwnOutcome.Issued => (409, "issued", "This invoice is issued: it is read only, and only a user with role Invoices.EditIssued can change it."),
             OwnOutcome.NotIssued => (409, "notIssued", "This invoice is not issued yet; save it as a draft."),
             OwnOutcome.RangeFull => (409, "rangeFull", "The company's number range is full; nothing was issued. Widen the counter on the Companies page."),
-            OwnOutcome.Taken => (409, "numberTaken", "The next number of the range is already used by another invoice; nothing was issued. Check the companies' number ranges."),
+            OwnOutcome.Taken => (409, "numberTaken", "The number is already used by another invoice of this company; nothing was issued."),
             _ => (500, "internal", outcome.ToString()),
         };
         if (status == 0) return false;
@@ -962,7 +1039,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
     private (P2PlusCompany? Company, EditorMessage? Problem) OwnCompany(OwnInvoice invoice, string code)
     {
         var company = Companies().FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase));
-        return company is null ? (null, CompanyGone(code)) : (company, null);
+        return company is null ? (null, CompanyGone(code)) : (company.PrintingFor(invoice), null);
     }
 
     private static EditorMessage CompanyGone(string code)
@@ -978,6 +1055,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Fail(call, 404, "missing", $"There is no Hive BDC invoice {invoice.Id}.");
             return;
         }
+        invoice.Import = stored.Import;
         var (company, problem) = OwnCompany(invoice, stored.Company);
         if (company is null)
         {
@@ -1022,6 +1100,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             OwnRefused(call, OwnOutcome.Issued);
             return;
         }
+        invoice.Import = stored.Import;
+        invoice.AssignedNumber = stored.AssignedNumber;
         var (company, problem) = OwnCompany(invoice, stored.Company);
         if (company is null)
         {
@@ -1030,7 +1110,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         }
         var list = Companies();
         var before = new List<EditorMessage>();
-        if (company.NumberPattern.Trim().Length == 0)
+        if (company.NumberPattern.Trim().Length == 0 && invoice.AssignedNumber.Length == 0)
             before.Add(new("noRange", $"Company {company.Code} has no number range; set it on the Companies page.", ("company", company.Code)));
         before.AddRange(P2PlusCompanies.PrintProblems(company, list, SettingsFolder));
         before.AddRange(invoice.IssueProblems());
@@ -1130,6 +1210,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             OwnRefused(call, OwnOutcome.Conflict);
             return;
         }
+        invoice.Import = stored.Import;
         var (company, problem) = OwnCompany(invoice, stored.Company);
         if (company is null)
         {

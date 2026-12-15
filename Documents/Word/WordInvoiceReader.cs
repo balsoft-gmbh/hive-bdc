@@ -71,14 +71,14 @@ public static class WordInvoiceReader
     private static readonly Dictionary<string, string> HeaderKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         ["BT-1"] = "documentNumber", ["BT-2"] = "issueDate", ["BT-3"] = "invoiceTypeCode", ["BT-5"] = "currency",
-        ["BT-9"] = "dueDate", ["BT-22"] = "notes",
+        ["BT-9"] = "dueDate", ["BT-20"] = "paymentTermsText", ["BT-22"] = "notes",
         ["BT-27"] = "senderName", ["BT-31"] = "senderVatId", ["BT-32"] = "senderTaxId", ["BT-35"] = "senderStreet",
         ["BT-37"] = "senderCity", ["BT-38"] = "senderPostcode", ["BT-40"] = "senderCountry", ["BT-42"] = "senderPhone",
         ["BT-43"] = "senderEmail",
         ["BT-44"] = "recipientName", ["BT-48"] = "recipientVatId", ["BT-50"] = "recipientStreet",
         ["BT-52"] = "recipientCity", ["BT-53"] = "recipientPostcode", ["BT-55"] = "recipientCountry",
         ["BT-73"] = "servicePeriodFrom", ["BT-74"] = "servicePeriodTo", ["BT-84"] = "bankIban",
-        ["BT-118"] = "vatCategory", ["BT-119"] = "vatRate",
+        ["BT-118"] = "vatCategory", ["BT-119"] = "vatRate", ["BT-120"] = "vatNote",
         // printed totals: checked against the lines, recomputed for the XML
         ["BT-106"] = "lineTotalAmount", ["BT-109"] = "netAmount", ["BT-110"] = "taxAmount",
         ["BT-112"] = "grossAmount", ["BT-113"] = "prepaidAmount", ["BT-115"] = "amountDue",

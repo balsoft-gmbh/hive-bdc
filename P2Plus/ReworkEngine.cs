@@ -109,6 +109,24 @@ public sealed class ReworkDraft
     /// <summary>BT-49: the buyer's electronic address for e-invoices. Not in P2Plus; typed by the clerk.</summary>
     public string BuyerEInvoiceAddress { get; set; } = "";
 
+    /// <summary>BT-151 for the positions at 0 %: AE reverse charge, E exempt, K intra-community supply, G export, O outside VAT; empty: not said.</summary>
+    public string VatCategory { get; set; } = "";
+
+    /// <summary>BT-48: the buyer's VAT ID, which reverse charge needs.</summary>
+    public string BuyerVatId { get; set; } = "";
+
+    /// <summary>The VAT lines an imported file prints under the totals, word for word.</summary>
+    public string VatNote { get; set; } = "";
+    public string BuyerVatNote { get; set; } = "";
+    public string SellerVatNote { get; set; } = "";
+
+    /// <summary>BT-20 as the letterhead prints it; empty: the e-invoice writes the due date as text.</summary>
+    public string PaymentTerms { get; set; } = "";
+
+    /// <summary>The service period; the e-invoice has it on every line (BT-134, BT-135).</summary>
+    public DateOnly? PeriodFrom { get; set; }
+    public DateOnly? PeriodTo { get; set; }
+
     /// <summary>BT-9: when payment is due. Not in P2Plus; typed by the clerk.</summary>
     public DateOnly? DueDate { get; set; }
     public List<string> Subject { get; set; } = [];
