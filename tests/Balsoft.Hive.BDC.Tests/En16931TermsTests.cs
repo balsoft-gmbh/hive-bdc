@@ -10,7 +10,7 @@ namespace Balsoft.Hive.BDC.Tests;
 
 /// <summary>
 /// 1.15.0: every EN 16931 business term reaches the e-invoice from the ERP JSON. The id list is the term column of the
-/// official Factur-X 1.09.2 sheet "EN16931" (ids only; the package text is not redistributed).
+/// official Factur-X 1.10 sheet "EN16931" (ids only; the package text is not redistributed).
 /// </summary>
 public class En16931TermsTests
 {

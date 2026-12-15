@@ -543,7 +543,6 @@ public static partial class InvoiceMapper
         return InvoiceTypeCode.CommercialInvoice;
     }
 
-    /// <summary>UNTDID 5305 category from the export, else S, or E for a 0 % rate.</summary>
     /// <summary>
     /// BR-O-02/03/04: an invoice with a line, allowance or charge in category O carries no seller, buyer or tax
     /// representative VAT identifier (BT-31, BT-48, BT-63); BR-56 makes the tax representative go with its VAT id.
@@ -570,6 +569,7 @@ public static partial class InvoiceMapper
         warn?.Invoke("VAT category O: the seller VAT identifier is written as seller identifier (BT-29); send the commercial register number as senderLegalRegistrationId (BT-30) instead.");
     }
 
+    /// <summary>UNTDID 5305 category from the export, else S, or E for a 0 % rate.</summary>
     private static VatCategory ResolveCategory(string? category, decimal rate, Action<string>? warn)
     {
         string c = (category ?? "").Trim();

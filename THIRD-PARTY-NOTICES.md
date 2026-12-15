@@ -9,7 +9,7 @@ grant for these components.
 
 | Component | Version | Used for | Copyright | Licence |
 |---|---|---|---|---|
-| Balsoft.Hive.EInvoice, Balsoft.Hive.EInvoice.Pdf | 1.1.0 | EN 16931 e-invoice model, XRechnung and ZUGFeRD writer | Copyright (c) Balsoft GmbH | Apache-2.0 |
+| Balsoft.Hive.EInvoice, Balsoft.Hive.EInvoice.Pdf | 1.3.0 | EN 16931 e-invoice model, XRechnung and ZUGFeRD writer | Copyright (c) Balsoft GmbH | Apache-2.0 |
 | Balsoft.Hive.Installer.Windows | 1.1.0 | Setup.exe and the uninstaller | Copyright (c) Balsoft GmbH | Apache-2.0 |
 | PDFsharp | 6.2.4 | PDF/A-3 handling for ZUGFeRD, Word to PDF rendering | Copyright (c) empira Software GmbH | MIT |
 | DocumentFormat.OpenXml, DocumentFormat.OpenXml.Framework | 3.5.1 | reading Word invoices (.docx) and writing the Word template | Copyright (c) Microsoft Corporation | MIT |

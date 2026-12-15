@@ -151,7 +151,7 @@ public sealed class EInvoiceProfileTests : IDisposable
         Assert.Equal(XRechnungId, Bt24(written.Xml));
         Assert.Equal(PeppolProcess, Bt23(written.Xml));
         Assert.Equal("XRECHNUNG", written.ConformanceLevel);
-        // Factur-X 1.09.2 BR-HYBRID-09 (Fatal): a HybridDocumentVersion value; BR-HYBRID-10: SHOULD be 1.0.
+        // Factur-X 1.10 BR-HYBRID-09 (Fatal): a HybridDocumentVersion value; BR-HYBRID-10: SHOULD be 1.0.
         Assert.Equal("1.0", written.XmpVersion);
         Assert.Equal("xrechnung.xml", written.FileName);
         Assert.True(XRechnungRulesRan(written.Log), "the XRechnung rules must check an XRechnung inside a PDF");

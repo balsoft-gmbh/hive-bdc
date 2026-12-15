@@ -2,6 +2,29 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.17.0",
+      "date": "2026-12-15",
+      "changes": [
+        "ZUGFeRD 2.6 / Factur-X 1.10, valid from 4 January 2027 (e-invoice library 1.3.0): ZUGFeRD invoices are checked against the new code lists. XRechnung stays at 3.0.2.",
+        "A company's monthly Excel file can become invoices: dropped on the Invoices page, each row is a draft with the number from the file, the letterhead of that invoice type, and VAT category, payment terms and service period in the e-invoice. The imports are set up in the settings file.",
+        "Invoice numbers made in Hive BDC are unique per company instead of per installation, so two companies can use the same number. An existing database is converted once at the first start.",
+        "The console on a Windows server can be opened from other computers over HTTPS with a certificate of the machine, only with Entra sign-in. Without both it stays on 127.0.0.1.",
+        "The set-up assistant covers Entra sign-in, an invoice database or a folder as source, the companies and a test print.",
+        "Four business roles (Administrator, Finance manager, Finance user, Viewer) and a Users and roles page to assign them.",
+        "The company name shows in the header of every page, and each company can have its own color.",
+        "P2Plus: the debtor number is available as letterhead placeholder, and the invoice date is always the P2Plus invoice date.",
+        "A Word invoice no longer prints an empty last page."
+      ]
+    },
+    {
+      "version": "1.16.1",
+      "date": "2026-12-14",
+      "changes": [
+        "A cash discount that the ERP exports with a negative amount or percent (credit notes) is used as its absolute value: the payment terms text and the #SKONTO# line are written again instead of being skipped.",
+        "An invoice with VAT category O (not subject to VAT) on a line, allowance or charge leaves out the seller and buyer VAT identifiers and the seller tax representative (BR-O-02). The seller is identified by senderLegalRegistrationId (BT-30); without it and without senderId, the VAT identifier is written as seller identifier (BT-29) with a warning."
+      ]
+    },
+    {
       "version": "1.16.0",
       "date": "2026-12-08",
       "changes": [
