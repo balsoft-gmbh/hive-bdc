@@ -104,8 +104,12 @@ public sealed class InvoiceTermsTests : IDisposable
         invoice.ProjectNo = "P-1";
         var d = invoice.Draft;
         d.PaymentTerms = "Sofort";
-        d.PeriodFrom = new DateOnly(2026, 11, 1);
-        d.PeriodTo = new DateOnly(2026, 11, 30);
+        d.PeriodStart = new DateOnly(2026, 11, 1);
+        d.PeriodEnd = new DateOnly(2026, 11, 30);
+        d.AcceptanceDate = new DateOnly(2026, 11, 28);
+        d.ContractNo = "V-1";
+        d.TenderNo = "T-1";
+        d.CustomerContact = new DraftContact { Name = "Petra Kunde", Phone = "+49 222 1", Email = "petra@example.test" };
         d.YourOrder = "O-1";
         d.Subject = ["Betreff"];
         d.BuyerVatId = "DE123456788";
@@ -121,8 +125,19 @@ public sealed class InvoiceTermsTests : IDisposable
         var terms = InvoiceTerms.Of(d, invoice.View(), seller).ToDictionary(t => t.Term);
         foreach (var tag in content.Fields.Keys.Concat(content.Lines.SelectMany(l => l.Keys)).Where(t => !InvoiceTerms.Internal.Contains(t)))
             Assert.True(terms.TryGetValue(tag, out var t) && t.Filled, tag);
-        Assert.Equal(("2026-11-01", "2026-11-30"), (terms["BT-134"].Value, terms["BT-135"].Value));
+        Assert.Equal(("2026-11-01", "2026-11-30"), (terms["BT-73"].Value, terms["BT-74"].Value));
+        Assert.Equal(("V-1", "T-1", "Petra Kunde"), (terms["BT-12"].Value, terms["BT-17"].Value, terms["BT-56"].Value));
+        Assert.Equal("2026-11-28", terms["BT-72"].Value);
         Assert.Equal(("10", "90"), (terms["BT-113"].Value.Replace(".00", ""), terms["BT-115"].Value.Replace(".00", "")));
+    }
+
+    [Fact]
+    public void WithoutADeliveryDateTheListAndTheXmlHaveTheInvoiceDate()
+    {
+        var invoice = Invoice();
+        var xml = Encoding.UTF8.GetString(EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), Seller(), EInvoiceExport.XRechnung).File!);
+        Assert.Matches(@"(?s)<ram:ActualDeliverySupplyChainEvent>.*>20261202<.*</ram:ActualDeliverySupplyChainEvent>", xml);
+        Assert.Equal("2026-12-02", Terms(invoice, Seller())["BT-72"].Value);
     }
 
     [Fact]

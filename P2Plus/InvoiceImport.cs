@@ -33,7 +33,7 @@ public sealed class ImportProfile
     /// <summary>The payment terms as printed ({{PaymentTerms}} in the letterhead) and as the e-invoice says them (BT-20).</summary>
     public string PaymentTerms { get; set; } = "";
 
-    /// <summary>The row's month is the service period (BT-134, BT-135).</summary>
+    /// <summary>The row's month is the service period (BT-73, BT-74).</summary>
     public bool MonthIsPeriod { get; set; }
 
     /// <summary>This invoice type's own letterhead (.docx below the settings folder); empty: the company's.</summary>
@@ -264,8 +264,8 @@ public static partial class InvoiceImport
                 BuyerVatNote = buyerVatNote,
                 SellerVatNote = OneLine(cell("SellerVatNote").Text),
                 PaymentTerms = profile.PaymentTerms.Trim(),
-                PeriodFrom = from,
-                PeriodTo = from?.AddMonths(1).AddDays(-1),
+                PeriodStart = from,
+                PeriodEnd = from?.AddMonths(1).AddDays(-1),
                 Positions =
                 [
                     new DraftPosition

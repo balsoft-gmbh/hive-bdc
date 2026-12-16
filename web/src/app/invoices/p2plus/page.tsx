@@ -15,6 +15,8 @@ import {
   amount,
   changed,
   addPosition,
+  CONTACT_TERMS,
+  CONTACTS,
   contactOf,
   describePosition,
   editPosition,
@@ -389,7 +391,7 @@ function Editor() {
               </label>
               <label className="field">
                 <span>
-                  {t("own.acceptance")} <Bt />
+                  {t("own.acceptance")} <Bt term="BT-72" />
                 </span>
                 <DateField label={t("own.acceptance")} value={draft.acceptanceDate} onCommit={(v) => field("acceptanceDate", v)} />
               </label>
@@ -404,6 +406,36 @@ function Editor() {
                   {t("own.yourReference")} <Bt />
                 </span>
                 <input value={draft.yourReference} onChange={(e) => field("yourReference", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>
+                  {t("own.customerOrder")} <Bt term="BT-22" />
+                </span>
+                <input value={draft.customerOrderNo ?? ""} onChange={(e) => field("customerOrderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>
+                  {t("own.contractNo")} <Bt term="BT-12" />
+                </span>
+                <input value={draft.contractNo ?? ""} onChange={(e) => field("contractNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>
+                  {t("own.tenderNo")} <Bt term="BT-17" />
+                </span>
+                <input value={draft.tenderNo ?? ""} onChange={(e) => field("tenderNo", e.target.value)} />
+              </label>
+              <label className="field">
+                <span>
+                  {t("own.periodStart")} <Bt term="BT-73" />
+                </span>
+                <DateField label={t("own.periodStart")} value={draft.periodStart ?? null} onCommit={(v) => field("periodStart", v)} />
+              </label>
+              <label className="field">
+                <span>
+                  {t("own.periodEnd")} <Bt term="BT-74" />
+                </span>
+                <DateField label={t("own.periodEnd")} value={draft.periodEnd ?? null} onCommit={(v) => field("periodEnd", v)} />
               </label>
               <label className="field">
                 <span>
@@ -443,26 +475,27 @@ function Editor() {
               )}
             </div>
             <div className="editor-grid contacts">
-              {(["onSite", "contact"] as const).map((which) => {
+              {CONTACTS.map((which) => {
                 const c = contactOf(draft, p, which);
-                const label = which === "onSite" ? t("own.onSite") : t("own.contact");
+                const label = t(`own.${which}`);
+                const [name, phone, email] = CONTACT_TERMS[which];
                 return (
                   <Fragment key={which}>
                     <label className="field">
                       <span>
-                        {label} <Bt term={which === "contact" ? "BT-41" : undefined} />
+                        {label} <Bt term={name} />
                       </span>
                       <input value={c.name} onChange={(e) => update(setContact(draft, p, which, { name: e.target.value }))} />
                     </label>
                     <label className="field">
                       <span>
-                        {t("own.phone", { label })} <Bt term={which === "contact" ? "BT-42" : undefined} />
+                        {t("own.phone", { label })} <Bt term={phone} />
                       </span>
                       <input value={c.phone} onChange={(e) => update(setContact(draft, p, which, { phone: e.target.value }))} />
                     </label>
                     <label className="field">
                       <span>
-                        {t("own.email", { label })} <Bt term={which === "contact" ? "BT-43" : undefined} />
+                        {t("own.email", { label })} <Bt term={email} />
                       </span>
                       <input value={c.email} onChange={(e) => update(setContact(draft, p, which, { email: e.target.value }))} />
                     </label>

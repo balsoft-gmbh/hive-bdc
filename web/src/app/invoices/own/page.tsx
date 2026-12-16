@@ -15,6 +15,8 @@ import {
   ZERO_VAT,
   addPosition,
   berlinTime,
+  CONTACT_TERMS,
+  CONTACTS,
   describePosition,
   editPosition,
   germanDay,
@@ -25,6 +27,7 @@ import {
   pickBuyer,
   removePosition,
   type Contact,
+  type ContactKey,
   type CustomerHit,
   type OwnAnswer,
   type OwnInvoice,
@@ -302,8 +305,8 @@ function OwnEditor() {
   const problemText = (p: Problem) => translateProblem(language, p);
   const draftField = <K extends keyof ReworkDraft>(key: K, value: ReworkDraft[K]) => update({ ...invoice, draft: { ...d, [key]: value } });
   const buyerField = (key: keyof OwnInvoice["buyer"], value: string) => update({ ...invoice, buyer: { ...invoice.buyer, [key]: value } });
-  const contact = (which: "onSite" | "contact") => d[which] ?? EMPTY_CONTACT;
-  const setContactField = (which: "onSite" | "contact", change: Partial<Contact>) => draftField(which, { ...contact(which), ...change });
+  const contact = (which: ContactKey) => d[which] ?? EMPTY_CONTACT;
+  const setContactField = (which: ContactKey, change: Partial<Contact>) => draftField(which, { ...contact(which), ...change });
   const current = answer.versions.at(-1);
   const file = (v: number, format: string) => `/api/invoices/own/file?id=${encodeURIComponent(id)}&v=${v}&format=${format}`;
   const pattern = answer.company?.numberPattern;
@@ -652,26 +655,16 @@ function OwnEditor() {
                   <DateField label={t("own.due")} value={d.dueDate} onCommit={(v) => draftField("dueDate", v)} />
                 </label>
                 {invoice.import && (
-                  <>
-                    <label className="field">
-                      <span>
-                        {t("own.paymentTerms")} <Bt term="BT-20" />
-                      </span>
-                      <input value={d.paymentTerms ?? ""} onChange={(e) => draftField("paymentTerms", e.target.value)} />
-                    </label>
-                    {(["periodFrom", "periodTo"] as const).map((key) => (
-                      <label className="field" key={key}>
-                        <span>
-                          {t(`own.${key}`)} <Bt term={key === "periodFrom" ? "BT-134" : "BT-135"} />
-                        </span>
-                        <DateField label={t(`own.${key}`)} value={d[key] ?? null} onCommit={(v) => draftField(key, v)} />
-                      </label>
-                    ))}
-                  </>
+                  <label className="field">
+                    <span>
+                      {t("own.paymentTerms")} <Bt term="BT-20" />
+                    </span>
+                    <input value={d.paymentTerms ?? ""} onChange={(e) => draftField("paymentTerms", e.target.value)} />
+                  </label>
                 )}
                 <label className="field">
                   <span>
-                    {t("own.acceptance")} <Bt />
+                    {t("own.acceptance")} <Bt term="BT-72" />
                   </span>
                   <DateField label={t("own.acceptance")} value={d.acceptanceDate} onCommit={(v) => draftField("acceptanceDate", v)} />
                 </label>
@@ -686,6 +679,36 @@ function OwnEditor() {
                     {t("own.yourReference")} <Bt />
                   </span>
                   <input value={d.yourReference} onChange={(e) => draftField("yourReference", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.customerOrder")} <Bt term="BT-22" />
+                  </span>
+                  <input value={d.customerOrderNo ?? ""} onChange={(e) => draftField("customerOrderNo", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.contractNo")} <Bt term="BT-12" />
+                  </span>
+                  <input value={d.contractNo ?? ""} onChange={(e) => draftField("contractNo", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.tenderNo")} <Bt term="BT-17" />
+                  </span>
+                  <input value={d.tenderNo ?? ""} onChange={(e) => draftField("tenderNo", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.periodStart")} <Bt term="BT-73" />
+                  </span>
+                  <DateField label={t("own.periodStart")} value={d.periodStart ?? null} onCommit={(v) => draftField("periodStart", v)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.periodEnd")} <Bt term="BT-74" />
+                  </span>
+                  <DateField label={t("own.periodEnd")} value={d.periodEnd ?? null} onCommit={(v) => draftField("periodEnd", v)} />
                 </label>
                 {invoice.kind === "correction" && (
                   <>
@@ -709,26 +732,27 @@ function OwnEditor() {
                 )}
               </div>
               <div className="editor-grid contacts">
-                {(["onSite", "contact"] as const).map((which) => {
+                {CONTACTS.map((which) => {
                   const c = contact(which);
-                  const label = which === "onSite" ? t("own.onSite") : t("own.contact");
+                  const label = t(`own.${which}`);
+                  const [name, phone, email] = CONTACT_TERMS[which];
                   return (
                     <Fragment key={which}>
                       <label className="field">
                         <span>
-                          {label} <Bt term={which === "contact" ? "BT-41" : undefined} />
+                          {label} <Bt term={name} />
                         </span>
                         <input value={c.name} onChange={(e) => setContactField(which, { name: e.target.value })} />
                       </label>
                       <label className="field">
                         <span>
-                          {t("own.phone", { label })} <Bt term={which === "contact" ? "BT-42" : undefined} />
+                          {t("own.phone", { label })} <Bt term={phone} />
                         </span>
                         <input value={c.phone} onChange={(e) => setContactField(which, { phone: e.target.value })} />
                       </label>
                       <label className="field">
                         <span>
-                          {t("own.email", { label })} <Bt term={which === "contact" ? "BT-43" : undefined} />
+                          {t("own.email", { label })} <Bt term={email} />
                         </span>
                         <input value={c.email} onChange={(e) => setContactField(which, { email: e.target.value })} />
                       </label>

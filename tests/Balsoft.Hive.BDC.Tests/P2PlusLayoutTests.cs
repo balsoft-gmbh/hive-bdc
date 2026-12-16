@@ -233,10 +233,10 @@ public sealed class P2PlusLayoutTests : IDisposable
     [Fact]
     public void UnknownPlaceholdersAreWarnedAndPrintEmpty()
     {
-        var template = Letterhead(body => body.Append(P("Vertrag {{ContractNo}} {{Title:shout}}"), P("{{?Bonus}}"), P("Bonus"), P("{{/Bonus}}")));
+        var template = Letterhead(body => body.Append(P("Vertrag {{PlotNo}} {{Title:shout}}"), P("{{?Bonus}}"), P("Bonus"), P("{{/Bonus}}")));
         var filled = LayoutTemplate.Fill(template, InvoiceLayout.Data(Draft(), Printed(), null));
         Assert.Empty(filled.Problems);
-        Assert.Contains(filled.Warnings, w => w.Contains("{{ContractNo}}"));
+        Assert.Contains(filled.Warnings, w => w.Contains("{{PlotNo}}"));
         Assert.Contains(filled.Warnings, w => w.Contains("shout"));
         Assert.Contains(filled.Warnings, w => w.Contains("{{?Bonus}}"));
         var body = Texts(filled.Docx);
@@ -277,6 +277,23 @@ public sealed class P2PlusLayoutTests : IDisposable
         Assert.Equal("19", block.Fields["Deduction.VatRate"]);
         Assert.Equal("14.04.2026/abc", d.Fields["InvoiceDateInitials"]);
         Assert.Equal("Erika Muster", d.Fields["OnSiteName"]);   // a draft from before editable contacts prints P2Plus's
+    }
+
+    [Fact]
+    public void TheHeaderReferencesAreLayoutFieldsAndEmptyWhenNotTyped()
+    {
+        var draft = Draft();
+        string[] names = ["ContractNo", "TenderNo", "CustomerOrderNo", "PeriodStart", "PeriodEnd", "CustomerContactName", "CustomerContactPhone", "CustomerContactEmail"];
+        var empty = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.All(names, n => Assert.Equal("", empty.Fields[n]));
+        draft.ContractNo = " V-1 ";
+        draft.TenderNo = "T-2";
+        draft.CustomerOrderNo = "A-3";
+        draft.PeriodStart = new DateOnly(2026, 1, 1);
+        draft.PeriodEnd = new DateOnly(2026, 3, 31);
+        draft.CustomerContact = new DraftContact { Name = "Petra Kunde", Phone = "0789", Email = "p@example.com" };
+        var d = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.Equal(["V-1", "T-2", "A-3", "01.01.2026", "31.03.2026", "Petra Kunde", "0789", "p@example.com"], names.Select(n => d.Fields[n]));
     }
 
     // ── print ───────────────────────────────────────────────────────────────────────────────────

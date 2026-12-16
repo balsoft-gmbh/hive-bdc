@@ -32,6 +32,29 @@ export async function opened(page: Page) {
   await expect(page.locator("main h1").first()).toBeVisible();
 }
 
+/** With "Show BT fields" on, each of these header fields is there once and names its term; the on-site contact is print only. */
+export async function headerNamesItsTerms(page: Page) {
+  const tags = {
+    "Delivery or acceptance date": "BT-72",
+    "Customer's order no.": "BT-22",
+    "Contract no.": "BT-12",
+    "Tender no.": "BT-17",
+    "Service period from": "BT-73",
+    "Service period to": "BT-74",
+    "Customer contact": "BT-56",
+    "Customer contact phone": "BT-57",
+    "Customer contact e-mail": "BT-58",
+    "On-site contact": "print only",
+    Contact: "BT-41",
+    "Contact phone": "BT-42",
+    "Contact e-mail": "BT-43",
+  };
+  for (const [label, tag] of Object.entries(tags)) {
+    const named = new RegExp(`^${label.replace(/\./g, "\\.")} ${tag}( \\*| XR)?$`);
+    await expect(page.locator("label.field", { hasText: named }), `${label}: ${tag}`).toHaveCount(1);
+  }
+}
+
 /** No horizontal scroll at the current width (failure case 11). */
 export async function noSideScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

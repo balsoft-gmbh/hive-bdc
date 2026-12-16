@@ -106,6 +106,13 @@ export type ReworkDraft = {
   acceptanceDate: string | null;
   yourOrder: string;
   yourReference: string;
+  /** The buyer's own order number next to the purchase order; printed and sent in the note. */
+  customerOrderNo: string;
+  contractNo: string;
+  tenderNo: string;
+  /** Service period (BT-73, BT-74); one of the two is enough. */
+  periodStart: string | null;
+  periodEnd: string | null;
   buyerReference: string;
   buyerEInvoiceAddress: string;
   dueDate: string | null;
@@ -123,12 +130,10 @@ export type ReworkDraft = {
   sellerVatNote?: string;
   /** BT-20 as printed. */
   paymentTerms?: string;
-  /** Service period, on the lines as BT-134 and BT-135. */
-  periodFrom?: string | null;
-  periodTo?: string | null;
   /** Null until edited: the print then takes P2Plus's contact. */
   onSite: Contact | null;
   contact: Contact | null;
+  customerContact: Contact | null;
   positions: DraftPosition[];
   deductions: DeductionBlock[];
   totals: DraftTotals;
@@ -426,13 +431,25 @@ export function changed(a: ReworkDraft | null, b: ReworkDraft | null) {
   return strip(a) !== strip(b);
 }
 
-/** The contact the print shows: the clerk's edit, else P2Plus's. */
-export function contactOf(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact"): Contact {
-  return draft[which] ?? { name: printed[which]?.name ?? "", phone: printed[which]?.phone ?? "", email: printed[which]?.email ?? "" };
+/** The contacts of the header in the order the editors show them. */
+export const CONTACTS = ["customerContact", "onSite", "contact"] as const;
+export type ContactKey = (typeof CONTACTS)[number];
+
+/** The EN 16931 terms of a contact's name, phone and e-mail; the on-site contact is only printed. */
+export const CONTACT_TERMS: Record<ContactKey, string[]> = {
+  customerContact: ["BT-56", "BT-57", "BT-58"],
+  onSite: [],
+  contact: ["BT-41", "BT-42", "BT-43"],
+};
+
+/** The contact the print shows: the clerk's edit, else P2Plus's. P2Plus has no customer contact. */
+export function contactOf(draft: ReworkDraft, printed: InvoiceView, which: ContactKey): Contact {
+  const source = which === "customerContact" ? null : printed[which];
+  return draft[which] ?? { name: source?.name ?? "", phone: source?.phone ?? "", email: source?.email ?? "" };
 }
 
 /** One contact field changed; the other fields keep what the print showed until then. */
-export function setContact(draft: ReworkDraft, printed: InvoiceView, which: "onSite" | "contact", change: Partial<Contact>): ReworkDraft {
+export function setContact(draft: ReworkDraft, printed: InvoiceView, which: ContactKey, change: Partial<Contact>): ReworkDraft {
   return { ...draft, [which]: { ...contactOf(draft, printed, which), ...change } };
 }
 
@@ -476,7 +493,7 @@ export function openWarnings(invoice: OwnInvoice): ApiProblem[] {
     buyerVatIdMissing: invoice.draft.buyerVatId,
     vatCategoryMissing: invoice.draft.vatCategory,
     importCountry: invoice.buyer.country,
-    importPeriod: invoice.draft.periodFrom ?? "",
+    importPeriod: invoice.draft.periodStart ?? invoice.draft.periodEnd ?? "",
   };
   return (invoice.import?.warnings ?? []).filter((w) => !(w.code && settled[w.code]?.trim()));
 }
@@ -647,7 +664,7 @@ export function btValue(one: BtTerm) {
 
 /** The terms no field of the page holds, in the order of an invoice; a paid amount only when there is one. */
 export function btPanel(terms: Record<string, BtTerm>, kindIsInput: boolean) {
-  const order = ["BT-1", ...(kindIsInput ? [] : ["BT-3"]), "BT-5", "BT-72", ...BT_AMOUNTS];
+  const order = ["BT-1", ...(kindIsInput ? [] : ["BT-3"]), "BT-5", ...BT_AMOUNTS];
   const seller = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-32", "BT-30", "BT-33", "BT-84", "BT-86"];
   return [...order, ...seller].map((term) => terms[term]).filter((one) => one && (one.term !== "BT-113" || one.filled));
 }

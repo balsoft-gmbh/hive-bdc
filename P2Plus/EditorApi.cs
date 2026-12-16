@@ -923,6 +923,9 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         {
             YourOrder = copy.YourOrder,
             YourReference = copy.YourReference,
+            CustomerOrderNo = copy.CustomerOrderNo,
+            ContractNo = copy.ContractNo,
+            TenderNo = copy.TenderNo,
             BuyerReference = copy.BuyerReference,
             BuyerEInvoiceAddress = copy.BuyerEInvoiceAddress,
             VatCategory = copy.VatCategory,
@@ -935,6 +938,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Initials = copy.Initials,
             OnSite = copy.OnSite,
             Contact = copy.Contact,
+            CustomerContact = copy.CustomerContact,
             Positions = copy.Positions.Where(p => p.Included && p.Rule is null).Select((p, i) =>
             {
                 p.Position = i + 1;

@@ -685,6 +685,7 @@ public sealed class P2PlusEditorTests : IDisposable
         var cases = new[]
         {
             ("p2plus-invoice", WithBuyer(BillTo("Musteramt für", "Liegenschaftsverwaltung"))),
+            ("p2plus-references", WithReferences()),
             ("p2plus-correction", Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)))),
         };
         foreach (var (name, (printed, draft)) in cases)
@@ -697,6 +698,146 @@ public sealed class P2PlusEditorTests : IDisposable
                 File.WriteAllBytes(Path.Combine(folder, $"{name}_{format}.{ext}"), r.File!);
             }
         }
+    }
+
+    // ── Header references, customer contact, service period (design 2026-12-10-invoice-header-references.md, H1 to H7) ──
+
+    private static readonly System.Xml.Linq.XNamespace Udt = "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100";
+
+    private static (InvoiceView Printed, ReworkDraft Draft) WithReferences()
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        draft.ContractNo = "V-2026-1";
+        draft.TenderNo = "2025_Z002";
+        draft.CustomerOrderNo = "A-4711";
+        draft.PeriodStart = new DateOnly(2026, 1, 1);
+        draft.PeriodEnd = new DateOnly(2026, 3, 31);
+        draft.AcceptanceDate = new DateOnly(2026, 2, 27);
+        draft.CustomerContact = new DraftContact { Name = "Petra Kunde", Phone = "0789", Email = "p.kunde@example.com" };
+        return (printed, draft);
+    }
+
+    private static System.Xml.Linq.XDocument XRechnungOf(InvoiceView printed, ReworkDraft draft)
+    {
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.XRechnung);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        return System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(r.File!));
+    }
+
+    private static string? Id(System.Xml.Linq.XDocument xml, string element)
+        => xml.Descendants(Ram + element).SingleOrDefault()?.Element(Ram + "IssuerAssignedID")?.Value;
+
+    private static string? Day(System.Xml.Linq.XDocument xml, string element)
+        => xml.Descendants(Ram + element).SingleOrDefault()?.Descendants(Udt + "DateTimeString").Single().Value;
+
+    [Fact]
+    public void TheHeaderReferencesReachTheXRechnung()
+    {
+        var (printed, draft) = WithReferences();
+        var xml = XRechnungOf(printed, draft);
+        Assert.Equal("PO 7", Id(xml, "BuyerOrderReferencedDocument"));
+        Assert.Equal("V-2026-1", Id(xml, "ContractReferencedDocument"));
+        Assert.Equal("2025_Z002", Id(xml, "AdditionalReferencedDocument"));
+        Assert.Equal("20260227", Day(xml, "ActualDeliverySupplyChainEvent"));
+        Assert.Equal("20260101", Day(xml, "StartDateTime"));
+        Assert.Equal("20260331", Day(xml, "EndDateTime"));
+        Assert.Equal(Ram + "ApplicableHeaderTradeSettlement", xml.Descendants(Ram + "BillingSpecifiedPeriod").Single().Parent!.Name);
+        string buyer = xml.Descendants(Ram + "BuyerTradeParty").Single().Element(Ram + "DefinedTradeContact")!.ToString();
+        Assert.Contains("Petra Kunde", buyer);
+        Assert.Contains("0789", buyer);
+        Assert.Contains("p.kunde@example.com", buyer);
+    }
+
+    [Fact]
+    public void TheCustomersOrderNumberIsANoteNeverTheSellersOrder()
+    {
+        var (printed, draft) = WithReferences();
+        var xml = XRechnungOf(printed, draft);
+        Assert.Null(Id(xml, "SellerOrderReferencedDocument"));
+        Assert.Contains(xml.Descendants(Ram + "IncludedNote"), n => n.Value.Contains("Auftragsnummer: A-4711"));
+    }
+
+    [Fact]
+    public void ADraftWithoutTheNewFieldsWritesNoneOfThem() // H1, H5
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        var node = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(draft, DraftStore.Json))!.AsObject();
+        foreach (var key in new[] { "contractNo", "tenderNo", "customerOrderNo", "periodStart", "periodEnd", "customerContact" }) Assert.True(node.Remove(key), key);
+        var old = System.Text.Json.JsonSerializer.Deserialize<ReworkDraft>(node.ToJsonString(), DraftStore.Json)!;
+        var xml = XRechnungOf(printed, old);
+        foreach (var name in new[] { "ContractReferencedDocument", "AdditionalReferencedDocument", "BillingSpecifiedPeriod" }) Assert.Empty(xml.Descendants(Ram + name));
+        Assert.Null(xml.Descendants(Ram + "BuyerTradeParty").Single().Element(Ram + "DefinedTradeContact"));
+        Assert.DoesNotContain("Auftragsnummer", xml.ToString());
+        Assert.Equal("20260310", Day(xml, "ActualDeliverySupplyChainEvent"));
+    }
+
+    [Theory] // H2
+    [InlineData("PO 7 vom 02.11.2025", "PO 7")]
+    [InlineData("Auftrag 2024_0048 vom 01.02.2024 ", "Auftrag 2024_0048")]
+    [InlineData("vom 16.12.2025", null)]
+    [InlineData("PO 7", "PO 7")]
+    [InlineData("Vertrag vom 03.04./28.05.2025", "Vertrag vom 03.04./28.05.2025")]
+    [InlineData("", null)]
+    public void ThePurchaseOrderNumberIsSentWithoutItsDate(string typed, string? sent)
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        draft.YourOrder = typed;
+        Assert.Equal(sent, Fields(printed, draft).GetValueOrDefault("BT-13"));
+        Assert.Equal(typed, InvoiceLayout.Data(draft, printed, null).Fields["YourOrder"]);
+    }
+
+    [Theory] // H3
+    [InlineData(EInvoiceExport.XRechnung)]
+    [InlineData(EInvoiceExport.Zugferd)]
+    public void AServicePeriodThatEndsBeforeItStartsStopsTheEInvoice(string format)
+    {
+        var (printed, draft) = WithReferences();
+        draft.PeriodEnd = new DateOnly(2025, 12, 31);
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, format);
+        Assert.False(r.Ok);
+        Assert.Contains(r.Problems, p => p.Contains("BT-74") && p.Contains("31.12.2025"));
+    }
+
+    [Fact] // H4
+    public void OneEndOfTheServicePeriodIsEnough()
+    {
+        var (printed, draft) = WithReferences();
+        draft.PeriodStart = null;
+        var xml = XRechnungOf(printed, draft);
+        Assert.Null(Day(xml, "StartDateTime"));
+        Assert.Equal("20260331", Day(xml, "EndDateTime"));
+    }
+
+    [Fact] // H7
+    public void TheContactTheClerkTypedIsTheSellerContactOfTheEInvoice()
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        draft.Contact = new DraftContact { Name = "Nora Neu", Phone = "0555 123", Email = "n.neu@example.com" };
+        var f = Fields(printed, draft);
+        Assert.Equal(("Nora Neu", "0555 123", "n.neu@example.com"), (f["BT-41"], f["BT-42"], f["BT-43"]));
+        Assert.Equal("Nora Neu", InvoiceLayout.Data(draft, printed, null).Fields["ContactName"]);
+        draft.Contact = null;
+        Assert.Equal("Office", Fields(printed, draft)["BT-41"]);
+    }
+
+    [Fact]
+    public void AContactWithoutAPhoneNeverSendsTheTemplatesSamplePhone()
+    {
+        var (printed, draft) = WithBuyer(BillTo("Example GmbH", ""));
+        draft.Contact = new DraftContact { Name = "Nora Neu", Email = "n.neu@example.com" };
+        var docx = EInvoiceExport.Docx(EInvoiceExport.Content(Ready(draft), printed, Seller, EInvoiceExport.Zugferd));
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(docx), false);
+        Assert.DoesNotContain("+49 123 4567-0", doc.MainDocumentPart!.Document.InnerText);
+    }
+
+    [Fact]
+    public void TheBlankWordTemplateHasNoneOfTheOptionalReferenceRows()
+    {
+        using var ms = new MemoryStream();
+        Balsoft.Hive.BDC.Documents.Word.WordTemplateBuilder.Write(ms);
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
+        foreach (var label in new[] { "Vertragsnummer", "Vergabenummer", "Abnahmedatum", "Ansprechpartner Kunde" })
+            Assert.DoesNotContain(label, doc.MainDocumentPart!.Document.InnerText);
     }
 
     [Fact]

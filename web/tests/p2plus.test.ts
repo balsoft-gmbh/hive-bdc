@@ -1,17 +1,26 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView } from '../src/lib/p2pluslogic';
+import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, openWarnings, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView, type OwnInvoice } from '../src/lib/p2pluslogic';
 import { btLook, btPanel, btValue, type BtTerm } from '../src/lib/p2pluslogic';
 import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
 const draft = (): ReworkDraft => ({
   shape: 1, invoiceNo: 'M-2026-AR-21001', version: 0, title: 'Schlussrechnung', date: '2026-03-10', postingDate: null,
-  acceptanceDate: null, yourOrder: '', yourReference: '', buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
-  initials: '', onSite: null, contact: null,
+  acceptanceDate: null, yourOrder: '', yourReference: '', customerOrderNo: '', contractNo: '', tenderNo: '', periodStart: null, periodEnd: null, buyerReference: '', buyerEInvoiceAddress: '', dueDate: null, subject: [], recipient: [],
+  initials: '', onSite: null, contact: null, customerContact: null,
   positions: [{ position: 1, text: 'Item', quantity: 1, unit: 'Stück', unitPrice: 100, total: 100, vatRate: 19, vat: 19, articleNo: 'A', description: '', source: 'p2plus', included: true, rule: null, edited: false }],
   deductions: [{ invoiceNo: 'M-2025-AR-20001', numberPrinted: '12C20001', kind: 'prepayment', date: null, net: 50, vat: 9.5, gross: 59.5, included: true, payments: [{ date: '2025-12-01', amount: 30 }, { date: null, amount: 29.5 }], unresolved: false }],
   totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
+});
+
+test('one typed date of the service period settles the import warning about the month', () => {
+  const warning = { code: 'importPeriod', text: 'The month x cannot be read; enter the service period.', args: {} };
+  const open = (dates: Partial<ReworkDraft>) =>
+    openWarnings({ draft: { ...draft(), ...dates }, buyer: { country: 'DE' }, import: { warnings: [warning] } } as unknown as OwnInvoice).length;
+  assert.equal(open({}), 1);
+  assert.equal(open({ periodStart: '2026-11-01' }), 0);
+  assert.equal(open({ periodEnd: '2026-11-30' }), 0);
 });
 
 test('amounts print the German way', () => {
@@ -113,6 +122,8 @@ test('a contact edit starts from what P2Plus printed', () => {
   const printed = { onSite: { name: 'Erika', phone: '0123', email: 'e@x.de' }, contact: { name: 'Office', phone: '', email: '' } } as unknown as InvoiceView;
   const d = draft();
   assert.deepEqual(contactOf(d, printed, 'onSite'), { name: 'Erika', phone: '0123', email: 'e@x.de' });
+  assert.deepEqual(contactOf(d, printed, 'customerContact'), { name: '', phone: '', email: '' });
+  assert.deepEqual(setContact(d, printed, 'customerContact', { name: 'Petra' }).customerContact, { name: 'Petra', phone: '', email: '' });
   const edited = setContact(d, printed, 'onSite', { phone: '0999' });
   assert.deepEqual(edited.onSite, { name: 'Erika', phone: '0999', email: 'e@x.de' });
   assert.equal(edited.contact, null);
@@ -141,7 +152,7 @@ test('a BT tag says mandatory, missing or given at issue, and nothing without an
 });
 
 test('the BT panel lists what has no input, in the format of the user', () => {
-  const terms = Object.fromEntries([term({ term: 'BT-3', value: '380' }), term({ term: 'BT-113' }), term({ term: 'BT-27', value: 'Muster' }), term({ term: 'BT-44' })].map((t) => [t.term, t]));
+  const terms = Object.fromEntries([term({ term: 'BT-3', value: '380' }), term({ term: 'BT-113' }), term({ term: 'BT-27', value: 'Muster' }), term({ term: 'BT-44' }), term({ term: 'BT-72', value: '2026-03-10' })].map((t) => [t.term, t]));
   assert.deepEqual(btPanel(terms, false).map((t) => t.term), ['BT-3', 'BT-27']);
   assert.deepEqual(btPanel(terms, true).map((t) => t.term), ['BT-27']);
   assert.equal(btValue(term({ term: 'BT-112', value: '1302736.74' })), '1.302.736,74');

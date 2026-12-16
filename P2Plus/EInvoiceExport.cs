@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Balsoft.Hive.BDC.Documents;
@@ -20,7 +21,7 @@ public sealed record ExportResult(byte[]? File, string FileName, string ContentT
 /// service applies to a Word file (totals to the cent, BT-115 = BT-112 minus BT-113). Included positions are the
 /// lines; included deduction blocks are the paid amount BT-113 and are listed in the note.
 /// </summary>
-public static class EInvoiceExport
+public static partial class EInvoiceExport
 {
     public const string Zugferd = "zugferd";
     public const string XRechnung = "xrechnung";
@@ -47,14 +48,19 @@ public static class EInvoiceExport
         Set("BT-5", "EUR");
         Set("BT-9", Iso(draft.DueDate));
         Set("BT-20", draft.PaymentTerms);
-        // The Word invoice's service period fields; its reader writes them on the lines (BT-134, BT-135).
-        Set("BT-73", Iso(draft.PeriodFrom));
-        Set("BT-74", Iso(draft.PeriodTo));
         Set("BT-10", draft.BuyerReference);
         Set("BT-11", printed.ProjectNo);
         Set("BT-25", printed.CorrectedInvoiceNo);
         if (printed.CorrectedInvoiceNo.Length > 0) Set("BT-26", Iso(printed.CorrectedInvoiceDate));
-        Set("BT-13", draft.YourOrder);
+        Set("BT-12", draft.ContractNo);
+        Set("BT-13", OrderDate().Replace(draft.YourOrder, ""));
+        Set("BT-17", draft.TenderNo);
+        Set("BT-72", Iso(draft.AcceptanceDate));
+        Set("BT-73", Iso(draft.PeriodStart));
+        Set("BT-74", Iso(draft.PeriodEnd));
+        Set("BT-56", draft.CustomerContact?.Name);
+        Set("BT-57", draft.CustomerContact?.Phone);
+        Set("BT-58", draft.CustomerContact?.Email);
         Set("BT-49", draft.BuyerEInvoiceAddress);
         Set(WordInvoiceReader.FormatTag, format == Zugferd ? Zugferd : XRechnung);
 
@@ -146,6 +152,8 @@ public static class EInvoiceExport
         if (format is not (Zugferd or XRechnung))
             return new ExportResult(null, "", "", [$"Unknown format '{format}': zugferd or xrechnung."], warnings);
         if (seller is null) problems.Add(MissingSeller(printed));
+        if (draft.PeriodStart is { } start && draft.PeriodEnd is { } end && end < start)
+            problems.Add($"The service period ends on {end.ToString("dd.MM.yyyy", German)} (BT-74), before it starts on {start.ToString("dd.MM.yyyy", German)} (BT-73).");
         foreach (var term in SellerTerms.Where(t => seller is not null && !seller.ContainsKey(t)))
             problems.Add($"Seller data of plant {printed.Plant}: {term} is missing in the settings.");
 
@@ -241,9 +249,13 @@ public static class EInvoiceExport
         => new string((printed.NumberPrinted.Length > 0 ? printed.NumberPrinted : printed.InvoiceNo)
             .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' ? ch : '_').ToArray());
 
+    [GeneratedRegex(@"(^|\s)vom \d{2}\.\d{2}\.\d{4}\s*$")]
+    private static partial Regex OrderDate();
+
     private static string Note(ReworkDraft draft, List<DeductionBlock> deductions)
     {
         var lines = draft.Subject.Where(s => s.Trim().Length > 0).ToList();
+        if (draft.CustomerOrderNo.Trim().Length > 0) lines.Add("Auftragsnummer: " + draft.CustomerOrderNo.Trim());
         if (deductions.Count > 0)
         {
             if (lines.Count > 0) lines.Add("");

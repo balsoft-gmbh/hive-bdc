@@ -29,8 +29,8 @@ public static class InvoiceTerms
     private static readonly string[] SellerTerms = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-32", "BT-30", "BT-33", "BT-84", "BT-86"];
     private static readonly string[] Lines = ["BT-126", "BT-153", "BT-129", "BT-130", "BT-146", "BT-131", "BT-152", "BT-154"];
 
-    /// <summary>Tags of the export that are no term of their own: the format, the header rate and the period, which the lines carry.</summary>
-    internal static readonly HashSet<string> Internal = [WordInvoiceReader.FormatTag, "BT-73", "BT-74", "BT-119"];
+    /// <summary>Tags of the export that are no term of their own: the format and the header rate, which the lines carry.</summary>
+    internal static readonly HashSet<string> Internal = [WordInvoiceReader.FormatTag, "BT-119"];
 
     /// <param name="own">The invoice when it was made in Hive BDC: its issue asks for more than the export does.</param>
     public static IReadOnlyList<InvoiceTerm> Of(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, OwnInvoice? own = null)
@@ -55,7 +55,9 @@ public static class InvoiceTerms
         Add("BT-9", owed && (due || !payBy) ? Always : Optional, "BR-CO-25");
         Add("BT-10", XRechnung, "BR-DE-15");
         Add("BT-11", Optional, "");
+        Add("BT-12", Optional, "");
         Add("BT-13", Optional, "");
+        Add("BT-17", Optional, "");
         Add("BT-20", owed && payBy && !due ? Always : Optional, "BR-CO-25");
         Add("BT-22", Optional, "");
         Add("BT-25", printed.Kind == "correction" ? Always : Optional, own is null ? "BR-55" : "HIVE");
@@ -77,7 +79,13 @@ public static class InvoiceTerms
         Add("BT-53", own is null ? XRechnung : Always, own is null ? "BR-DE-9" : "HIVE");
         // The mapper writes DE for an empty country; an invoice made here is not issued without one.
         Add("BT-55", Always, own is null ? "BR-11" : "HIVE", value: own is null && Value("BT-55").Length == 0 ? "DE" : null);
-        Add("BT-72", Always, "PEPPOL-EN16931-R008", "calculated", Value("BT-2"));
+        Add("BT-56", Optional, "");
+        Add("BT-57", Optional, "");
+        Add("BT-58", Optional, "");
+        // Without a delivery date the mapper writes the invoice date.
+        Add("BT-72", Always, "PEPPOL-EN16931-R008", value: Value("BT-72").Length == 0 ? Value("BT-2") : null);
+        Add("BT-73", Optional, "");
+        Add("BT-74", Optional, "");
 
         Add("BT-109", Always, "BR-13", "calculated");
         Add("BT-110", Always, "BR-CO-14", "calculated");
@@ -87,8 +95,6 @@ public static class InvoiceTerms
 
         // Without a note the mapper writes the standard reason of the category.
         Add("BT-120", zeroRate ? Always : Optional, "BR-E-10", value: zeroRate && Value("BT-120").Length == 0 ? "standard" : null);
-        Add("BT-134", Optional, "", value: Value("BT-73"));
-        Add("BT-135", Optional, "", value: Value("BT-74"));
         foreach (var term in Lines)
             Add(term, term == "BT-154" ? Optional : Always, term switch
             {

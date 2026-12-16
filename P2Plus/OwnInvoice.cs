@@ -154,8 +154,8 @@ public sealed class OwnInvoice
         if (vatId.Length > 0 && printedVatId.Length > 0 && vatId != printedVatId)
             problems.Add(new("buyerVatNoteDiffers", $"The buyer's VAT ID is {vatId}, but the printed line says {printedVatId}; correct one of them.",
                 ("vatId", vatId), ("printed", printedVatId)));
-        if (Draft.PeriodFrom is null != Draft.PeriodTo is null || Draft.PeriodTo < Draft.PeriodFrom)
-            problems.Add(new("periodInvalid", "The service period needs a first and a last day, the last not before the first."));
+        if (Draft.PeriodEnd < Draft.PeriodStart)
+            problems.Add(new("periodInvalid", "The service period ends before it starts."));
         problems.AddRange(PositionProblems(Draft));
         return problems;
     }

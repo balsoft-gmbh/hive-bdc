@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { calls, mock, watchCsp } from "./helpers";
+import { calls, headerNamesItsTerms, mock, watchCsp } from "./helpers";
 
 // Invoices made in Hive BDC next to the P2Plus ones (design 2026-12-06-p2plus-new-invoices.md): the source tag, the
 // P2Plus connector per company (C1, C4), the languages (L1, L3) and the roles. Synthetic data only.
@@ -56,6 +56,11 @@ const draft = {
   acceptanceDate: null,
   yourOrder: "",
   yourReference: "",
+  customerOrderNo: "",
+  contractNo: "",
+  tenderNo: "",
+  periodStart: null,
+  periodEnd: null,
   buyerReference: "",
   buyerEInvoiceAddress: "",
   dueDate: null,
@@ -64,6 +69,7 @@ const draft = {
   initials: "",
   onSite: null,
   contact: null,
+  customerContact: null,
   positions: [
     {
       position: 1,
@@ -604,6 +610,14 @@ for (const theme of ["light", "dark"]) {
     await page.screenshot({ path: `test-results/import-${theme}.png`, fullPage: true });
   });
 }
+
+test("an imported draft has the header fields once, each with its BT field", async ({ page, request }) => {
+  const invoice = { ...own, import: { profile: "Umlage", fileName: "Umlage November.xlsx", row: 8, warnings: [] } };
+  await mock(request, { "GET /invoices/own": { ...answer, invoice }, "POST /invoices/own/terms": { terms: [] } });
+  await page.goto("/invoices/own/?id=NEW-1");
+  await page.getByRole("button", { name: "Show BT fields" }).click();
+  await headerNamesItsTerms(page);
+});
 
 for (const theme of ["light", "dark"]) {
   test(`the BT fields of a draft pass the accessibility check in the ${theme} theme`, async ({ page, request }) => {

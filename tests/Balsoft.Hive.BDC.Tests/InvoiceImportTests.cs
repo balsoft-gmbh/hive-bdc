@@ -196,7 +196,8 @@ public sealed class InvoiceImportTests : IDisposable
         Assert.Contains(">FR40303265045</ram:ID>", xml);
         Assert.Contains($"<ram:ExemptionReason>{ReverseCharge}</ram:ExemptionReason>", xml);
         Assert.Contains("<ram:Description>14 Tage netto</ram:Description>", xml);
-        Assert.Matches(@"(?s)<ram:SpecifiedLineTradeSettlement>.*<ram:BillingSpecifiedPeriod>.*>20261101<.*>20261130<.*</ram:BillingSpecifiedPeriod>.*</ram:SpecifiedLineTradeSettlement>", xml);
+        Assert.Matches(@"(?s)<ram:ApplicableHeaderTradeSettlement>.*<ram:BillingSpecifiedPeriod>.*>20261101<.*>20261130<.*</ram:BillingSpecifiedPeriod>", xml);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(xml, "<ram:BillingSpecifiedPeriod>")); // on the invoice, not on the line as well
     }
 
     [Fact]
@@ -219,7 +220,7 @@ public sealed class InvoiceImportTests : IDisposable
         row[8] = "laufend";
         var created = Json(await Drop(Api(), Excel(row)))["created"]![0]!;
         Assert.Equal("importPeriod", created["warnings"]![0]!["code"]!.GetValue<string>());
-        Assert.Null(new OwnInvoiceStore(Db).Load(created["id"]!.GetValue<string>())!.Draft.PeriodFrom);
+        Assert.Null(new OwnInvoiceStore(Db).Load(created["id"]!.GetValue<string>())!.Draft.PeriodStart);
     }
 
     [Fact]
@@ -233,17 +234,28 @@ public sealed class InvoiceImportTests : IDisposable
         Assert.Equal(200, (await Issue(api, id, i => i["draft"]!["buyerVatId"] = "FR 40 303 265 045")).Status);
     }
 
-    [Theory] // X18
-    [InlineData("2026-11-01", "2026-10-31")]
-    [InlineData("2026-11-01", null)]
-    [InlineData(null, "2026-11-30")]
-    public async Task AHalfOrReversedPeriodStopsTheIssue(string? from, string? to)
+    [Fact]
+    public async Task APeriodThatEndsBeforeItStartsStopsTheIssue() // X18
     {
         var api = Api();
         string id = Json(await Drop(api, Excel(Row("03", 10m))))["created"]![0]!["id"]!.GetValue<string>();
-        var refused = await Issue(api, id, i => (i["draft"]!["periodFrom"], i["draft"]!["periodTo"]) = (from, to));
+        var refused = await Issue(api, id, i => (i["draft"]!["periodStart"], i["draft"]!["periodEnd"]) = ("2026-11-01", "2026-10-31"));
         Assert.Equal(400, refused.Status);
         Assert.Contains("periodInvalid", Encoding.UTF8.GetString(refused.Answer));
+        Assert.False(new OwnInvoiceStore(Db).Load(id)!.IsIssued);
+    }
+
+    [Theory] // X18: BR-CO-19 asks for one of the two
+    [InlineData("2026-11-01", null)]
+    [InlineData(null, "2026-11-30")]
+    public async Task OneDateOfThePeriodIsEnoughToIssue(string? start, string? end)
+    {
+        var api = Api();
+        string id = Json(await Drop(api, Excel(Row("03", 10m))))["created"]![0]!["id"]!.GetValue<string>();
+        var issued = await Issue(api, id, i => (i["draft"]!["periodStart"], i["draft"]!["periodEnd"]) = (start, end));
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        var draft = new OwnInvoiceStore(Db).Load(id)!.Draft;
+        Assert.Equal((start, end), (draft.PeriodStart?.ToString("yyyy-MM-dd"), draft.PeriodEnd?.ToString("yyyy-MM-dd")));
     }
 
     [Fact]
