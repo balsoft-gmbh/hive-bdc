@@ -26,6 +26,12 @@ public sealed class ApiCall(string method, string path, IReadOnlyDictionary<stri
     /// <summary>The app roles of the signed-in Entra user; null when the host has no Entra sign-in (the editor's local mode).</summary>
     public IReadOnlyCollection<string>? Roles { get; set; }
 
+    /// <summary>The caller as <see cref="P2Plus.CompanyAccess"/> names a person; null when the host does not know who it is.</summary>
+    public string? Person { get; set; }
+
+    /// <summary>The companies the caller sees, set before a route answers; null on a host without companies: everything.</summary>
+    internal P2Plus.CompanyScope? Scope { get; set; }
+
     public int Status { get; private set; } = 200;
 
     public byte[] Answer { get; private set; } = Array.Empty<byte>();

@@ -288,13 +288,91 @@ test("Users and roles: consent first, then a person list, roles dragged onto peo
   const deletes: string[] = [];
   page.on("request", (r) => r.method() === "DELETE" && deletes.push(new URL(r.url()).search));
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("The roles are saved.")).toBeVisible();
+  await expect(page.getByText("The changes are saved.")).toBeVisible();
   const sent = (await calls(request)).filter((c) => c.method !== "GET");
   expect(deletes).toEqual(["?assignment=a1"]);
   expect(sent.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
     { principalId: "u1", role: "FinanceManager" },
     { principalId: "u2", role: "Viewer" },
   ]);
+});
+
+const COMPANIES = [{ code: "MB", name: "Muster Bau GmbH", color: "#1F6FB2" }, { code: "MH", name: "Muster Holding GmbH", color: "" }];
+const withCompanies = {
+  ...people, companies: COMPANIES,
+  people: [
+    { ...people.people[0], companies: null },
+    { id: "u3", name: "Ada Admin", mail: "ada@example.test", roles: [{ role: "Administrator", assignment: "a3" }], companies: ["MH"] },
+    { id: "g1", name: "Accounting", mail: "", group: true, roles: [{ role: "Viewer", assignment: "a4" }], companies: null },
+  ],
+};
+
+test("companies are dragged onto a person and saved before the roles", async ({ page, request }) => {
+  await mock(request, {
+    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies, "PUT /users/companies": { ok: true }, "POST /users/roles": { ok: true },
+    "GET /users/search?q=Max": [{ id: "u2", name: "Max Kaufmann", mail: "max@example.test" }],
+  });
+  await page.goto("/users/");
+  const list = page.getByRole("region", { name: /^People/ });
+  const eva = list.locator(".user-row").filter({ hasText: "Eva Muster" });
+  await expect(eva).toContainText("All companies");
+  const sees = page.getByRole("list", { name: "Drop a company on Eva Muster" });
+  await expect(sees).toContainText("All companies");
+
+  const palette = page.getByRole("region", { name: "Companies to give" });
+  await palette.locator(".role-source").filter({ hasText: "Muster Holding GmbH" }).locator("strong").dragTo(sees);
+  await expect(sees).toContainText("Muster Holding GmbH");
+  await expect(sees).not.toContainText("All companies");
+  await expect(eva).toContainText("MH");
+  await page.getByRole("button", { name: "Take Muster Holding GmbH from Eva Muster" }).click();
+  await expect(sees).toContainText("No company: this person sees no invoices.");
+  await page.getByRole("button", { name: "Give All companies to Eva Muster" }).click();
+  await expect(page.getByRole("region", { name: "Save the changes" })).toContainText("No changes");
+  await palette.locator(".role-source").filter({ hasText: "Muster Bau GmbH" }).locator("strong").dragTo(eva);
+
+  await page.getByLabel("Name or mail").fill("Max");
+  await page.getByRole("button", { name: "Add Max Kaufmann" }).click();
+  await page.getByRole("button", { name: "Give Viewer to Max Kaufmann" }).click();
+  await page.getByRole("button", { name: "Give Muster Holding GmbH to Max Kaufmann" }).click();
+  await expect(page.getByText("3 changes not saved")).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("The changes are saved.")).toBeVisible();
+  expect((await calls(request)).filter((c) => c.method !== "GET").map((c) => c.body)).toEqual([
+    { principalId: "u1", name: "Eva Muster", companies: ["MB"] },
+    { principalId: "u2", name: "Max Kaufmann", companies: ["MH"] },
+    { principalId: "u2", role: "Viewer" },
+  ]);
+});
+
+test("an administrator's companies wait for a smaller role, a group gets none, and every company is said on its own", async ({ page, request }) => {
+  await mock(request, {
+    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": { ...withCompanies, canEdit: false, itMustDo: true }, "PUT /users/companies": { ok: true },
+  });
+  await page.goto("/users/");
+  const list = page.getByRole("region", { name: /^People/ });
+  await expect(list.locator(".user-row").filter({ hasText: "Ada Admin" })).toContainText("All companies");
+  await list.getByRole("button", { name: /Ada Admin/ }).click();
+  await expect(page.getByText("An Administrator always sees all companies.", { exact: false })).toBeVisible();
+  await list.getByRole("button", { name: /Accounting/ }).click();
+  await expect(page.getByText("This is a group.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Companies to give" })).toHaveCount(0);
+
+  // Entra refuses the roles; the companies are Hive BDC's own and stay editable.
+  await list.getByRole("button", { name: /Ada Admin/ }).click();
+  await expect(page.getByRole("button", { name: /^Give Viewer/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Give All companies to Ada Admin" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("The changes are saved.")).toBeVisible();
+  expect((await calls(request)).filter((c) => c.method === "PUT").map((c) => c.body)).toEqual([{ principalId: "u3", name: "Ada Admin", all: true }]);
+});
+
+test("a refused company change says why", async ({ page, request }) => {
+  await mock(request, { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies });
+  await page.route("**/api/users/companies", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ code: "companyUnknown", error: "x" }) }));
+  await page.goto("/users/");
+  await page.getByRole("button", { name: "Give Muster Bau GmbH to Eva Muster" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("1 changes were not saved: One of the companies no longer exists. Reload the page.")).toBeVisible();
 });
 
 test("Discard puts the roles back without a call", async ({ page, request }) => {
@@ -342,6 +420,7 @@ const screens: { name: string; path: string; answers: Record<string, unknown> }[
   { name: "companies", path: "/setup/?step=4", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /invoices/companies": { companies: [{ code: "MB", name: "Muster Bau GmbH", connectors: ["p2plus"], numberPattern: "", layoutFound: true }] } } },
   { name: "test run", path: "/setup/?step=6", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1) } },
   { name: "users", path: "/users/", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": people } },
+  { name: "users with companies", path: "/users/", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies } },
 ];
 
 for (const theme of ["light", "dark"]) {

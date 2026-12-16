@@ -7,6 +7,8 @@ import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fie
 import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
+import { RecordLine } from "@/components/created-changed";
+import { XRechnungBox } from "@/components/xrechnung-box";
 import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from "@/components/p2plus-fields";
 import { useT } from "@/components/i18n";
 import { apiMessage, kindKey, problemText as translateProblem, type Args } from "@/i18n";
@@ -128,6 +130,7 @@ function OwnEditor() {
   const [tab, setTab] = useState("edit");
   const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
+  const [adding, setAdding] = useState(false);
   const [preview, setPreview] = useState<{ url: string; warnings: string[] } | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewing, setPreviewing] = useState(false);
@@ -148,6 +151,7 @@ function OwnEditor() {
     try {
       take(await api<OwnAnswer>(`/invoices/own?id=${encodeURIComponent(id)}`));
       setEditing(false);
+      setAdding(false);
     } catch (e) {
       setError(message(e));
     }
@@ -309,8 +313,10 @@ function OwnEditor() {
   const contact = (which: ContactKey) => d[which] ?? EMPTY_CONTACT;
   const setContactField = (which: ContactKey, change: Partial<Contact>) => draftField(which, { ...contact(which), ...change });
   const current = answer.versions.at(-1);
+  const changed = invoice.changes.filter((c) => !c.added);
   const file = (v: number, format: string) => `/api/invoices/own/file?id=${encodeURIComponent(id)}&v=${v}&format=${format}`;
   const pattern = answer.company?.numberPattern;
+  const origin = answer.invoice.import;
 
   return (
     <>
@@ -328,7 +334,7 @@ function OwnEditor() {
           issued
             ? t("own.issuedBy", { when: berlinTime(invoice.issuedAt), who: invoice.issuedBy, company: answer.company?.name ?? invoice.company })
             : invoice.assignedNumber
-              ? t("own.notIssuedAssigned", { number: invoice.assignedNumber, file: invoice.import?.fileName ?? "" })
+              ? t("own.notIssuedAssigned", { number: invoice.assignedNumber })
               : pattern
                 ? t("own.notIssuedPattern", { company: answer.company?.name ?? invoice.company, pattern })
                 : t("own.notIssued", { company: answer.company?.name ?? invoice.company })
@@ -351,15 +357,25 @@ function OwnEditor() {
                   <a className="button secondary" href={file(current.issue, "zugferd")} download>
                     <Download size={15} /> ZUGFeRD
                   </a>
-                  {current.xrechnung && (
+                  {current.xrechnung ? (
                     <a className="button secondary" href={file(current.issue, "xrechnung")} download>
                       <Download size={15} /> XRechnung
                     </a>
+                  ) : (
+                    <button className="button secondary" aria-expanded={adding} disabled={!!busy || editing} onClick={() => setAdding(!adding)}>
+                      <FilePlus2 size={15} /> XRechnung
+                    </button>
                   )}
                 </>
               )}
               {answer.may.editIssued && !editing && (
-                <button className="button primary" onClick={() => setEditing(true)}>
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    setEditing(true);
+                    setAdding(false);
+                  }}
+                >
                   {t("own.editIssued")}
                 </button>
               )}
@@ -385,6 +401,11 @@ function OwnEditor() {
           ) : undefined
         }
       />
+      <RecordLine
+        created={{ by: answer.invoice.createdBy, at: answer.invoice.createdAt }}
+        changed={{ by: answer.invoice.modifiedBy, at: answer.invoice.modifiedAt }}
+        excel={origin?.fileId ? { id: origin.fileId, name: origin.fileName, row: origin.row } : null}
+      />
       {answer.companyProblems.length > 0 && !issued && (
         <Notice kind="warn">
           {(answer.companyMessages ?? answer.companyProblems.map((text) => ({ text }))).map((m) => problemText(m)).join(" ")}{" "}
@@ -402,28 +423,47 @@ function OwnEditor() {
       {error && <Notice kind="error">{error}</Notice>}
       {problems.length > 0 && (
         <Notice kind="error">
-          {problems.map((p, i) => (
-            <div key={i}>{problemText(p)}</div>
-          ))}
+          <div>
+            {problems.map((p, i) => (
+              <div key={i}>{problemText(p)}</div>
+            ))}
+          </div>
         </Notice>
       )}
       {!issued && openWarnings(invoice).length > 0 && (
         <Notice kind="warn">
-          {openWarnings(invoice).map((w, i) => (
-            <div key={i}>{problemText(w)}</div>
-          ))}
+          <div>
+            {openWarnings(invoice).map((w, i) => (
+              <div key={i}>{problemText(w)}</div>
+            ))}
+          </div>
         </Notice>
       )}
       {note && !dirty && <Notice kind="ok">{note}</Notice>}
       {issued && !editing && !answer.may.editIssued && <Notice kind="info">{t("own.readOnly")}</Notice>}
-      {issued && invoice.changes.length > 0 && (
+      {issued && changed.length > 0 && (
         <Notice kind="warn">
-          {invoice.changes.map((c) => (
+          {changed.map((c) => (
             <div key={c.issue}>{t("own.changedAfter", { issue: c.issue, who: c.by, when: berlinTime(c.at), reason: c.reason })}</div>
           ))}
         </Notice>
       )}
-      {current?.notes && <Notice kind="warn">{current.notes}</Notice>}
+      {adding && !editing && current && !current.xrechnung && (
+        <XRechnungBox
+          key={invoice.version}
+          answer={answer}
+          onClose={() => setAdding(false)}
+          onMade={(a) => {
+            take(a);
+            setAdding(false);
+            setNote(t("own.xrechnungMade"));
+            const link = document.createElement("a");
+            link.href = file(current.issue, "xrechnung");
+            link.download = "";
+            link.click();
+          }}
+        />
+      )}
       {editing && (
         <section className="panel editor-panel change-reason" aria-label={t("own.editIssued")}>
           <label className="field">
@@ -559,7 +599,7 @@ function OwnEditor() {
                   </span>
                   <input value={d.buyerEInvoiceAddress} onChange={(e) => draftField("buyerEInvoiceAddress", e.target.value)} />
                 </label>
-                <EInvoiceFormat value={d.eInvoiceFormat} onChange={(v) => draftField("eInvoiceFormat", v)} />
+                <EInvoiceFormat value={d.eInvoiceFormat} onChange={(v) => draftField("eInvoiceFormat", v)} decides />
               </div>
               <div className="editor-grid">
                 <label className="field">
@@ -963,6 +1003,21 @@ function OwnEditor() {
               ))}
             </tbody>
           </table>
+          {invoice.changes.map(
+            (c, i) =>
+              c.added && (
+                <p className="muted small" key={i}>
+                  {t("own.xrechnungAdded", {
+                    issue: c.issue,
+                    who: c.by,
+                    when: berlinTime(c.at),
+                    fields: Object.entries(c.added)
+                      .map(([term, value]) => `${term} ${value}`)
+                      .join(", "),
+                  })}
+                </p>
+              ),
+          )}
           <p className="muted small">{t("own.versionsNote", { date: germanDay(d.date) })}</p>
         </section>
       )}

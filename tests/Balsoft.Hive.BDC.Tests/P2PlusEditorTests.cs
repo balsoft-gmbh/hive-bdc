@@ -202,13 +202,13 @@ public sealed class P2PlusEditorTests : IDisposable
     {
         var store = new DraftStore(Path.Combine(_dir, "d.db"));
         var (_, draft) = Final(714m);
-        Assert.True(store.Save(draft, 0).Saved);
+        Assert.True(store.Save(draft, 0, "clerk").Saved);
         var stale = new DraftStore(Path.Combine(_dir, "d.db"));
-        var result = stale.Save(Final(714m).Draft, 0);
+        var result = stale.Save(Final(714m).Draft, 0, "clerk");
         Assert.False(result.Saved);
         Assert.Equal(1, result.Version);
         Assert.Equal(1, store.Load("m-2026-ar-21001")!.Version);
-        Assert.True(store.Save(draft, 1).Saved);
+        Assert.True(store.Save(draft, 1, "clerk").Saved);
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public sealed class P2PlusEditorTests : IDisposable
     {
         string path = Path.Combine(_dir, "d.db");
         var store = new DraftStore(path);
-        store.Save(Final(714m).Draft, 0);
+        store.Save(Final(714m).Draft, 0, "clerk");
         using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
         {
             conn.Open();
@@ -1074,10 +1074,10 @@ public sealed class P2PlusEditorTests : IDisposable
                 new DraftPosition { Position = 2, Text = "ITEM 1 ", Description = description },
             ],
         };
-        store.Save(Earlier("M-2025-AR-20001", "M-2025-AB-10001", "older text"), 0);
-        store.Save(Earlier("M-2025-AR-20002", "M-2025-AB-10001", "newer text\nsecond line"), 0);
-        store.Save(Earlier("M-2025-AR-20003", "M-2025-AB-99999", "other order"), 0);
-        store.Save(Earlier("M-2026-AR-21001", "M-2025-AB-10001", "the invoice itself"), 0);
+        store.Save(Earlier("M-2025-AR-20001", "M-2025-AB-10001", "older text"), 0, "clerk");
+        store.Save(Earlier("M-2025-AR-20002", "M-2025-AB-10001", "newer text\nsecond line"), 0, "clerk");
+        store.Save(Earlier("M-2025-AR-20003", "M-2025-AB-99999", "other order"), 0, "clerk");
+        store.Save(Earlier("M-2026-AR-21001", "M-2025-AB-10001", "the invoice itself"), 0, "clerk");
 
         var previous = store.LatestForOrder("M-2025-AB-10001", "M-2026-AR-21001");
         Assert.Equal("M-2025-AR-20002", previous!.InvoiceNo);

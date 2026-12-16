@@ -22,14 +22,7 @@ import {
   ServerCog,
   Sun,
 } from "lucide-react";
-import {
-  Menu as FluentMenu,
-  MenuDivider,
-  MenuItemLink,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-} from "@fluentui/react-components";
+import { Menu as FluentMenu, MenuDivider, MenuItemLink, MenuList, MenuPopover, MenuTrigger } from "@fluentui/react-components";
 import { type MessageKey } from "@/i18n";
 import { useSettings, useT } from "./i18n";
 import { chooseStartCompany } from "./p2plus-company";
@@ -46,7 +39,7 @@ import { CompanyAnnouncer, CompanyBadge, CompanyPicker } from "./p2plus-company"
 // the invoices (design 2026-12-06-one-console-with-invoices.md); each page shows when its feature is there.
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
-type Page = { href: string; label: MessageKey; sub?: MessageKey; icon: Icon; feature: keyof Features; admin?: boolean };
+type Page = { href: string; label: MessageKey; sub?: MessageKey; icon: Icon; feature: keyof Features | "any"; admin?: boolean };
 
 export const PAGES: { label: MessageKey; pages: Page[] }[] = [
   {
@@ -54,7 +47,7 @@ export const PAGES: { label: MessageKey; pages: Page[] }[] = [
     pages: [
       { href: "/", label: "nav.overview", icon: LayoutDashboard, feature: "instance" },
       { href: "/invoices/", label: "nav.invoices", icon: FileText, feature: "invoices" },
-      { href: "/history/", label: "nav.history", icon: History, feature: "instance" },
+      { href: "/history/", label: "nav.history", icon: History, feature: "any" },
     ],
   },
   {
@@ -70,6 +63,9 @@ export const PAGES: { label: MessageKey; pages: Page[] }[] = [
     ],
   },
 ];
+
+/** Whether this host has the page; the history is there with the service, the invoices or both. */
+export const hasPage = (page: Page, features: Features) => (page.feature === "any" ? features.instance || features.invoices : features[page.feature]);
 
 const ICON = { size: 18, strokeWidth: 1.75 };
 
@@ -102,7 +98,7 @@ const ACCOUNT_PAGE: Page = { href: "/account/", label: "settings.title", icon: U
 export function startTarget(startPage: string | undefined, pathname: string, home: string, features: Features): string | null {
   if (!startPage || pathname !== home || startPage === home) return null;
   const page = PAGES.flatMap((g) => g.pages).find((p) => p.href === startPage);
-  return page && features[page.feature] ? startPage : null;
+  return page && hasPage(page, features) ? startPage : null;
 }
 
 function Brand({ home = "/" }: { home?: string }) {
@@ -295,7 +291,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // invoices (Azure). On the server itself the host is 127.0.0.1, which names nothing.
   const serverName = /^(127|localhost|\[::1\])$/.test(instance) || instance === "" ? t("nav.thisServer") : instance;
   const holder = status?.license?.customer as string | undefined;
-  const groups = PAGES.map((g) => ({ ...g, pages: g.pages.filter((p) => me && features[p.feature] && (!p.admin || managesUsers(me))) })).filter((g) => g.pages.length > 0);
+  const groups = PAGES.map((g) => ({ ...g, pages: g.pages.filter((p) => me && hasPage(p, features) && (!p.admin || managesUsers(me))) })).filter(
+    (g) => g.pages.length > 0,
+  );
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">

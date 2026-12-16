@@ -20,9 +20,10 @@ public interface IStateStore
 
     /// <summary>
     /// Every step of the documents whose number, id or input file name contains <paramref name="search"/> (any case,
-    /// oldest step first, at most 20 documents), or the newest events of all documents when it is blank.
+    /// oldest step first, at most 20 documents), or the newest events of all documents when it is blank. With
+    /// <paramref name="exact"/> the steps of the one document with this id.
     /// </summary>
-    IReadOnlyList<DocumentEvent> Events(string? search, int limit);
+    IReadOnlyList<DocumentEvent> Events(string? search, int limit, bool exact = false);
 
     /// <summary>The last line of every document whose last step failed or is waiting, newest first.</summary>
     IReadOnlyList<DocumentEvent> Attention(int limit);

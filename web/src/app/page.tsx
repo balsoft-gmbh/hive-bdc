@@ -9,6 +9,7 @@ import { UpdateNotice } from "@/components/update-notice";
 import { useConsole } from "@/components/console-context";
 import { useCompany } from "@/components/p2plus-company";
 import { api } from "@/lib/api";
+import { stepsLink } from "@/lib/importhistory";
 import { attentionRows, germanDate, licenceWorks, rowsOfCompany } from "@/lib/logic";
 
 type Row = ReturnType<typeof attentionRows>[number] & { id: string };
@@ -23,7 +24,7 @@ export default function OverviewPage() {
   const [allCompanies, setAllCompanies] = useState(false);
   const { list, code } = useCompany();
   const companies = list?.companies ?? [];
-  const company = code === null ? null : companies.find((c) => c.code === code) ?? null;
+  const company = code === null ? null : (companies.find((c) => c.code === code) ?? null);
   const companyName = code === "" ? "Unassigned" : company ? `${company.name || company.code} (${company.code})` : "";
   const shown = rows && code !== null && !allCompanies ? rowsOfCompany(rows, code, companies) : rows;
 
@@ -57,7 +58,7 @@ export default function OverviewPage() {
       label: "Document",
       width: 170,
       render: (r) => (
-        <Link className="cell-link" href={`/history/?search=${encodeURIComponent(r.documentId)}`}>
+        <Link className="cell-link" href={stepsLink(r.documentId)}>
           {r.number}
         </Link>
       ),
@@ -79,7 +80,9 @@ export default function OverviewPage() {
     <>
       <PageHeading
         title={companyName ? `Overview: ${companyName}` : "Overview"}
-        description={companyName ? "What needs a look in this company, and what was delivered in all companies." : "What was delivered and what needs a look."}
+        description={
+          companyName ? "What needs a look in this company, and what was delivered in all companies." : "What was delivered and what needs a look."
+        }
       />
       <UpdateNotice view={updates} />
       {error && (

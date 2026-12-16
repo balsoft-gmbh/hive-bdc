@@ -108,6 +108,14 @@ export const defaults = (): Record<string, unknown> => ({
       { id: 41, at: "2026-11-19 08:12:03", documentId: "SI-0041", documentNumber: "SI-0041", documentType: "SalesInvoice", dataAreaId: "1000", input: "", step: "failed", target: "Blob container", state: "error", message: "The container answered 403." },
     ],
   },
+  "GET /history/documents": {
+    more: false,
+    documents: [
+      { id: 42, at: "2026-11-19T08:14:10+01:00", documentId: "SI-0042", documentNumber: "SI-0042", documentType: "SalesInvoice", dataAreaId: "1000", input: "", source: "", step: "done", state: "ok", message: "Delivered." },
+      { id: 41, at: "2026-11-19T08:12:03+01:00", documentId: "SI-0041", documentNumber: "SI-0041", documentType: "SalesInvoice", dataAreaId: "1000", input: "", source: "", step: "failed", state: "failed", message: "The container answered 403." },
+    ],
+  },
+  "GET /invoices/imports": { more: false, imports: [] },
   "POST /history/retry": { ok: true, message: "Back in the queue." },
   "GET /setup/identity": {
     objectId: "00000000-0000-0000-0000-000000000001",

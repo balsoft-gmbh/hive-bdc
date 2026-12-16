@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ContentDispositionHeaderValue = Microsoft.Net.Http.Headers.ContentDispositionHeaderValue;
 
 namespace Balsoft.Hive.BDC.Hosting;
 
@@ -47,6 +48,9 @@ public sealed class ConsoleWebHost : BackgroundService
         _version = version;
         _port = port;
     }
+
+    /// <summary>The settings limit people to companies, but the companies could not be used: then only an Administrator sees documents.</summary>
+    public bool LimitsUnreadable { get; init; }
 
     /// <summary>Asks Entra whether a tenant exists (tests give an answer of their own).</summary>
     internal Func<string, CancellationToken, Task<TenantCheck>> TenantLookup { get; set; } = Hosting.TenantLookup.CheckAsync;
@@ -196,6 +200,7 @@ public sealed class ConsoleWebHost : BackgroundService
         var call = new ApiCall(http.Request.Method, apiPath, query, body)
         {
             User = session?.User ?? Environment.UserName, Roles = session?.Roles, RawBody = bytes,
+            Person = session is null ? CompanyAccess.AccountKey(Environment.UserName) : session.Key,
         };
         IReadOnlyCollection<string> roles = session?.Roles ?? [];
         if ((call.Method, call.Path) == ("GET", "/me"))
@@ -252,6 +257,8 @@ public sealed class ConsoleWebHost : BackgroundService
                         : new { error = $"This needs the role {needed}.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = needed } });
                     return;
                 }
+                call.Scope = _api is { } invoices ? invoices.DocumentsOf(call)
+                    : LimitsUnreadable && !ApiRoles.Allows(roles, ApiRoles.Administrator) ? CompanyScope.Nothing : null;
                 await _instance.Route(call);
             }
         }
@@ -268,9 +275,7 @@ public sealed class ConsoleWebHost : BackgroundService
         if (call.ContentType is { } type)
         {
             http.Response.ContentType = type;
-            string name = call.FileName ?? "document";
-            http.Response.Headers["Content-Disposition"] =
-                $"{(call.Inline ? "inline" : "attachment")}; filename=\"{name}\"; filename*=UTF-8''{Uri.EscapeDataString(name)}";
+            http.Response.Headers.ContentDisposition = Disposition(call.FileName ?? "document", call.Inline);
             // The editor shows a PDF in a frame of its own page; nothing else may frame it. No sandbox on the PDF: Chrome
             // then refuses to show it at all. Pictures get no script at all.
             http.Response.Headers["Content-Security-Policy"] = type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
@@ -295,6 +300,67 @@ public sealed class ConsoleWebHost : BackgroundService
         public string? Role { get; set; }
     }
 
+    private sealed class CompaniesDto
+    {
+        public string? PrincipalId { get; set; }
+        public string? Account { get; set; }
+        public string? Name { get; set; }
+
+        /// <summary>True: every company. Said on its own, so a request without a list never opens them all.</summary>
+        public bool All { get; set; }
+        public List<string>? Companies { get; set; }
+    }
+
+    internal static string Disposition(string fileName, bool inline)
+    {
+        var header = new ContentDispositionHeaderValue(inline ? "inline" : "attachment");
+        header.SetHttpFileName(fileName);
+        return header.ToString();
+    }
+
+    /// <summary>The companies the page can assign; null when there are none or the invoices are not licensed.</summary>
+    private IEnumerable<object>? AssignableCompanies()
+        => _api is { Licensed: true } && _api.Assignable() is { Count: > 0 } list ? list.Select(c => new { code = c.Code, name = c.Name, color = c.Color }) : null;
+
+    /// <summary>The companies of one person that still exist, or null for every company.</summary>
+    private static List<string>? CompaniesOf(IReadOnlyDictionary<string, CompanyAccess> access, IReadOnlyList<P2PlusCompany> known, string key)
+        => access.TryGetValue(key, out var own)
+            ? known.Select(c => c.Code).Where(c => (own.Companies ?? []).Contains(c, StringComparer.OrdinalIgnoreCase)).ToList() : null;
+
+    /// <summary>PUT /users/companies: which companies a person sees. It is kept in the settings file, so it needs no right in Entra.</summary>
+    private async Task SaveCompaniesOf(HttpContext http, ApiCall call, string by)
+    {
+        CompaniesDto dto;
+        try { dto = JsonSerializer.Deserialize<CompaniesDto>(call.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); }
+        catch (JsonException) { dto = new(); }
+        string? key = _signIn is { } signIn
+            ? Guid.TryParse(dto.PrincipalId, out var id) ? CompanyAccess.EntraKey(signIn.TenantId, id.ToString()) : null
+            : dto.Account?.Trim() is { Length: > 0 } account ? CompanyAccess.AccountKey(account) : null;
+        if (AssignableCompanies() is null || key is null || dto.All == (dto.Companies is not null))
+        {
+            await Write(http, 400, new { ok = false, code = "companiesUnreadable", error = "Name the person and their companies." });
+            return;
+        }
+        string name = (dto.Name ?? dto.Account ?? "").Trim();
+        try
+        {
+            if (!_api!.Assign(key, name.Length > 200 ? name[..200] : name, dto.All ? null : dto.Companies))
+            {
+                await Write(http, 400, new { ok = false, code = "companyUnknown", error = "One of the companies no longer exists. Reload the page." });
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+        {
+            _log.LogError(ex, "Users and roles: the companies of a person could not be saved.");
+            await Write(http, 500, new { ok = false, code = "settingsNotSaved", error = "The settings file could not be changed: " + ex.Message });
+            return;
+        }
+        _log.LogInformation("Users and roles: {User} set the companies of {Person} to {Companies}.", LocalStatusServer.ForLog(by), LocalStatusServer.ForLog(key),
+            dto.All ? "all" : LocalStatusServer.ForLog(string.Join(", ", dto.Companies!)));
+        await Write(http, 200, new { ok = true });
+    }
+
     /// <summary>
     /// The Users and roles page: with Entra sign-in the app role assignments through Microsoft Graph with the signed-in
     /// Administrator's own token; without sign-in the lists of HiveBDC:P2Plus:Roles (design 2026-12-08-onboarding-wizard.md).
@@ -312,6 +378,11 @@ public sealed class ConsoleWebHost : BackgroundService
             await Write(http, 403, new { error = "Only an Administrator manages users and roles.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = ApiRoles.Administrator } });
             return;
         }
+        if ((call.Method, call.Path) == ("PUT", "/users/companies"))
+        {
+            await SaveCompaniesOf(http, call, session.User);
+            return;
+        }
         string? token = _signIn.GraphToken(session.Id);
         if (token is null)
         {
@@ -326,10 +397,21 @@ public sealed class ConsoleWebHost : BackgroundService
                 case ("GET", "/users"):
                     var people = await directory.ListAsync(ct);
                     bool refused = _directoryRefused.ContainsKey(session.Id);
+                    string prefix = CompanyAccess.EntraPrefix(_signIn.TenantId);
+                    var access = _api?.Access() ?? new Dictionary<string, CompanyAccess>();
+                    var known = _api?.Assignable() ?? [];
+                    // Who has a role through a group only is not in the directory's list; their companies name them.
+                    var others = access.Where(a => a.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                            && !people.Any(p => string.Equals(p.Id, a.Key[prefix.Length..], StringComparison.OrdinalIgnoreCase)))
+                        .Select(a => new RolePerson(a.Key[prefix.Length..], a.Value.Name.Length > 0 ? a.Value.Name : a.Key[prefix.Length..], "", []));
                     await Write(http, 200, new
                     {
-                        mode = "entra", needsConsent = false, canEdit = !refused, itMustDo = refused, roles,
-                        people = people.Select(p => new { id = p.Id, name = p.Name, mail = p.Mail, roles = p.Assignments.Select(a => new { role = a.Role, assignment = a.Assignment }) }),
+                        mode = "entra", needsConsent = false, canEdit = !refused, itMustDo = refused, roles, companies = AssignableCompanies(),
+                        people = people.Concat(others).Select(p => new
+                        {
+                            id = p.Id, name = p.Name, mail = p.Mail, group = p.Group, companies = CompaniesOf(access, known, prefix + p.Id),
+                            roles = p.Assignments.Select(a => new { role = a.Role, assignment = a.Assignment }),
+                        }),
                     });
                     return;
                 case ("GET", "/users/search"):
@@ -379,12 +461,27 @@ public sealed class ConsoleWebHost : BackgroundService
     private async Task LocalUsers(HttpContext http, ApiCall call, string[] roles)
     {
         var lists = _instance!.ReadLocalRoles();
+        if (call.Method == "PUT" && call.Path == "/users/companies")
+        {
+            await SaveCompaniesOf(http, call, call.User ?? "");
+            return;
+        }
         if (call.Method == "GET" && call.Path == "/users")
         {
-            var people = lists.SelectMany(kv => kv.Value.Select(a => (Account: a, Role: kv.Key)))
+            var access = _api?.Access() ?? new Dictionary<string, CompanyAccess>();
+            var known = _api?.Assignable() ?? [];
+            var named = lists.SelectMany(kv => kv.Value.Select(a => (Account: a, Role: kv.Key)))
                 .GroupBy(x => x.Account, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new { id = g.Key, name = g.Key, mail = "", roles = g.Select(x => new { role = x.Role, assignment = "" }) });
-            await Write(http, 200, new { mode = "local", needsConsent = false, canEdit = true, itMustDo = false, roles, people });
+                .Select(g => (Account: g.Key, Roles: g.Select(x => x.Role).ToList())).ToList();
+            var others = access.Where(a => a.Key.StartsWith(CompanyAccess.AccountPrefix, StringComparison.OrdinalIgnoreCase)
+                    && !named.Any(n => string.Equals(CompanyAccess.AccountKey(n.Account), a.Key, StringComparison.OrdinalIgnoreCase)))
+                .Select(a => (Account: a.Value.Name.Length > 0 ? a.Value.Name : a.Key[CompanyAccess.AccountPrefix.Length..], Roles: new List<string>()));
+            var people = named.Concat(others).Select(p => new
+            {
+                id = p.Account, name = p.Account, mail = "", group = false, companies = CompaniesOf(access, known, CompanyAccess.AccountKey(p.Account)),
+                roles = p.Roles.Select(r => new { role = r, assignment = "" }),
+            });
+            await Write(http, 200, new { mode = "local", needsConsent = false, canEdit = true, itMustDo = false, roles, companies = AssignableCompanies(), people });
             return;
         }
         string account, role;

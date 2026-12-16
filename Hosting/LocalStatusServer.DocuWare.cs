@@ -105,7 +105,7 @@ public sealed partial class LocalStatusServer
         int limit = int.TryParse(call.Query("limit"), out var n) ? Math.Clamp(n, 1, 1000) : 200;
         return new
         {
-            events = _ledger.Attention(limit).Select(e => new
+            events = SeenAttention(call, limit).Select(e => new
             {
                 id = e.Id,
                 at = e.At,
@@ -129,7 +129,8 @@ public sealed partial class LocalStatusServer
         catch (Exception ex) { Respond(call, 400, new { ok = false, message = "Invalid JSON: " + ex.Message }); return; }
         var options = _optsMonitor.CurrentValue;
         options.Normalize();
-        var moved = DocumentProcessor.PutBackForRetry(options, dto?.DocumentId ?? "");
+        string documentId = dto?.DocumentId ?? "";
+        var moved = MayRetry(call, documentId) ? DocumentProcessor.PutBackForRetry(options, documentId) : [];
         Respond(call, 200, new
         {
             ok = moved.Count > 0,

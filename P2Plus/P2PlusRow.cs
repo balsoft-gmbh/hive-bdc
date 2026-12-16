@@ -41,6 +41,18 @@ public sealed partial class P2PlusRow
         _ => null,
     };
 
+    /// <summary>
+    /// When something happened, for the console: "2026-12-16" for a date without a time, else with the offset of Berlin,
+    /// whose local time P2Plus stores; "" without a value.
+    /// </summary>
+    public string Moment(string column)
+    {
+        if (this[column] is not DateTime d) return Date(column)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+        return d.TimeOfDay == TimeSpan.Zero
+            ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : new DateTimeOffset(DateTime.SpecifyKind(d, DateTimeKind.Unspecified), Berlin.Zone.GetUtcOffset(d)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
+    }
+
     public decimal Amount(string column) => this[column] switch
     {
         decimal m => m,
@@ -90,6 +102,21 @@ public sealed record InvoiceSummary(
 {
     /// <summary>The issuing plant (AOWERK), which with the printed number decides the company.</summary>
     public string Plant { get; init; } = "";
+
+    /// <summary>When P2Plus got the invoice (INSDATE), as <see cref="P2PlusRow.Moment"/> writes it.</summary>
+    public string CreatedAt { get; init; } = "";
+}
+
+/// <summary>The time zone of the companies and of the times P2Plus stores.</summary>
+internal static class Berlin
+{
+    public static readonly TimeZoneInfo Zone = Find();
+
+    private static TimeZoneInfo Find()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.Local; }
+    }
 }
 
 /// <summary>A P2Plus customer offered as the buyer of an invoice made in Hive BDC.</summary>

@@ -265,7 +265,8 @@ if (runMode == RunModes.Local)
             if (networkProblem is not null) consoleLog.LogError("{Problem}", networkProblem);
             return new ConsoleWebHost(invoices?.Api, new ConsoleSite(consoleRoot), consoleLog, appVersion, consolePort, invoices?.SignIn,
                 sp.GetRequiredService<LocalStatusServer>(),
-                new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)), network);
+                new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)), network)
+                { LimitsUnreadable = invoices is null && builder.Configuration.GetSection($"{sectionName}:P2Plus:CompanyAccess").GetChildren().Any() };
         });
     }
 }

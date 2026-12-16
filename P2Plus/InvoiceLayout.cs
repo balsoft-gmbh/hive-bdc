@@ -15,7 +15,7 @@ namespace Balsoft.Hive.BDC.P2Plus;
 /// PaymentTerms, VatNote, BuyerVatNote, SellerVatNote, Remark (its bold words with {{Remark:rich}}), DueDateUnlessRemark (the
 /// due date, empty when the remark names it); lists
 /// Positions (Position.No, Position.Number, Position.Title, Position.Description, Position.Quantity, Position.Unit,
-/// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.Net, VatRate.Vat) and
+/// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.RateShort "19", VatRate.Net, VatRate.Vat) and
 /// Deductions (Deduction.Ordinal, Deduction.Kind, Deduction.Number, Deduction.Date, Deduction.PaymentDate,
 /// Deduction.Net, Deduction.VatRate, Deduction.Vat, Deduction.Gross). Amounts and dates are set as German invoices
 /// print them.
@@ -98,6 +98,7 @@ public static partial class InvoiceLayout
             var item = d.Add("VatRates");
             item["VatRate.Rate"] = Rate(rate);
             item["VatRate.RateExact"] = Amount(rate);
+            item["VatRate.RateShort"] = rate.ToString("0.##", German);
             item["VatRate.Net"] = Amount(rateNet);
             item["VatRate.Vat"] = Amount(rateVat);
             net += rateNet;

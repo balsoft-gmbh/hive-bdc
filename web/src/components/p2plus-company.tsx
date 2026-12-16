@@ -14,9 +14,9 @@ import { api } from "@/lib/api";
 import {
   inkOn,
   isCompanyColor,
+  offersUnassigned,
   selectedCompany,
   UNASSIGNED,
-  usesP2Plus,
   type CompanyList,
   type EditorMe,
 } from "@/lib/p2pluslogic";
@@ -55,7 +55,7 @@ export function useCompany() {
           const chosen = selectedCompany(stored(), l.companies);
           setCode(
             chosen === UNASSIGNED &&
-              !usesP2Plus(l.companies) &&
+              !offersUnassigned(l) &&
               l.companies.length > 0
               ? l.companies[0].code
               : chosen,
@@ -159,13 +159,13 @@ export function CompanyPicker({ onNavigate }: { onNavigate?: () => void }) {
       ? "Hive BDC"
       : company
         ? company.name || company.code
-        : t("company.unassigned");
+        : t(list.restricted ? "company.none" : "company.unassigned");
   const sub =
     !list || code === null
       ? t("company.editor")
       : company
         ? t("company.code", { code: company.code })
-        : t("company.unassignedSub");
+        : t(list.restricted ? "company.noneSub" : "company.unassignedSub");
   return (
     <FluentMenu
       positioning="below-start"
@@ -211,7 +211,7 @@ export function CompanyPicker({ onNavigate }: { onNavigate?: () => void }) {
               {c.name || c.code}
             </MenuItemRadio>
           ))}
-          {list && usesP2Plus(list.companies) && (
+          {list && offersUnassigned(list) && (
             <MenuItemRadio name="company" value={UNASSIGNED_ITEM}>
               {t("company.unassigned")}
             </MenuItemRadio>
@@ -237,7 +237,9 @@ export function CompanyBadge() {
   const flash = useFlash(code);
   if (!list || code === null) return null;
   const company = list.companies.find((c) => c.code === code);
-  const name = company ? company.name || company.code : t("company.unassigned");
+  const name = company
+    ? company.name || company.code
+    : t(list.restricted ? "company.none" : "company.unassigned");
   return (
     <div
       className={`company-pill${flash ? " changed" : ""}`}
@@ -269,7 +271,9 @@ export function CompanyAnnouncer() {
       const c = list.companies.find((x) => x.code === code);
       setSaid(
         t("company.changed", {
-          name: c ? c.name || c.code : t("company.unassigned"),
+          name: c
+            ? c.name || c.code
+            : t(list.restricted ? "company.none" : "company.unassigned"),
         }),
       );
     }

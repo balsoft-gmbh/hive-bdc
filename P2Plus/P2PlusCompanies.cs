@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Balsoft.Hive.BDC.Configuration;
 
 namespace Balsoft.Hive.BDC.P2Plus;
 
@@ -190,8 +191,8 @@ public static class P2PlusCompanies
 }
 
 /// <summary>
-/// Reads and writes HiveBDC:P2Plus:Companies in the editor's settings file; every other setting in the file stays as it
-/// is. The file is replaced in one step (write to a temporary file, then move).
+/// Reads and writes HiveBDC:P2Plus:Companies and HiveBDC:P2Plus:CompanyAccess in the editor's settings file; every other
+/// setting in the file stays as it is. Every writer of the file shares one lock and replaces it in one step.
 /// </summary>
 public sealed class CompanyStore(string settingsFile)
 {
@@ -207,13 +208,47 @@ public sealed class CompanyStore(string settingsFile)
 
     public void Save(IReadOnlyList<P2PlusCompany> companies)
     {
-        var root = Root();
-        var bdc = root["HiveBDC"] as JsonObject ?? (JsonObject)(root["HiveBDC"] = new JsonObject());
-        var p2 = bdc["P2Plus"] as JsonObject ?? (JsonObject)(bdc["P2Plus"] = new JsonObject());
-        p2["Companies"] = JsonSerializer.SerializeToNode(companies, new JsonSerializerOptions { PropertyNamingPolicy = null });
-        string temp = File + ".tmp";
-        System.IO.File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        System.IO.File.Move(temp, File, overwrite: true);
+        SettingsFile.Update(File, section =>
+        {
+            P2Plus(section)["Companies"] = JsonSerializer.SerializeToNode(companies);
+            return true;
+        });
+    }
+
+    /// <summary>The companies per person (<see cref="CompanyAccess"/>); empty when nobody is limited. Throws when the file or the list cannot be read.</summary>
+    public IReadOnlyDictionary<string, CompanyAccess> Access()
+    {
+        var stored = Root()["HiveBDC"]?["P2Plus"]?["CompanyAccess"]?.Deserialize<Dictionary<string, CompanyAccess?>>(DraftStore.Json) ?? [];
+        return new Dictionary<string, CompanyAccess>(stored.Select(p => KeyValuePair.Create(p.Key, p.Value ?? new CompanyAccess())), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Sets one person's companies; null: the person sees every company.</summary>
+    public void SetAccess(string person, CompanyAccess? access)
+    {
+        SettingsFile.Update(File, section =>
+        {
+            var p2 = P2Plus(section);
+            if (p2["CompanyAccess"] is { } node and not JsonObject)
+                throw new InvalidOperationException($"HiveBDC:P2Plus:CompanyAccess in {File} is not a list of people, so it was not changed.");
+            if (p2["CompanyAccess"] is not JsonObject people)
+            {
+                if (access is null) return false;
+                people = new JsonObject();
+                p2["CompanyAccess"] = people;
+            }
+            foreach (var key in people.Select(p => p.Key).Where(k => string.Equals(k, person, StringComparison.OrdinalIgnoreCase)).ToList()) people.Remove(key);
+            if (access is not null) people[person] = JsonSerializer.SerializeToNode(access);
+            if (people.Count == 0) p2.Remove("CompanyAccess");
+            return true;
+        });
+    }
+
+    private static JsonObject P2Plus(JsonObject section)
+    {
+        if (section["P2Plus"] is JsonObject p2) return p2;
+        p2 = new JsonObject();
+        section["P2Plus"] = p2;
+        return p2;
     }
 
     private JsonObject Root()

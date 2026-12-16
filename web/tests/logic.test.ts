@@ -1,7 +1,7 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionRows, boardChanges, boardOf, dropOnBoard, leaveRole, changeLine, conflictView, dayLine, germanDate, greeting, initials, licenceLine, newestFirst, rowsOfCompany, stepLabel, themeShown, topRole, typeLabel } from '../src/lib/logic';
+import { attentionRows, boardChanges, boardOf, companyBoardOf, companyChanges, dropOnBoard, giveCompany, takeCompany, leaveRole, changeLine, conflictView, dayLine, germanDate, greeting, initials, licenceLine, newestFirst, rowsOfCompany, stepLabel, themeShown, topRole, typeLabel } from '../src/lib/logic';
 
 test('the highest role wins and unknown roles are ignored', () => {
   assert.equal(topRole(['viewer', 'Administrator']), 'Administrator');
@@ -141,4 +141,20 @@ test('the role board moves a person between roles, adds from the directory, and 
   });
   assert.deepEqual(boardChanges(saved, dropOnBoard(saved, 'eva', 'FinanceUser', 'FinanceUser')), { add: [], remove: [] });
   assert.equal(dropOnBoard(saved, 'eva', null, 'Nope'), saved);
+});
+
+test('the first company ends "every company", the last one taken leaves none, and Save sends only who changed', () => {
+  const saved = companyBoardOf([{ id: 'eva', companies: null }, { id: 'max', companies: ['MB', 'XY'] }, { id: 'ana' }]);
+  assert.deepEqual(saved, { eva: null, max: ['MB', 'XY'], ana: null });
+  let draft = giveCompany(saved, 'eva', 'MB');
+  assert.deepEqual(draft.eva, ['MB']);
+  assert.equal(giveCompany(draft, 'eva', 'MB'), draft);
+  draft = takeCompany(draft, 'eva', 'MB');
+  assert.deepEqual(draft.eva, []);
+  draft = giveCompany(draft, 'new', 'XY');
+  draft = giveCompany(takeCompany(draft, 'max', 'MB'), 'max', 'MB');
+  assert.deepEqual(draft.max, ['XY', 'MB']);
+  assert.deepEqual(companyChanges(saved, draft), [{ person: 'eva', companies: [] }, { person: 'new', companies: ['XY'] }]);
+  assert.deepEqual(companyChanges(saved, giveCompany(draft, 'max', null)).find((c) => c.person === 'max'), { person: 'max', companies: null });
+  assert.deepEqual(companyChanges(saved, saved), []);
 });

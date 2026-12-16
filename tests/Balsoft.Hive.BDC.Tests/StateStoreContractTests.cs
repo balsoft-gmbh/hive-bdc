@@ -21,6 +21,7 @@ public static class StateStoreScenarios
         [nameof(ASearchFindsPartOfTheNumberIdOrFileNameAndTreatsWildcardsAsText)] = ASearchFindsPartOfTheNumberIdOrFileNameAndTreatsWildcardsAsText,
         [nameof(ASearchMatchesAnEarlierInputOrNumberOfTheDocument)] = ASearchMatchesAnEarlierInputOrNumberOfTheDocument,
         [nameof(ASearchReturnsTheTwentyNewestMatchingDocuments)] = ASearchReturnsTheTwentyNewestMatchingDocuments,
+        [nameof(AWholeIdReturnsOnlyThatDocumentWithItsNewestSteps)] = AWholeIdReturnsOnlyThatDocumentWithItsNewestSteps,
         [nameof(TheNewestStepsComeFromAllDocumentsOldestFirst)] = TheNewestStepsComeFromAllDocumentsOldestFirst,
         [nameof(NeedsAttentionListsDocumentsWhoseLastStepFailedOrWaits)] = NeedsAttentionListsDocumentsWhoseLastStepFailedOrWaits,
         [nameof(AStoredStepIsCleanedAndHasItsTimeAndId)] = AStoredStepIsCleanedAndHasItsTimeAndId,
@@ -139,6 +140,16 @@ public static class StateStoreScenarios
 
         var found = store.Events("batch", 5000);
         Assert.Equal(Enumerable.Range(5, 20).Select(i => $"doc{i:D2}"), found.Select(e => e.DocumentId));
+    }
+
+    private static void AWholeIdReturnsOnlyThatDocumentWithItsNewestSteps(IStateStore store)
+    {
+        for (int i = 0; i < 30; i++) store.RecordEvent(new DocumentEvent("1" + i, "x.json", "done", "ok", "other"));
+        foreach (string message in new[] { "one", "two", "three" }) store.RecordEvent(new DocumentEvent("1", "1.json", "read", "ok", message));
+        for (int i = 0; i < 30; i++) store.RecordEvent(new DocumentEvent("2" + i + "1", "1.json", "done", "ok", "other"));
+        Assert.Equal(new[] { "one", "two", "three" }, store.Events("1", 10, exact: true).Select(e => e.Message));
+        Assert.Equal(new[] { "two", "three" }, store.Events("1", 2, exact: true).Select(e => e.Message));
+        Assert.Empty(store.Events("x.json", 10, exact: true));
     }
 
     private static void TheNewestStepsComeFromAllDocumentsOldestFirst(IStateStore store)

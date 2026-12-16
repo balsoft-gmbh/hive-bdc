@@ -94,15 +94,18 @@ public sealed class OnboardingTests : IDisposable
     [Fact]
     public async Task ASettingsSaveKeepsTheInvoiceCompaniesTheSignInAndTheConsole()
     {
+        new CompanyStore(Settings).SetAccess("entra:t:p", new CompanyAccess { Name = "Eva", Companies = ["MB"] });
         var api = Instance();
         Assert.Equal(200, (await Call(api, "POST", "/setup/pause")).Status);
         var (_, config) = await Call(api, "GET", "/config");
+        Assert.DoesNotContain("entra:t:p", config.ToJsonString());
         config["baseVersion"] = config["version"]!.GetValue<string>();
         var call = new ApiCall("POST", "/config", new Dictionary<string, string>(), config.ToJsonString());
         await api.Route(call);
         Assert.Equal(200, call.Status);
         var section = Section();
         Assert.Equal("MB", (string?)section["P2Plus"]!["Companies"]![0]!["Code"]);
+        Assert.Equal("MB", (string?)section["P2Plus"]!["CompanyAccess"]!["entra:t:p"]!["Companies"]![0]);
         Assert.True(section["Console"]!["Enabled"]!.GetValue<bool>());
     }
 
@@ -412,20 +415,23 @@ public sealed class OnboardingTests : IDisposable
         }
     }
 
-    private (ConsoleWebHost Host, EditorSignIn SignIn, FakeDirectory Directory) EntraHost()
+    private EditorApi Invoices() => new(new EditorSignInTests.NoSource(), new DraftStore(Path.Combine(_dir, "drafts.db")), () => true,
+        new P2PlusOptions(), new CompanyStore(Settings));
+
+    private (ConsoleWebHost Host, EditorSignIn SignIn, FakeDirectory Directory) EntraHost(EditorApi? invoices = null)
     {
         var signIn = new EditorSignIn(new SignInOptions { TenantId = Tenant, ClientId = Client }, new HttpClient());
         var directory = new FakeDirectory();
-        var host = new ConsoleWebHost(null, new ConsoleSite(Path.Combine(_dir, "console")), NullLogger.Instance, "9.9.9", 0, signIn, Instance())
+        var host = new ConsoleWebHost(invoices, new ConsoleSite(Path.Combine(_dir, "console")), NullLogger.Instance, "9.9.9", 0, signIn, Instance())
         {
             DirectoryFor = (_, _) => directory,
         };
         return (host, signIn, directory);
     }
 
-    private static string Session(EditorSignIn signIn, string role, string? graph = null)
+    private static string Session(EditorSignIn signIn, string role, string? graph = null, string key = "")
     {
-        var session = new EditorSession(Guid.NewGuid().ToString("N"), "eva@example.test", "Eva", [role], DateTimeOffset.UtcNow.AddHours(1));
+        var session = new EditorSession(Guid.NewGuid().ToString("N"), "eva@example.test", "Eva", [role], DateTimeOffset.UtcNow.AddHours(1), key);
         signIn.Remember(session, graph);
         return $"{EditorSignIn.Cookie}={session.Id}";
     }
@@ -481,6 +487,171 @@ public sealed class OnboardingTests : IDisposable
         var list = await Serve(host, "/api/users", cookie: admin);
         Assert.Contains("\"canEdit\":false", list.Body);
         Assert.Contains("\"itMustDo\":true", list.Body);
+    }
+
+    private sealed class Graph : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            string answer = request.RequestUri!.AbsolutePath.EndsWith("/appRoleAssignedTo", StringComparison.Ordinal)
+                ? """
+                  { "value": [ { "id": "a1", "appRoleId": "r1", "principalId": "p1", "principalType": "User", "principalDisplayName": "Eva Muster" },
+                               { "id": "a2", "appRoleId": "r1", "principalId": "g1", "principalType": "Group", "principalDisplayName": "Accounting" } ] }
+                  """
+                : """{ "id": "sp", "appRoles": [ { "id": "r1", "value": "Viewer" } ] }""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer) });
+        }
+    }
+
+    [Fact]
+    public async Task TheDirectoryTellsAGroupFromAPerson()
+    {
+        var people = await new GraphRoleDirectory(new HttpClient(new Graph()), "token", Client).ListAsync(CancellationToken.None);
+        Assert.Equal([("Accounting", true), ("Eva Muster", false)], people.Select(p => (p.Name, p.Group)));
+    }
+
+    private const string Eva = "5a6b7c8d-0000-4000-8000-00000000000a";
+    private const string Max = "5a6b7c8d-0000-4000-8000-00000000000b";
+
+    private static string Json(object body) => JsonSerializer.Serialize(body);
+
+    [Fact]
+    public async Task AnAdministratorAssignsCompaniesAndThePersonSeesThemFromTheNextCall()
+    {
+        new CompanyStore(Settings).Save([new P2PlusCompany { Code = "MB", Name = "Company GmbH" }, new P2PlusCompany { Code = "XY", Name = "Other GmbH" }]);
+        var (host, signIn, directory) = EntraHost(Invoices());
+        directory.People[0] = directory.People[0] with { Id = Eva };
+        string admin = Session(signIn, AppRoles.Administrator, "graph");
+        string eva = Session(signIn, AppRoles.FinanceUser, key: CompanyAccess.EntraKey(Tenant, Eva));
+        string max = Session(signIn, AppRoles.FinanceUser, key: CompanyAccess.EntraKey(Tenant, Max));
+        async Task<string> Seen(string cookie) => string.Join(",", JsonNode.Parse((await Serve(host, "/api/invoices/companies", cookie: cookie)).Body)!["companies"]!
+            .AsArray().Select(c => (string?)c!["code"]));
+        async Task<int> Put(object body, string cookie) => (await Serve(host, "/api/users/companies", "PUT", Json(body), cookie)).Status;
+
+        Assert.Equal("MB,XY", await Seen(eva));
+        Assert.Equal(200, await Put(new { principalId = Eva.ToUpperInvariant(), name = "Eva Muster", companies = new[] { "xy" } }, admin));
+        Assert.Equal("XY", await Seen(eva));
+        Assert.Equal("MB,XY", await Seen(max));
+        Assert.Equal("MB,XY", await Seen(Session(signIn, AppRoles.Administrator, key: CompanyAccess.EntraKey(Tenant, Eva))));
+
+        Assert.Equal(200, await Put(new { principalId = Max, name = "Max Muster", companies = Array.Empty<string>() }, admin));
+        Assert.Equal("", await Seen(max));
+        var page = JsonNode.Parse((await Serve(host, "/api/users", cookie: admin)).Body)!;
+        Assert.Equal(["MB", "XY"], page["companies"]!.AsArray().Select(c => (string?)c!["code"]));
+        var people = page["people"]!.AsArray();
+        Assert.Equal("XY", (string?)people[0]!["companies"]![0]);
+        Assert.Equal((Max, "Max Muster"), ((string?)people[1]!["id"], (string?)people[1]!["name"])); // a role through a group only
+        Assert.Empty(people[1]!["companies"]!.AsArray());
+        Assert.Empty(people[1]!["roles"]!.AsArray());
+
+        Assert.Equal(200, await Put(new { principalId = Eva, all = true }, admin));
+        Assert.Equal("MB,XY", await Seen(eva));
+        Assert.Equal("MB", (string?)Section()["P2Plus"]!["Companies"]![0]!["Code"]);
+        Assert.Equal(5090, Section()["Console"]!["Port"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task ASignedInPersonSeesTheHistoryOfTheirCompaniesOnly()
+    {
+        var companies = new CompanyStore(Settings);
+        companies.Save([new P2PlusCompany { Code = "MB", Name = "Company GmbH" }, new P2PlusCompany { Code = "XY", Name = "Other GmbH" }]);
+        companies.SetAccess(CompanyAccess.EntraKey(Tenant, Eva), new CompanyAccess { Name = "Eva", Companies = ["XY"] });
+        var store = new TableStateStore(new MemoryTableRows(), NullLogger.Instance);
+        // Documents name their company by code or by name.
+        foreach (string company in new[] { "MB", "XY", "Other GmbH" })
+        {
+            store.Record("EX-" + company, "SalesInvoice", "ZUGFeRD", "a.pdf", null, 1, company);
+            store.RecordEvent(new DocumentEvent("RE-" + company, "a.json", EventSteps.Failed, EventStates.Failed, "failed", "RE-" + company, "SalesInvoice", company));
+        }
+        string logs = Path.Combine(_dir, "logs");
+        Directory.CreateDirectory(logs);
+        File.WriteAllText(Path.Combine(logs, "hive-bdc-20261216.log"), "RE-MB was exported\n");
+        var signIn = new EditorSignIn(new SignInOptions { TenantId = Tenant, ClientId = Client }, new HttpClient());
+        ConsoleWebHost Host(EditorApi? invoices, bool unreadable = false) => new(invoices, new ConsoleSite(Path.Combine(_dir, "console")), NullLogger.Instance, "9.9.9", 0, signIn,
+            new LocalStatusServer(new Monitor(new BDCOptions()), store, NullLogger<LocalStatusServer>.Instance, logs, "9.9.9", Settings, _dir)) { LimitsUnreadable = unreadable };
+        string eva = Session(signIn, ApiRoles.Viewer, key: CompanyAccess.EntraKey(Tenant, Eva)), max = Session(signIn, ApiRoles.Viewer, key: CompanyAccess.EntraKey(Tenant, Max));
+        string admin = Session(signIn, AppRoles.Administrator, key: CompanyAccess.EntraKey(Tenant, Eva));
+        async Task<string> Seen(ConsoleWebHost host, string path, string list, string cookie)
+        {
+            var answer = await Serve(host, "/api/history" + path, cookie: cookie);
+            Assert.Equal(200, answer.Status);
+            return string.Join(",", JsonNode.Parse(answer.Body)![list]!.AsArray().Select(n => (string?)n!["documentId"]).Order());
+        }
+
+        foreach (var (path, list) in new[] { ("/documents", "documents"), ("", "events"), ("/attention", "events") })
+        {
+            Assert.Equal("RE-Other GmbH,RE-XY", await Seen(Host(Invoices()), path, list, eva));
+            Assert.Equal("RE-MB,RE-Other GmbH,RE-XY", await Seen(Host(Invoices()), path, list, max));
+            Assert.Equal("RE-MB,RE-Other GmbH,RE-XY", await Seen(Host(Invoices()), path, list, admin));
+            // The companies could not be read: nobody but an Administrator, for the limited person is not known any more.
+            Assert.Equal("", await Seen(Host(null, unreadable: true), path, list, eva));
+            Assert.Equal("RE-MB,RE-Other GmbH,RE-XY", await Seen(Host(null, unreadable: true), path, list, admin));
+            Assert.Equal("RE-MB,RE-Other GmbH,RE-XY", await Seen(Host(null), path, list, max));
+        }
+
+        // The last exports and the technical log name documents too.
+        async Task<string> Exported(ConsoleWebHost host, string cookie) => string.Join(",", JsonNode.Parse((await Serve(host, "/api/metrics", cookie: cookie)).Body)!["recent"]!
+            .AsArray().Select(n => (string?)n!["documentId"]).Order());
+        async Task<string> Log(ConsoleWebHost host, string cookie) => (await Serve(host, "/api/logs", cookie: cookie)).Body;
+        Assert.Equal("EX-Other GmbH,EX-XY", await Exported(Host(Invoices()), eva));
+        Assert.Equal("EX-MB,EX-Other GmbH,EX-XY", await Exported(Host(Invoices()), max));
+        Assert.Equal("", await Exported(Host(null, unreadable: true), eva));
+        Assert.DoesNotContain("RE-MB", await Log(Host(Invoices()), eva));
+        Assert.Contains("\"lines\":[]", await Log(Host(Invoices()), eva));
+        Assert.DoesNotContain("RE-MB", await Log(Host(null, unreadable: true), eva));
+        Assert.Contains("RE-MB", await Log(Host(Invoices()), max));
+        Assert.Contains("RE-MB", await Log(Host(Invoices()), admin));
+    }
+
+    /// <summary>The web server refuses a header that is not ASCII, so the name must not stand in it as it is.</summary>
+    [Theory]
+    [InlineData("Übersicht für Müller.xlsx", "UTF-8''%C3%9Cbersicht%20f%C3%BCr%20M%C3%BCller.xlsx")]
+    [InlineData("a\"b\r\nX-Test: 1.xlsx", "UTF-8''a%22b%0D%0AX-Test%3A%201.xlsx")]
+    [InlineData("Plain 1.xlsx", "UTF-8''Plain%201.xlsx")]
+    public void ADownloadNamesItsFileWithinAscii(string name, string expected)
+    {
+        string header = ConsoleWebHost.Disposition(name, inline: false);
+        Assert.StartsWith("attachment; filename=", header);
+        Assert.EndsWith("filename*=" + expected, header);
+        Assert.DoesNotContain(header, c => c is < ' ' or > '~');
+        Assert.StartsWith("inline; ", ConsoleWebHost.Disposition(name, inline: true));
+    }
+
+    [Fact]
+    public async Task CompaniesAreAssignedByAnAdministratorOnlyAndNeverByAnUnclearRequest()
+    {
+        var (host, signIn, _) = EntraHost(Invoices());
+        string admin = Session(signIn, AppRoles.Administrator), manager = Session(signIn, AppRoles.FinanceManager, "graph");
+        string before = File.ReadAllText(Settings);
+        async Task<int> Put(string body, string? cookie) => (await Serve(host, "/api/users/companies", "PUT", body, cookie)).Status;
+        Assert.Equal(401, await Put(Json(new { principalId = Eva, companies = new[] { "MB" } }), null));
+        Assert.Equal(403, await Put(Json(new { principalId = Eva, companies = new[] { "MB" } }), manager));
+        Assert.Equal(400, await Put(Json(new { principalId = Eva }), admin));
+        Assert.Equal(400, await Put(Json(new { principalId = Eva, all = true, companies = new[] { "MB" } }), admin));
+        Assert.Equal(400, await Put(Json(new { principalId = "eva", companies = new[] { "MB" } }), admin));
+        Assert.Equal(400, await Put(Json(new { principalId = Eva, companies = new[] { "MB", "GONE" } }), admin));
+        Assert.Equal(400, await Put("{ broken", admin));
+        Assert.Equal(before, File.ReadAllText(Settings));
+    }
+
+    [Fact]
+    public async Task LocalRolesAndCompaniesOfAPersonKeepEachOther()
+    {
+        var host = new ConsoleWebHost(Invoices(), new ConsoleSite(Path.Combine(_dir, "console")), NullLogger.Instance, "9.9.9", 0, null, Instance());
+        Assert.Equal(200, (await Serve(host, "/api/users/companies", "PUT", Json(new { account = "DOMAIN\\eva", companies = new[] { "MB" } }))).Status);
+        Assert.Equal(200, (await Serve(host, "/api/users/roles", "POST", Json(new { account = "DOMAIN\\eva", role = AppRoles.FinanceUser }))).Status);
+        Assert.Equal("MB", (string?)Section()["P2Plus"]!["CompanyAccess"]!["windows:eva"]!["Companies"]![0]);
+        var person = Assert.Single(JsonNode.Parse((await Serve(host, "/api/users")).Body)!["people"]!.AsArray())!;
+        Assert.Equal(("DOMAIN\\eva", "MB", "FinanceUser"), ((string?)person["id"], (string?)person["companies"]![0], (string?)person["roles"]![0]!["role"]));
+    }
+
+    [Fact]
+    public async Task WithoutInvoicesThePageOffersNoCompanies()
+    {
+        var (host, signIn, _) = EntraHost();
+        string admin = Session(signIn, AppRoles.Administrator, "graph");
+        Assert.Null(JsonNode.Parse((await Serve(host, "/api/users", cookie: admin)).Body)!["companies"]);
+        Assert.Equal(400, (await Serve(host, "/api/users/companies", "PUT", Json(new { principalId = Eva, companies = new[] { "MB" } }), admin)).Status);
     }
 
     [Fact]

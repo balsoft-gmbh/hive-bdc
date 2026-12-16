@@ -85,7 +85,7 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
     /// 30264758), and the order.
     /// </summary>
     internal const string SearchSql = """
-        SELECT TOP (@top) R.RECHNUNG, R.AOWERK, R.AOZIELGRP, R.AOPRODGRP, R.ART, R.DATUM, R.PROJEKT, R.BRUTTO,
+        SELECT TOP (@top) R.RECHNUNG, R.AOWERK, R.AOZIELGRP, R.AOPRODGRP, R.ART, R.DATUM, R.INSDATE, R.PROJEKT, R.BRUTTO,
                A.FIRMA1, A.FIRMA2
         FROM dbo.RECHNUNG R
         LEFT JOIN dbo.ADRESSE A ON A.ADRESSE = COALESCE(NULLIF(LTRIM(RTRIM(R.RECHNUNGADR)), ''), R.ADRESSE)
@@ -148,7 +148,7 @@ public sealed class P2PlusReader(P2PlusOptions options) : IP2PlusSource
         foreach (var r in await RowsAsync(cmd, ct))
             hits.Add(new InvoiceSummary(r.Text("RECHNUNG"), P2PlusInvoiceMapper.NumberPrinted(r),
                 P2PlusInvoiceMapper.KindOf(r.Text("ART")), r.Date("DATUM"), P2PlusInvoiceMapper.BuyerName(r), r.Text("PROJEKT"), r.Amount("BRUTTO"))
-            { Plant = r.Text("AOWERK") });
+            { Plant = r.Text("AOWERK"), CreatedAt = r.Moment("INSDATE") });
         return hits;
     }
 

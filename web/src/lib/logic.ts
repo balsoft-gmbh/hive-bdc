@@ -698,6 +698,33 @@ export function leaveRole(board: RoleBoard, person: string, role: string): RoleB
   return { ...board, [role]: (board[role] ?? []).filter((id) => id !== person) };
 }
 
+/** The companies each person sees on the Users and roles page: null for every company, else the chosen codes. */
+export type CompanyBoard = Record<string, string[] | null>;
+
+export function companyBoardOf(people: { id: string; companies?: string[] | null }[]): CompanyBoard {
+  return Object.fromEntries(people.map((p) => [p.id, p.companies ?? null]));
+}
+
+/** Gives a company, or every company with null. The first company given ends "every company". */
+export function giveCompany(board: CompanyBoard, person: string, code: string | null): CompanyBoard {
+  if (code === null) return { ...board, [person]: null };
+  const has = board[person] ?? [];
+  return has.includes(code) ? board : { ...board, [person]: [...has, code] };
+}
+
+/** Takes a company away. The last one leaves an empty list, which means no company and never every company. */
+export function takeCompany(board: CompanyBoard, person: string, code: string): CompanyBoard {
+  return { ...board, [person]: (board[person] ?? []).filter((c) => c !== code) };
+}
+
+/** The people whose companies Save sends, with the new list; the order of the codes is no change. */
+export function companyChanges(saved: CompanyBoard, draft: CompanyBoard) {
+  const key = (codes: string[] | null | undefined) => (codes ? JSON.stringify([...codes].sort()) : "");
+  return Object.keys(draft)
+    .filter((person) => key(saved[person]) !== key(draft[person]))
+    .map((person) => ({ person, companies: draft[person] }));
+}
+
 /** What Save sends: the roles to give and the roles to take away, against the board as loaded. */
 export function boardChanges(saved: RoleBoard, draft: RoleBoard) {
   const add: { person: string; role: string }[] = [];

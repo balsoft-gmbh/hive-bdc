@@ -342,6 +342,26 @@ public sealed class AttachmentTests : IDisposable
     }
 
     [Fact]
+    public async Task AnXRechnungAddedAfterTheIssueCarriesTheSameFiles()
+    {
+        var api = Api();
+        var own = await Ready(api);
+        string owner = "id=" + Id(own);
+        own["draft"]!["attachments"] = new JsonArray(await Uploaded(api, owner, "a.pdf", Pdf));
+        own["draft"]!["dueDate"] = "2026-12-30";
+        var issued = await Call(api, "POST", "/invoices/own/issue", owner, own.ToJsonString());
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        var fields = new Dictionary<string, string> { ["BT-10"] = "991-1", ["BT-49"] = "invoice@example.test" };
+        var added = await Call(api, "POST", "/invoices/own/xrechnung", owner, new { version = Json(issued)["invoice"]!["version"]!.GetValue<long>(), fields });
+        Assert.True(added.Status == 200, Encoding.UTF8.GetString(added.Answer));
+        string Files(byte[] xml) => string.Join("|", Documents(xml).Select(d => d.ToString()));
+        var zugferd = await Call(api, "GET", "/invoices/own/file", owner + "&v=1&format=zugferd");
+        var xrechnung = await Call(api, "GET", "/invoices/own/file", owner + "&v=1&format=xrechnung");
+        Assert.Single(Documents(xrechnung.Answer));
+        Assert.Equal(Files(HybridPdf.ExtractXml(zugferd.Answer)!), Files(xrechnung.Answer));
+    }
+
+    [Fact]
     public async Task AnIssuedInvoiceKeepsItsFilesAlsoWhenAChangeDropsThem() // 9
     {
         var api = Api(new(StringComparer.OrdinalIgnoreCase) { [EditorRoles.EditIssued] = ["boss"] });

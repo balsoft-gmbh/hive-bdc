@@ -32,6 +32,10 @@ public static class InvoiceTerms
     /// <summary>Tags of the export that are no term of their own: the format and the header rate, which the lines carry.</summary>
     internal static readonly HashSet<string> Internal = [WordInvoiceReader.FormatTag, "BT-119"];
 
+    /// <summary>The terms as the page marks them: once XRechnung is the chosen format, what only XRechnung needs is mandatory.</summary>
+    public static IEnumerable<InvoiceTerm> Shown(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, OwnInvoice? own = null)
+        => Of(draft, printed, seller, own).Select(t => t.Level == XRechnung && draft.EInvoiceFormat == EInvoiceExport.XRechnung ? t with { Level = Always } : t);
+
     /// <param name="own">The invoice when it was made in Hive BDC: its issue asks for more than the export does.</param>
     public static IReadOnlyList<InvoiceTerm> Of(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, OwnInvoice? own = null)
     {

@@ -22,8 +22,21 @@ public sealed class ImportProfile
 
     public string Title { get; set; } = "Rechnung";
 
-    /// <summary>The position text; {Month} is the row's month.</summary>
+    /// <summary>
+    /// The position text: the first line is the position, the others its description. {Month} is the row's month, any other
+    /// {heading} the row's value in that column, {heading:N2} as 1.234,50, {heading:EUR} with the euro sign, {heading:date}
+    /// as a date. A line whose columns are all empty is left out.
+    /// </summary>
     public string Text { get; set; } = "";
+
+    /// <summary>The lines above the positions, written like <see cref="Text"/>.</summary>
+    public string Subject { get; set; } = "";
+
+    /// <summary>Several positions per row, each with its own amount column; empty: one position with <see cref="Text"/> and the net amount.</summary>
+    public List<ImportPosition> Positions { get; set; } = [];
+
+    /// <summary>The VAT rate of every row, for a file without such a column.</summary>
+    public decimal? VatRate { get; set; }
     public string Initials { get; set; } = "";
     public DraftContact? Contact { get; set; }
 
@@ -38,6 +51,16 @@ public sealed class ImportProfile
 
     /// <summary>This invoice type's own letterhead (.docx below the settings folder); empty: the company's.</summary>
     public string Layout { get; set; } = "";
+}
+
+/// <summary>One of several positions of a row; a row without this amount does not have the position.</summary>
+public sealed class ImportPosition
+{
+    /// <summary>The heading of the amount column.</summary>
+    public string Net { get; set; } = "";
+
+    /// <summary>The position text, written like <see cref="ImportProfile.Text"/>.</summary>
+    public string Text { get; set; } = "";
 }
 
 /// <summary>Where an imported invoice comes from. The service keeps it; a client cannot change it.</summary>
@@ -62,6 +85,8 @@ public sealed record ImportResult(List<OwnInvoice> Invoices, List<ImportRow> Ski
 public static partial class InvoiceImport
 {
     public const string ReverseCharge = "AE";
+    public const string Exempt = "E";
+    private const string ExemptText = "Steuerfrei";
     private const string ReverseChargeText = "Steuerschuldnerschaft des Leistungsempfängers";
 
     /// <summary>The values a profile can map, and whether a file must have them.</summary>
@@ -100,6 +125,9 @@ public static partial class InvoiceImport
     [GeneratedRegex(@"^([A-Z]{1,2})\s*-\s*(.+)$")]
     private static partial Regex PostcodePrefix();
 
+    [GeneratedRegex(@"\{([^{}]+)\}")]
+    private static partial Regex Placeholder();
+
     [GeneratedRegex(@"(?:^|[\s.:])([A-Z]{2}[ \-]?[0-9A-Z][0-9A-Z .\-]{5,20})$")]
     private static partial Regex VatIdAtEnd();
 
@@ -108,8 +136,10 @@ public static partial class InvoiceImport
     {
         if (profile.Name.Trim().Length == 0) return "an import has no name";
         if (profile.Columns.Keys.FirstOrDefault(k => !Values.ContainsKey(k)) is { } unknown) return $"import {profile.Name} maps the unknown value {unknown}";
-        if (Values.FirstOrDefault(v => v.Value && Column(profile, v.Key).Length == 0).Key is { } missing) return $"import {profile.Name} has no column for {missing}";
+        if (Values.FirstOrDefault(v => v.Value && Column(profile, v.Key).Length == 0 && !(v.Key == "VatRate" && profile.VatRate is not null)).Key is { } missing) return $"import {profile.Name} has no column for {missing}";
         if (profile.DueDays is < 0 or > 3650) return $"import {profile.Name} has {profile.DueDays} days until payment";
+        if (profile.VatRate is < 0m or >= 100m) return $"import {profile.Name} has the VAT rate {profile.VatRate}";
+        if (profile.Positions.Any(p => p.Net.Trim().Length == 0)) return $"import {profile.Name} has a position without an amount column";
         return null;
     }
 
@@ -139,7 +169,7 @@ public static partial class InvoiceImport
     {
         var result = new ImportResult([], [], [], null);
         var sheet = ExcelSheet.Read(file, profile.Sheet);
-        var (header, columns, missing) = Headings(profile, sheet);
+        var (header, columns, named, missing) = Headings(profile, sheet);
         if (missing.Count > 0)
             return result with { Refused = new("importColumns", $"The file has no column {string.Join(", ", missing)}; nothing was imported.", ("columns", string.Join(", ", missing))) };
 
@@ -147,6 +177,7 @@ public static partial class InvoiceImport
         foreach (int row in sheet.Rows.Where(r => r > header))
         {
             ExcelCell Cell(string value) => columns.TryGetValue(value, out var column) ? sheet.Cell(row, column) : ExcelCell.Empty;
+            ExcelCell Named(string heading) => named.TryGetValue(OneLine(heading), out var column) ? sheet.Cell(row, column) : ExcelCell.Empty;
             // Helper rows below the table (current month, totals) have neither a customer number nor an address.
             if (Cell("CustomerNo").IsEmpty && Cell("Street").IsEmpty) continue;
 
@@ -155,10 +186,17 @@ public static partial class InvoiceImport
             string number = suffix.Length == 0 ? "" : Cell("NumberStart").Text.Trim() + suffix;
             void Error(string code, string text, params (string, string)[] args) => result.Errors.Add(new ImportRow(row, number, buyer, new EditorMessage(code, text, args)));
 
-            if (Values.Keys.FirstOrDefault(v => Cell(v).IsError) is { } broken)
+            // A word in the number column ("paid back") says that this row gets no invoice.
+            if (suffix.Length > 0 && !Cell("Number").IsError && !suffix.Any(char.IsAsciiDigit))
             {
-                string heading = Column(profile, broken);
-                Error("importCellError", $"The cell {heading} holds an Excel error ({Cell(broken).Text}).", ("column", heading), ("value", Cell(broken).Text));
+                result.Skipped.Add(new ImportRow(row, "", buyer, new("importNumberText", $"The number column says: {OneLine(suffix)}.", ("value", OneLine(suffix)))));
+                continue;
+            }
+            var broken = Values.Keys.Select(v => (Heading: OneLine(Column(profile, v)), Cell: Cell(v))).Concat(named.Keys.Select(h => (Heading: h, Cell: Named(h))))
+                .FirstOrDefault(c => c.Cell is { IsError: true });
+            if (broken.Cell is not null)
+            {
+                Error("importCellError", $"The cell {broken.Heading} holds an Excel error ({broken.Cell.Text}).", ("column", broken.Heading), ("value", broken.Cell.Text));
                 continue;
             }
             if (Amount(Cell("Net")) is not { } net)
@@ -188,12 +226,30 @@ public static partial class InvoiceImport
                 Error("importDate", $"The date {Cell("Date").Text} cannot be read.", ("value", Cell("Date").Text));
                 continue;
             }
-            if (Amount(Cell("VatRate")) is not { } rate || rate < 0m || rate >= 100m)
+            if ((profile.VatRate ?? Amount(Cell("VatRate"))) is not { } rate || rate < 0m || rate >= 100m)
             {
                 Error("importVatRate", $"The VAT rate {Cell("VatRate").Text} cannot be read.", ("value", Cell("VatRate").Text));
                 continue;
             }
-            if (rate is > 0m and < 1m) rate *= 100m; // a cell formatted as percent
+            if (profile.VatRate is null && rate is > 0m and < 1m) rate *= 100m; // a cell formatted as percent
+
+            var positions = new List<(decimal Net, string Text)>();
+            if (profile.Positions.Count == 0) positions.Add((net, profile.Text));
+            else if (profile.Positions.FirstOrDefault(p => !Named(p.Net).IsEmpty && Amount(Named(p.Net)) is null) is { } unread)
+            {
+                Error("importAmount", $"The amount {Named(unread.Net).Text} cannot be read.", ("value", Named(unread.Net).Text));
+                continue;
+            }
+            else
+            {
+                positions.AddRange(profile.Positions.Select(p => (Net: Round(Amount(Named(p.Net)) ?? 0m), p.Text)).Where(p => p.Net != 0m));
+                if (positions.Sum(p => p.Net) is var sum && sum != net)
+                {
+                    Error("importSum", $"The positions add up to {sum.ToString("N2", German)}, the net amount is {net.ToString("N2", German)}.",
+                        ("sum", sum.ToString("N2", German)), ("net", net.ToString("N2", German)));
+                    continue;
+                }
+            }
 
             string sellerVatId = VatId(Cell("SellerVatNote").Text);
             if (ownVatId.Length > 0 && sellerVatId.Length > 0 && sellerVatId != ownVatId)
@@ -201,7 +257,7 @@ public static partial class InvoiceImport
                     $"The file belongs to another company: row {row} names the seller VAT ID {sellerVatId}, {company.Name} has {ownVatId}. Nothing was imported.",
                     ("row", $"{row}"), ("found", sellerVatId), ("company", company.Name), ("expected", ownVatId)));
 
-            result.Invoices.Add(Invoice(profile, company, row, number, buyer, net, rate, date, Cell, knownVatId));
+            result.Invoices.Add(Invoice(profile, company, row, number, buyer, positions, rate, date, Cell, Named, knownVatId));
         }
 
         foreach (var twice in result.Invoices.GroupBy(i => i.AssignedNumber, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList())
@@ -215,8 +271,8 @@ public static partial class InvoiceImport
         return result;
     }
 
-    private static OwnInvoice Invoice(ImportProfile profile, P2PlusCompany company, int row, string number, string buyer, decimal net, decimal rate,
-        DateOnly date, Func<string, ExcelCell> cell, Func<string, string> knownVatId)
+    private static OwnInvoice Invoice(ImportProfile profile, P2PlusCompany company, int row, string number, string buyer,
+        List<(decimal Net, string Text)> positions, decimal rate, DateOnly date, Func<string, ExcelCell> cell, Func<string, ExcelCell> named, Func<string, string> knownVatId)
     {
         var warnings = new List<EditorMessage>();
         string street = OneLine(cell("Street").Text), city = OneLine(cell("City").Text), customerNo = cell("CustomerNo").Text.Trim();
@@ -225,7 +281,9 @@ public static partial class InvoiceImport
             warnings.Add(new("importCountry", $"The country is not clear from the postcode {printedPostcode}; enter it.", ("postcode", printedPostcode)));
 
         string vatNote = OneLine(cell("VatNote").Text), buyerVatNote = OneLine(cell("BuyerVatNote").Text);
-        string category = rate == 0m && vatNote.Contains(ReverseChargeText, StringComparison.OrdinalIgnoreCase) ? ReverseCharge : "";
+        string category = rate != 0m ? ""
+            : vatNote.Contains(ReverseChargeText, StringComparison.OrdinalIgnoreCase) ? ReverseCharge
+            : vatNote.StartsWith(ExemptText, StringComparison.OrdinalIgnoreCase) ? Exempt : "";
         string vatId = VatId(buyerVatNote);
         if (vatId.Length == 0) vatId = knownVatId(customerNo);
         if (rate == 0m && category.Length == 0)
@@ -238,7 +296,7 @@ public static partial class InvoiceImport
         if (profile.MonthIsPeriod && from is null)
             warnings.Add(new("importPeriod", $"The month {month} cannot be read; enter the service period.", ("value", month)));
 
-        decimal vat = Round(net * rate / 100m);
+        decimal vat = Round(positions.Sum(p => p.Net) * rate / 100m);
         if (Amount(cell("Vat")) is { } stated && Round(stated) != vat)
             warnings.Add(new("importVatDiffers", $"The Excel has {Round(stated).ToString("N2", German)} VAT, calculated is {vat.ToString("N2", German)}; the calculated VAT is used.",
                 ("excel", Round(stated).ToString("N2", German)), ("calculated", vat.ToString("N2", German))));
@@ -266,39 +324,88 @@ public static partial class InvoiceImport
                 PaymentTerms = profile.PaymentTerms.Trim(),
                 PeriodStart = from,
                 PeriodEnd = from?.AddMonths(1).AddDays(-1),
-                Positions =
-                [
-                    new DraftPosition
+                Subject = Lines(profile.Subject, month, named),
+                Positions = positions.Select((p, index) =>
+                {
+                    var lines = Lines(p.Text, month, named);
+                    return new DraftPosition
                     {
-                        Position = 1, Text = profile.Text.Replace("{Month}", month, StringComparison.Ordinal).Trim(),
-                        Quantity = 1m, UnitPrice = net, VatRate = rate, Source = ReworkEngine.Manual,
-                    },
-                ],
+                        Position = index + 1, Text = lines.FirstOrDefault() ?? "", Description = string.Join('\n', lines.Skip(1)),
+                        Quantity = 1m, UnitPrice = p.Net, VatRate = rate, Source = ReworkEngine.Manual,
+                    };
+                }).ToList(),
             },
         };
         OwnInvoice.Recalculate(invoice.Draft);
         return invoice;
     }
 
-    /// <summary>The heading row (one of the first ten) with the column of each mapped value, and the required headings it lacks.</summary>
-    private static (int Row, Dictionary<string, string> Columns, List<string> Missing) Headings(ImportProfile profile, ExcelSheet sheet)
+    /// <summary>The lines of a text with the row's values filled in, without the lines whose columns are all empty.</summary>
+    private static List<string> Lines(string template, string month, Func<string, ExcelCell> named)
     {
-        (int Row, Dictionary<string, string> Columns, List<string> Missing)? best = null;
+        var lines = new List<string>();
+        foreach (string line in template.Replace("\r\n", "\n").Split('\n'))
+        {
+            bool asks = false, has = false;
+            string text = Placeholder().Replace(line, m =>
+            {
+                var (heading, format) = Named(m.Groups[1].Value);
+                string value = heading == "Month" ? month : Printed(named(heading), format);
+                asks = true;
+                has |= value.Length > 0;
+                return value;
+            }).Trim();
+            if (has || !asks) lines.Add(text);
+        }
+        while (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        return lines;
+    }
+
+    private static string Printed(ExcelCell cell, string format) => format switch
+    {
+        "N2" when Amount(cell) is { } amount => amount.ToString("N2", German),
+        "EUR" when Amount(cell) is { } amount => amount.ToString("N2", German) + " €",
+        "date" when cell.Number is not null && Date(cell) is { } date => date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
+        _ => OneLine(cell.Text),
+    };
+
+    /// <summary>The heading a placeholder names and how its value is printed.</summary>
+    private static (string Heading, string Format) Named(string placeholder)
+        => Formats.FirstOrDefault(f => placeholder.EndsWith(":" + f, StringComparison.Ordinal)) is { } format
+            ? (OneLine(placeholder[..^(format.Length + 1)]), format) : (OneLine(placeholder), "");
+
+    private static readonly string[] Formats = ["N2", "EUR", "date"];
+
+    /// <summary>The headings the texts and positions name besides the mapped values.</summary>
+    private static IEnumerable<string> NamedHeadings(ImportProfile profile)
+        => profile.Positions.Select(p => p.Text).Append(profile.Positions.Count == 0 ? profile.Text : "").Append(profile.Subject)
+            .SelectMany(text => Placeholder().Matches(text)).Select(m => Named(m.Groups[1].Value).Heading).Where(h => h != "Month")
+            .Concat(profile.Positions.Select(p => OneLine(p.Net))).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The heading row (one of the first ten) with the column of each mapped value and of each heading a text names, and the headings it lacks.</summary>
+    private static (int Row, Dictionary<string, string> Columns, Dictionary<string, string> Named, List<string> Missing) Headings(ImportProfile profile, ExcelSheet sheet)
+    {
+        (int Row, Dictionary<string, string> Columns, Dictionary<string, string> Named, List<string> Missing)? best = null;
+        var names = NamedHeadings(profile).ToList();
         foreach (int row in sheet.Rows.TakeWhile(r => r <= 10))
         {
+            string? ColumnOf(string heading) => sheet.Row(row).FirstOrDefault(c => string.Equals(OneLine(c.Value.Text), OneLine(heading), StringComparison.OrdinalIgnoreCase)).Key;
             var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (value, _) in Values)
             {
                 string heading = Column(profile, value);
                 if (heading.Length == 0) continue;
-                var hit = sheet.Row(row).FirstOrDefault(c => string.Equals(OneLine(c.Value.Text), OneLine(heading), StringComparison.OrdinalIgnoreCase));
-                if (hit.Key is not null) found[value] = hit.Key;
+                if (ColumnOf(heading) is { } column) found[value] = column;
             }
+            var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string heading in names)
+                if (ColumnOf(heading) is { } column) named[heading] = column;
             // A mapped optional column must be there too: without it a VAT note would be lost silently.
-            var missing = Values.Keys.Where(v => Column(profile, v).Length > 0 && !found.ContainsKey(v)).Select(v => OneLine(Column(profile, v))).ToList();
-            if (best is null || missing.Count < best.Value.Missing.Count) best = (row, found, missing);
+            var missing = Values.Keys.Where(v => Column(profile, v).Length > 0 && !found.ContainsKey(v)).Select(v => OneLine(Column(profile, v)))
+                .Concat(names.Where(h => !named.ContainsKey(h))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (best is null || missing.Count < best.Value.Missing.Count) best = (row, found, named, missing);
         }
-        return best ?? (0, [], Values.Keys.Select(v => OneLine(Column(profile, v))).Where(h => h.Length > 0).ToList());
+        return best ?? (0, [], [], Values.Keys.Select(v => OneLine(Column(profile, v))).Where(h => h.Length > 0).ToList());
     }
 
     private static string Column(ImportProfile profile, string value)

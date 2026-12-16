@@ -35,7 +35,7 @@ public sealed class InvoiceImportTests : IDisposable
 
     private string Db => Path.Combine(_dir, "drafts.db");
 
-    private static ImportProfile Profile(string name = "Umlage", string fileName = "") => new()
+    internal static ImportProfile Profile(string name = "Umlage", string fileName = "") => new()
     {
         Name = name, FileName = fileName, Text = "Umlage {Month}", Initials = "mus", DueDays = 14, PaymentTerms = "14 Tage netto", MonthIsPeriod = true,
         Contact = new DraftContact { Name = "Eva Muster", Phone = "+49 1234 5678", Email = "eva@example.test" },
@@ -65,14 +65,14 @@ public sealed class InvoiceImportTests : IDisposable
     }
 
     /// <summary>A German buyer's row; a decimal becomes a number cell, "#REF!" an error cell, everything else text.</summary>
-    private static object?[] Row(object? number, object? net, string buyer = "Kunde Nord GmbH", object? postcode = null, object? rate = null, object? vat = null,
+    internal static object?[] Row(object? number, object? net, string buyer = "Kunde Nord GmbH", object? postcode = null, object? rate = null, object? vat = null,
         string customer = "10109", string vatNote = "", string buyerVat = "", string sellerVat = "", object? date = null)
         => [buyer, null, "Weg 1", "Stadt", postcode ?? "51598", "B2611/", number, date ?? "01.11.2026", "November 2026", customer, rate ?? 19m, net, vat, vatNote, buyerVat, sellerVat];
 
     private static object?[] Foreign(string number, decimal net, string buyerVat = "Ihre Ust-Id-Nr. FR 40 303 265 045")
         => Row(number, net, "Client Sud S.A.S.", "F-77291", 0m, 0m, "10673", ReverseCharge, buyerVat, OwnVatId);
 
-    private static byte[] Excel(params object?[][] rows) => Excel(Headings, rows);
+    internal static byte[] Excel(params object?[][] rows) => Excel(Headings, rows);
 
     private static byte[] Excel(string[] headings, object?[][] rows)
     {
@@ -106,12 +106,13 @@ public sealed class InvoiceImportTests : IDisposable
         return ms.ToArray();
     }
 
-    private static async Task<ApiCall> Call(EditorApi api, string method, string path, string query = "", byte[]? body = null, IReadOnlyCollection<string>? roles = null)
+    private static async Task<ApiCall> Call(EditorApi api, string method, string path, string query = "", byte[]? body = null, IReadOnlyCollection<string>? roles = null,
+        string user = "clerk")
     {
         var q = query.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
             .ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]), StringComparer.OrdinalIgnoreCase);
         body ??= [];
-        var call = new ApiCall(method, path, q, Encoding.UTF8.GetString(body)) { RawBody = body, User = "clerk", Roles = roles };
+        var call = new ApiCall(method, path, q, Encoding.UTF8.GetString(body)) { RawBody = body, User = user, Roles = roles };
         Assert.True(await api.TryRoute(call, CancellationToken.None));
         return call;
     }
@@ -169,6 +170,77 @@ public sealed class InvoiceImportTests : IDisposable
         Assert.Equal("F-77291 Stadt", french.Draft.Recipient[2]);
         Assert.Equal(("AE", "FR40303265045"), (french.Draft.VatCategory, french.Draft.BuyerVatId));
         Assert.Equal(1, Count("import_files"));
+    }
+
+    // ── the uploads (design 2026-12-16 created-changed-and-excel-uploads) ─────────────────────────
+
+    private static async Task<List<JsonNode>> Uploads(EditorApi api, string query = "company=HO")
+        => Json(await Call(api, "GET", "/invoices/uploads", query)).AsArray().Select(n => n!).ToList();
+
+    private static async Task<string[]> Of(EditorApi api, long upload)
+        => Json(await Call(api, "GET", "/invoices", $"upload={upload}&top=1")).AsArray().Select(r => r!["numberPrinted"]!.GetValue<string>()).Order().ToArray();
+
+    private static (int Drafts, int Issued) Counted(JsonNode upload) => (upload["drafts"]!.GetValue<int>(), upload["issued"]!.GetValue<int>());
+
+    [Fact]
+    public async Task AnUploadSaysWhichInvoicesCameFromItWhenAndByWhom()
+    {
+        var api = Api();
+        byte[] file = Excel(Row("03", 10m), Row("04", 20m));
+        string before = DateTimeOffset.UtcNow.ToString("O");
+        var dropped = await Call(api, "POST", "/invoices/import", "company=HO&name=Umlage_November.xlsx", file, user: "anna");
+        Assert.Equal(200, dropped.Status);
+        await Call(api, "POST", "/invoices/own", body: """{ "company": "HO", "kind": "invoice" }"""u8.ToArray());
+
+        var upload = Assert.Single(await Uploads(api));
+        Assert.Equal(("Umlage_November.xlsx", "Umlage", "anna", "HO"),
+            (upload["name"]!.GetValue<string>(), upload["profile"]!.GetValue<string>(), upload["by"]!.GetValue<string>(), upload["company"]!.GetValue<string>()));
+        Assert.InRange(upload["at"]!.GetValue<string>(), before, DateTimeOffset.UtcNow.ToString("O"));
+        Assert.Equal((2, 0), Counted(upload));
+        long id = upload["id"]!.GetValue<long>();
+        Assert.Equal(["B2611/03", "B2611/04"], await Of(api, id));
+        Assert.Empty(await Of(api, id + 1));
+        Assert.Empty(Json(await Call(api, "GET", "/invoices", "upload=x")).AsArray());
+
+        var rows = Json(await Call(api, "GET", "/invoices", "q=")).AsArray();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(2, rows.Count(r => r!["uploadId"]!.GetValue<long>() == id && r["uploadName"]!.GetValue<string>() == "Umlage_November.xlsx"));
+        Assert.Equal(2, Json(await Call(api, "GET", "/invoices", "q=umlage_nov")).AsArray().Count);
+
+        await Issue(api, Json(dropped)["created"]![0]!["id"]!.GetValue<string>());
+        Assert.Equal((1, 1), Counted(Assert.Single(await Uploads(api))));
+        var original = await Call(api, "GET", "/invoices/upload/file", "id=" + id);
+        Assert.Equal((200, "Umlage_November.xlsx"), (original.Status, original.FileName));
+        Assert.Equal(file, original.Answer);
+        Assert.Equal((404, "uploadMissing"), ((await Call(api, "GET", "/invoices/upload/file", "id=99")).Status, Error(await Call(api, "GET", "/invoices/upload/file", "id=99"))));
+    }
+
+    [Fact]
+    public async Task AReplacedDraftBelongsToTheNewUploadAndTheOldOneStays() // 6, 8
+    {
+        var api = Api();
+        await Drop(api, Excel(Row("03", 10m), Row("04", 20m)));
+        var again = await Call(api, "POST", "/invoices/import", "company=HO&name=Umlage_November.xlsx&replace=B2611/03", Excel(Row("03", 11m), Row("04", 20m)), user: "anna");
+        Assert.Equal(["B2611/03"], Numbers(Json(again), "created"));
+
+        var uploads = await Uploads(api);
+        Assert.Equal([("anna", 1), ("clerk", 1)], uploads.Select(u => (u["by"]!.GetValue<string>(), u["drafts"]!.GetValue<int>())));
+        Assert.Equal(["B2611/03"], await Of(api, uploads[0]["id"]!.GetValue<long>()));
+        Assert.Equal(["B2611/04"], await Of(api, uploads[1]["id"]!.GetValue<long>()));
+        var invoice = new OwnInvoiceStore(Db).Load(Json(again)["created"]![0]!["id"]!.GetValue<string>())!;
+        Assert.Equal(("clerk", "anna"), (invoice.CreatedBy, invoice.ModifiedBy));
+        Assert.True(string.CompareOrdinal(invoice.ModifiedAt, invoice.CreatedAt) > 0);
+
+        await Call(api, "DELETE", "/invoices/own", "id=" + invoice.Id);
+        Assert.Equal([0, 1], (await Uploads(api)).Select(u => u["drafts"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task AnUploadOfManyRowsIsListedInFull()
+    {
+        var api = Api();
+        Assert.Equal(200, (await Drop(api, Excel([.. Enumerable.Range(1, 80).Select(n => Row(n.ToString("00"), 10m))]))).Status);
+        Assert.Equal(80, (await Of(api, (await Uploads(api))[0]["id"]!.GetValue<long>())).Length);
     }
 
     [Fact]
@@ -338,6 +410,107 @@ public sealed class InvoiceImportTests : IDisposable
         Assert.Equal(["B2611/03"], Numbers(answer, "created"));
         Assert.Equal(["importNoAmount", "importNoAmount", "importNoAmount"], Codes(answer, "skipped"));
         Assert.Equal([3, 4, 5], answer["skipped"]!.AsArray().Select(r => r!["row"]!.GetValue<int>()));
+    }
+
+    // ── texts, several positions, a fixed rate (design 2026-12-16 excel-drop-in-new-invoice) ──
+
+    private static readonly string[] More = [.. Headings, "Wert 1", "Wert 2", "Text A", "Text B"];
+
+    private static object?[] Wide(object?[] row, object? one = null, object? two = null, string a = "", string b = "") => [.. row, one, two, a, b];
+
+    private static ImportProfile With(Action<ImportProfile> change)
+    {
+        var profile = Profile();
+        change(profile);
+        return profile;
+    }
+
+    private static ImportResult ReadRows(ImportProfile profile, params object?[][] rows) => InvoiceImport.Read(profile, Company("HO", profile), Excel(More, rows), _ => "");
+
+    [Fact]
+    public void TheTextTakesItsLinesFromTheRowAndLeavesEmptyOnesOut()
+    {
+        var profile = With(p => { p.Text = "Umlage {Month}\n{Text A}\n{Text B}\n\nGem. Anlage\nRest {Wert 1:EUR}\nvom {Wert 2:date}\n"; p.Subject = "Berechnung für {Month}"; });
+        var read = ReadRows(profile, Wide(Row("03", 10m), 954340m, 45078m, a: "gem. Vertrag  vom 21.12.2021"), Wide(Row("04", 10m)));
+        var first = read.Invoices[0].Draft;
+        Assert.Equal("Umlage November 2026", first.Positions.Single().Text);
+        Assert.Equal("gem. Vertrag vom 21.12.2021\n\nGem. Anlage\nRest 954.340,00 €\nvom 01.06.2023", first.Positions.Single().Description);
+        Assert.Equal(["Berechnung für November 2026"], first.Subject);
+        Assert.Equal("\nGem. Anlage", read.Invoices[1].Draft.Positions.Single().Description);
+    }
+
+    [Fact]
+    public void AHeadingOnlyATextNamesMustBeInTheFile()
+    {
+        var read = ReadRows(With(p => p.Text = "Umlage {Month}\n{Text C}"), Wide(Row("03", 10m)));
+        Assert.Equal(("importColumns", "Text C"), (read.Refused!.Code, read.Refused.Args["columns"]));
+        Assert.Empty(InvoiceImport.Fitting([With(p => p.Text = "{Text C}")], "x.xlsx", Excel(More, [Wide(Row("03", 10m))])));
+    }
+
+    [Fact]
+    public void ARowCanHaveSeveralPositionsThatAddUpToItsNetAmount()
+    {
+        var profile = With(p => p.Positions = [new() { Net = "Wert 1", Text = "{Text A}" }, new() { Net = "Wert 2", Text = "{Text B}" }]);
+        var read = ReadRows(profile, Wide(Row("03", 75m), 10m, 65m, "Umlage", "Telefonkosten"), Wide(Row("04", 10m), 10m, null, "Umlage"),
+            Wide(Row("05", 80m), 10m, 65m, "Umlage", "Telefonkosten"), Wide(Row("06", 10m), "zehn", null, "Umlage"));
+        Assert.Equal([(1, "Umlage", 10m), (2, "Telefonkosten", 65m)], read.Invoices[0].Draft.Positions.Select(p => (p.Position, p.Text, p.Total)));
+        Assert.Equal((75m, 14.25m), (read.Invoices[0].Draft.Totals.RemainingNet, read.Invoices[0].Draft.Totals.RemainingVat));
+        Assert.Single(read.Invoices[1].Draft.Positions);
+        Assert.Equal([("B2611/05", "importSum"), ("B2611/06", "importAmount")], read.Errors.Select(e => (e.Number, e.Reason.Code)));
+        Assert.Equal(("75,00", "80,00"), (read.Errors[0].Reason.Args["sum"], read.Errors[0].Reason.Args["net"]));
+    }
+
+    [Fact]
+    public void AFileWithoutARateColumnTakesTheRateOfTheImport()
+    {
+        var profile = With(p => { p.VatRate = 0m; p.Columns.Remove("VatRate"); });
+        Assert.Null(InvoiceImport.Problem(profile));
+        var draft = ReadRows(profile, Wide(Row("15", 0.625m, vatNote: "Steuerfrei nach §4 Nr. 8a UStG"))).Invoices.Single().Draft;
+        Assert.Equal((0.63m, 0m, "E", "Steuerfrei nach §4 Nr. 8a UStG"), (draft.Totals.RemainingNet, draft.Totals.RemainingVat, draft.VatCategory, draft.VatNote));
+    }
+
+    [Fact]
+    public async Task AnExemptInvoiceIsIssuedWithItsReason()
+    {
+        var api = Api(Company("HO", With(p => { p.VatRate = 0m; p.Columns.Remove("VatRate"); })));
+        var row = Json(await Drop(api, Excel(Row("15", 10m, vatNote: "Steuerfrei nach §4 Nr. 8a UStG"))))["created"]![0]!;
+        Assert.Empty(row["warnings"]!.AsArray());
+        string id = row["id"]!.GetValue<string>();
+        var issued = await Issue(api, id);
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        var invoice = new OwnInvoiceStore(Db).Load(id)!;
+        invoice.Draft.BuyerReference = "PO-1";
+        invoice.Draft.BuyerEInvoiceAddress = "invoice@client.example";
+        string xml = Encoding.UTF8.GetString(EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), Company().Seller, EInvoiceExport.XRechnung).File!);
+        Assert.Contains("<ram:ExemptionReason>Steuerfrei nach §4 Nr. 8a UStG</ram:ExemptionReason>", xml);
+        Assert.Contains("<ram:CategoryCode>E</ram:CategoryCode>", xml);
+        Assert.DoesNotContain("<ram:CategoryCode>AE</ram:CategoryCode>", xml);
+    }
+
+    [Fact]
+    public void AWordInTheNumberColumnSkipsTheRowEvenWithABrokenAmount()
+    {
+        var read = ReadRows(Profile(), Wide(Row("zurückgezahlt", 10m)), Wide(Row("zurückgezahlt", "#REF!")), Wide(Row("15", 10m)));
+        Assert.Equal(["importNumberText", "importNumberText"], read.Skipped.Select(s => s.Reason.Code));
+        Assert.Equal("zurückgezahlt", read.Skipped[0].Reason.Args["value"]);
+        Assert.Empty(read.Errors);
+        Assert.Equal("B2611/15", read.Invoices.Single().AssignedNumber);
+    }
+
+    [Fact]
+    public void AnErrorInAColumnOnlyTheTextNamesIsAnError()
+    {
+        var read = ReadRows(With(p => p.Text = "Rest {Wert 1:N2}"), Wide(Row("03", 10m), "#REF!"), Wide(Row("04", 10m), 5m));
+        Assert.Equal(("importCellError", "Wert 1"), (read.Errors.Single().Reason.Code, read.Errors.Single().Reason.Args["column"]));
+        Assert.Equal("Rest 5,00", read.Invoices.Single().Draft.Positions.Single().Text);
+    }
+
+    [Fact]
+    public void AnUnusableProfileIsNamed()
+    {
+        Assert.Contains("has the VAT rate 100", InvoiceImport.Problem(With(p => p.VatRate = 100m)));
+        Assert.Contains("without an amount column", InvoiceImport.Problem(With(p => p.Positions = [new() { Text = "x" }])));
+        Assert.Contains("no column for VatRate", InvoiceImport.Problem(With(p => p.Columns.Remove("VatRate"))));
     }
 
     [Fact]

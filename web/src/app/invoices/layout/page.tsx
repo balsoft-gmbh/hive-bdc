@@ -145,7 +145,7 @@ export default function LayoutPage() {
     return (
       <>
         {heading}
-        <Notice kind="warn">{withLink(t("layout.unassigned"))}</Notice>
+        {list?.restricted ? <Notice kind="info">{t("list.noCompany")}</Notice> : <Notice kind="warn">{withLink(t("layout.unassigned"))}</Notice>}
       </>
     );
   if (!company.layout)

@@ -129,7 +129,7 @@ export default function CompaniesPage() {
         title={t("nav.companies")}
         description={t("companies.description")}
         actions={
-          !ro && (
+          !ro && !list?.restricted && (
             <button type="button" className="button primary" onClick={() => router.push("/invoices/companies/edit/?new=1")}>
               <Plus size={16} aria-hidden="true" /> {t("companies.add")}
             </button>
@@ -140,6 +140,7 @@ export default function CompaniesPage() {
       {listProblems.length > 0 && <Notice kind="warn">{listProblems.map((p) => problemText(language, p)).join(" ")}</Notice>}
       {list && !list.editable && <Notice kind="warn">{t("companies.readOnly")}</Notice>}
       {list && list.editable && me !== null && !me.manageCompanies && <Notice kind="warn">{t("companies.noRole")}</Notice>}
+      {list?.restricted && <Notice kind="info">{t("companies.limited")}</Notice>}
       <div className="list-toolbar">
         <div className="field search">
           <label htmlFor="companies-search">{t("companies.search")}</label>

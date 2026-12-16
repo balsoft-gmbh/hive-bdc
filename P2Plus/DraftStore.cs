@@ -3,11 +3,11 @@ using Microsoft.Data.Sqlite;
 
 namespace Balsoft.Hive.BDC.P2Plus;
 
-/// <summary>A saved draft, or the reason the stored one could not be read.</summary>
-public sealed record StoredDraft(ReworkDraft? Draft, long Version, string SavedAt, string? Problem);
+/// <summary>A saved draft, or the reason the stored one could not be read. SavedBy is empty when it was not kept yet.</summary>
+public sealed record StoredDraft(ReworkDraft? Draft, long Version, string SavedAt, string? Problem, string SavedBy = "");
 
 /// <summary>The outcome of a save: the new version, or a conflict with the version that is stored.</summary>
-public sealed record SaveResult(bool Saved, long Version);
+public sealed record SaveResult(bool Saved, long Version, string At = "");
 
 /// <summary>
 /// The reworked invoices, one row per invoice number, in their own SQLite file next to the export ledger. A save names
@@ -18,12 +18,14 @@ public sealed class DraftStore
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly string _connectionString;
+    private readonly TimeProvider _clock;
 
     /// <summary>The SQLite file; the invoices made in Hive BDC (<see cref="OwnInvoiceStore"/>) live in it too.</summary>
     public string DbPath { get; }
 
-    public DraftStore(string dbPath)
+    public DraftStore(string dbPath, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         DbPath = dbPath;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dbPath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
@@ -35,7 +37,27 @@ public sealed class DraftStore
                 body TEXT NOT NULL,
                 saved_at TEXT NOT NULL)
             """);
+        KeepWhoSaves(conn);
+        ImportHistory.EnsureTable(conn);
     }
+
+    /// <summary>
+    /// Adds who saved a rework to a file from before. An older version that still writes the file leaves both columns as
+    /// they are, so the name counts only for the version it was saved with.
+    /// </summary>
+    private static void KeepWhoSaves(SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('p2plus_drafts') WHERE name = 'saved_by'";
+        if ((long)cmd.ExecuteScalar()! > 0) return;
+        cmd.CommandText = "ALTER TABLE p2plus_drafts ADD COLUMN saved_by TEXT NULL; ALTER TABLE p2plus_drafts ADD COLUMN saved_by_version INTEGER NULL";
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+
+    private const string SavedBy = "CASE WHEN saved_by_version = version THEN saved_by ELSE '' END";
 
     public static string DefaultPath => Path.Combine(Path.GetDirectoryName(Storage.ExportLedger.DefaultDbPath)!, "p2plus-drafts.db");
 
@@ -43,29 +65,32 @@ public sealed class DraftStore
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT version, body, saved_at FROM p2plus_drafts WHERE invoice_no = $no";
+        cmd.CommandText = $"SELECT version, body, saved_at, {SavedBy} FROM p2plus_drafts WHERE invoice_no = $no";
         cmd.Parameters.AddWithValue("$no", invoiceNo.Trim());
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
         long version = reader.GetInt64(0);
-        string body = reader.GetString(1), savedAt = reader.GetString(2);
+        string body = reader.GetString(1), savedAt = reader.GetString(2), savedBy = reader.GetString(3);
         try
         {
             var draft = JsonSerializer.Deserialize<ReworkDraft>(body, Json);
-            if (draft is null) return new StoredDraft(null, version, savedAt, "The saved draft is empty.");
+            if (draft is null) return new StoredDraft(null, version, savedAt, "The saved draft is empty.", savedBy);
             if (draft.Shape != ReworkDraft.CurrentShape)
-                return new StoredDraft(null, version, savedAt, $"The saved draft has shape {draft.Shape}, this version reads {ReworkDraft.CurrentShape}.");
+                return new StoredDraft(null, version, savedAt, $"The saved draft has shape {draft.Shape}, this version reads {ReworkDraft.CurrentShape}.", savedBy);
             draft.Version = version;
-            return new StoredDraft(draft, version, savedAt, null);
+            return new StoredDraft(draft, version, savedAt, null, savedBy);
         }
         catch (JsonException)
         {
-            return new StoredDraft(null, version, savedAt, "The saved draft could not be read.");
+            return new StoredDraft(null, version, savedAt, "The saved draft could not be read.", savedBy);
         }
     }
 
-    /// <summary>Saves when <paramref name="expectedVersion"/> is the stored version (0 for a first save).</summary>
-    public SaveResult Save(ReworkDraft draft, long expectedVersion)
+    /// <summary>
+    /// Saves when <paramref name="expectedVersion"/> is the stored version (0 for a first save). The first save takes the
+    /// invoice over from P2Plus, so it is an import; <paramref name="company"/> is for its entry, null when not known.
+    /// </summary>
+    public SaveResult Save(ReworkDraft draft, long expectedVersion, string user, string? company = null)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -80,23 +105,26 @@ public sealed class DraftStore
         if (stored != expectedVersion) return new SaveResult(false, stored);
 
         long next = stored + 1;
+        string at = _clock.GetUtcNow().ToString("O");
         draft.Version = next;
         draft.Shape = ReworkDraft.CurrentShape;
         using (var write = conn.CreateCommand())
         {
             write.Transaction = tx;
             write.CommandText = """
-                INSERT INTO p2plus_drafts (invoice_no, version, body, saved_at) VALUES ($no, $version, $body, $at)
-                ON CONFLICT(invoice_no) DO UPDATE SET version = $version, body = $body, saved_at = $at
+                INSERT INTO p2plus_drafts (invoice_no, version, body, saved_at, saved_by, saved_by_version) VALUES ($no, $version, $body, $at, $by, $version)
+                ON CONFLICT(invoice_no) DO UPDATE SET version = $version, body = $body, saved_at = $at, saved_by = $by, saved_by_version = $version
                 """;
             write.Parameters.AddWithValue("$no", draft.InvoiceNo.Trim());
             write.Parameters.AddWithValue("$version", next);
             write.Parameters.AddWithValue("$body", JsonSerializer.Serialize(draft, Json));
-            write.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+            write.Parameters.AddWithValue("$at", at);
+            write.Parameters.AddWithValue("$by", user);
             write.ExecuteNonQuery();
         }
+        if (stored == 0) ImportHistory.Add(conn, tx, new ImportEntry(ImportHistory.P2Plus, draft.InvoiceNo.Trim(), "", company, at, user));
         tx.Commit();
-        return new SaveResult(true, next);
+        return new SaveResult(true, next, at);
     }
 
     /// <summary>The newest saved rework of order <paramref name="orderNo"/> other than <paramref name="exceptInvoiceNo"/>; null when none.</summary>
@@ -128,15 +156,16 @@ public sealed class DraftStore
         return cmd.ExecuteNonQuery() > 0;
     }
 
-    public IReadOnlySet<string> SavedInvoices()
+    /// <summary>The invoices with a saved rework, and who saved it last and when.</summary>
+    public IReadOnlyDictionary<string, (string By, string At)> Saved()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT invoice_no FROM p2plus_drafts";
+        cmd.CommandText = $"SELECT invoice_no, {SavedBy}, saved_at FROM p2plus_drafts";
         using var reader = cmd.ExecuteReader();
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (reader.Read()) set.Add(reader.GetString(0));
-        return set;
+        var saved = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read()) saved[reader.GetString(0)] = (reader.GetString(1), reader.GetString(2));
+        return saved;
     }
 
     private SqliteConnection Open()

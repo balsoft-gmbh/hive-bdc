@@ -54,9 +54,9 @@ test("an unknown address shows the not-found page with a way back", async ({ pag
 test("the navigation icons sit in one column, so every label starts on the same line", async ({ page }) => {
   await page.goto("/");
   await opened(page);
-  const lefts = await page.locator("nav[aria-label='Main navigation'] .nav-text").evaluateAll((nodes) =>
-    nodes.map((n) => Math.round(n.getBoundingClientRect().left)),
-  );
+  const lefts = await page
+    .locator("nav[aria-label='Main navigation'] .nav-text")
+    .evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
   expect(lefts.length).toBe(7);
   expect(new Set(lefts).size).toBe(1);
 });
@@ -146,5 +146,6 @@ test("overview and document history follow the CRM: one primary button at most, 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Overview");
   await expect(page.locator(".stats-grid .stat-card")).toHaveCount(3);
   await page.getByRole("link", { name: "SI-0041" }).click();
-  await expect(page).toHaveURL(/\/history\/\?search=SI-0041$/);
+  await expect(page).toHaveURL(/\/history\/\?document=SI-0041$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Steps of SI-0041");
 });

@@ -13,8 +13,10 @@ import {
   ListFilter,
   X,
 } from "lucide-react";
+import { useT } from "@/components/i18n";
 // Copied from balsoft-crm src/components/ui/data-grid.tsx (commit 6ee0acd). The
-// filter types come from the CRM query module there; they are declared here.
+// filter types come from the CRM query module there; they are declared here, and
+// the texts come from the dictionary.
 export type ColumnFilter =
   string | string[] | { from?: string; to?: string } | { empty: true };
 export type ColumnFilters = Record<string, ColumnFilter>;
@@ -41,19 +43,22 @@ export type GridColumn<T> = {
   value?: (row: T) => string | number | null | undefined;
 };
 export function describeFilter(
+  t: ReturnType<typeof useT>["t"],
   column: { label: string; options?: { value: string; label: string }[] },
   filter: ColumnFilter,
 ) {
-  if (typeof filter === "string") return `${column.label} contains "${filter}"`;
+  const said = { column: column.label };
+  if (typeof filter === "string")
+    return t("grid.isContains", { ...said, value: filter });
   if (Array.isArray(filter))
     return `${column.label}: ${filter
       .map((v) => column.options?.find((o) => o.value === v)?.label || v)
       .join(", ")}`;
-  if ("empty" in filter) return `${column.label} is empty`;
+  if ("empty" in filter) return t("grid.isEmpty", said);
   if (filter.from && filter.to)
-    return `${column.label} ${filter.from} to ${filter.to}`;
-  if (filter.from) return `${column.label} from ${filter.from}`;
-  return `${column.label} up to ${filter.to}`;
+    return t("grid.isRange", { ...said, from: filter.from, to: filter.to });
+  if (filter.from) return t("grid.isFrom", { ...said, from: filter.from });
+  return t("grid.isTo", { ...said, to: filter.to ?? "" });
 }
 function ColumnMenu<T>({
   column,
@@ -70,6 +75,7 @@ function ColumnMenu<T>({
   onSort?: (key: string, direction: "asc" | "desc") => void;
   onFilter?: (key: string, value: ColumnFilter | null) => void;
 }) {
+  const { t } = useT();
   const key = column.sortKey as string;
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(typeof filter === "string" ? filter : "");
@@ -114,7 +120,7 @@ function ColumnMenu<T>({
         <button
           type="button"
           className={`column-menu-button${filter ? " filtered" : ""}`}
-          aria-label={`${column.label} column options`}
+          aria-label={t("grid.options", { column: column.label })}
         >
           {filter ? <ListFilter size={13} /> : <ArrowUpDown size={13} />}
         </button>
@@ -132,7 +138,7 @@ function ColumnMenu<T>({
               }}
             >
               <ArrowUp size={14} />
-              Sort ascending
+              {t("grid.ascending")}
               {active && direction === "asc" && <Check size={14} />}
             </button>
             <button
@@ -145,7 +151,7 @@ function ColumnMenu<T>({
               }}
             >
               <ArrowDown size={14} />
-              Sort descending
+              {t("grid.descending")}
               {active && direction === "desc" && <Check size={14} />}
             </button>
           </div>
@@ -167,12 +173,12 @@ function ColumnMenu<T>({
                 );
             }}
           >
-            <span className="column-menu-label">Filter</span>
+            <span className="column-menu-label">{t("grid.filter")}</span>
             {column.filter === "text" && (
               <input
                 autoComplete="off"
-                aria-label={`Filter ${column.label}`}
-                placeholder="Contains"
+                aria-label={t("grid.filterOf", { column: column.label })}
+                placeholder={t("grid.contains")}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 autoFocus
@@ -202,21 +208,21 @@ function ColumnMenu<T>({
             {(column.filter === "date" || column.filter === "number") && (
               <div className="column-menu-range">
                 <label className="field">
-                  From
+                  {t("grid.from")}
                   <input
                     autoComplete="off"
                     type={column.filter}
-                    aria-label={`${column.label} from`}
+                    aria-label={t("grid.fromOf", { column: column.label })}
                     value={from}
                     onChange={(e) => setFrom(e.target.value)}
                   />
                 </label>
                 <label className="field">
-                  To
+                  {t("grid.to")}
                   <input
                     autoComplete="off"
                     type={column.filter}
-                    aria-label={`${column.label} to`}
+                    aria-label={t("grid.toOf", { column: column.label })}
                     value={to}
                     onChange={(e) => setTo(e.target.value)}
                   />
@@ -225,7 +231,7 @@ function ColumnMenu<T>({
             )}
             <div className="column-menu-actions">
               <button type="submit" className="button primary">
-                Apply
+                {t("grid.apply")}
               </button>
               {column.filter !== "select" && (
                 <button
@@ -233,7 +239,7 @@ function ColumnMenu<T>({
                   className="button secondary"
                   onClick={() => apply({ empty: true })}
                 >
-                  Empty only
+                  {t("grid.emptyOnly")}
                 </button>
               )}
               <button
@@ -242,7 +248,7 @@ function ColumnMenu<T>({
                 disabled={!filter}
                 onClick={() => apply(null)}
               >
-                Clear
+                {t("grid.clear")}
               </button>
             </div>
           </form>
@@ -280,6 +286,7 @@ export function DataGrid<T extends { id: string }>({
   busy?: boolean;
   empty?: ReactNode;
 }) {
+  const { t } = useT();
   const activeFilters = Object.entries(filters || {});
   // Columns the stylesheet hides on this screen width do not count towards the grid's minimum width.
   const viewport = useViewportWidth();
@@ -290,16 +297,16 @@ export function DataGrid<T extends { id: string }>({
     <>
       {activeFilters.length > 0 && onFilter && (
         <div className="grid-filters">
-          <ul className="filter-chips" aria-label="Active column filters">
+          <ul className="filter-chips" aria-label={t("grid.active")}>
             {activeFilters.map(([key, value]) => {
               const column = columns.find((c) => c.sortKey === key);
-              const text = column ? describeFilter(column, value) : key;
+              const text = column ? describeFilter(t, column, value) : key;
               return (
                 <li key={key}>
                   <button
                     type="button"
                     onClick={() => onFilter(key, null)}
-                    aria-label={`Remove filter ${text}`}
+                    aria-label={t("grid.remove", { filter: text })}
                   >
                     {text}
                     <X size={13} />
@@ -315,7 +322,7 @@ export function DataGrid<T extends { id: string }>({
               activeFilters.forEach(([key]) => onFilter(key, null))
             }
           >
-            Clear filters
+            {t("grid.clearAll")}
           </button>
         </div>
       )}
@@ -388,7 +395,7 @@ export function DataGrid<T extends { id: string }>({
                 })}
                 {actions && (
                   <th className="align-right" style={{ width: actionsWidth }}>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t("grid.actions")}</span>
                   </th>
                 )}
               </tr>

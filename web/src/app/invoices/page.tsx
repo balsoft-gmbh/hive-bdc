@@ -2,24 +2,23 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { FileSpreadsheet, Plus, Search } from "lucide-react";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
 import { useCompany, useEditorMe } from "@/components/p2plus-company";
 import { useT } from "@/components/i18n";
+import { UploadInvoices } from "@/components/excel-uploads";
 import { InvoiceImport } from "@/components/invoice-import";
+import { InvoiceTable } from "@/components/invoice-table";
 import { kindKey } from "@/i18n";
 import { api } from "@/lib/api";
-import { germanDay, hasP2Plus, money, OWN_KINDS, usesP2Plus, type InvoiceHit, type OwnAnswer } from "@/lib/p2pluslogic";
+import { hasP2Plus, listUsesP2Plus, OWN_KINDS, type CompanyState, type InvoiceHit, type OwnAnswer } from "@/lib/p2pluslogic";
 
 type Status = { licensed: boolean; database: string; problem: string | null };
 
-/** Where a row opens: a Hive BDC invoice by its id, a P2Plus one by its number. */
-function rowLink(h: InvoiceHit) {
-  return h.source === "hive" ? `/invoices/own/?id=${encodeURIComponent(h.id ?? "")}` : `/invoices/p2plus/?no=${encodeURIComponent(h.invoiceNo)}`;
-}
+type NewProps = { company: CompanyState; canIssue: boolean; onCancel: () => void; onChanged: () => void };
 
-function NewInvoice({ company, p2plus, onCancel }: { company: { code: string; name: string }; p2plus: boolean; onCancel: () => void }) {
+function NewInvoice({ company, canIssue, onCancel, onChanged }: NewProps) {
   const { t, error: message } = useT();
   const router = useRouter();
   const [kind, setKind] = useState<string>("invoice");
@@ -40,36 +39,41 @@ function NewInvoice({ company, p2plus, onCancel }: { company: { code: string; na
     }
   };
   return (
-    <form className="panel new-invoice" onSubmit={create} aria-label={t("list.newTitle", { company: company.name || company.code })}>
-      <h2>{t("list.newTitle", { company: company.name || company.code })}</h2>
-      <div className="new-invoice-fields">
-        <label className="field">
-          <span>{t("list.newKind")}</span>
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            {OWN_KINDS.map((k) => (
-              <option key={k.kind} value={k.kind}>
-                {t(kindKey(k.kind))}
-              </option>
-            ))}
-          </select>
-        </label>
-        {kind === "correction" && p2plus && (
+    <section className="panel new-invoice">
+      <form onSubmit={create} aria-label={t("list.newTitle", { company: company.name || company.code })}>
+        <h2>{t("list.newTitle", { company: company.name || company.code })}</h2>
+        <div className="new-invoice-fields">
           <label className="field">
-            <span>{t("list.newCorrects")}</span>
-            <input value={corrects} onChange={(e) => setCorrects(e.target.value)} />
+            <span>{t("list.newKind")}</span>
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              {OWN_KINDS.map((k) => (
+                <option key={k.kind} value={k.kind}>
+                  {t(kindKey(k.kind))}
+                </option>
+              ))}
+            </select>
           </label>
-        )}
-      </div>
-      {error && <Notice kind="error">{error}</Notice>}
-      <div className="button-row">
-        <button className="button primary" type="submit" disabled={busy}>
-          {t("list.newCreate")}
-        </button>
-        <button className="button secondary" type="button" onClick={onCancel}>
-          {t("common.cancel")}
-        </button>
-      </div>
-    </form>
+          {kind === "correction" && hasP2Plus(company) && (
+            <label className="field">
+              <span>{t("list.newCorrects")}</span>
+              <input value={corrects} onChange={(e) => setCorrects(e.target.value)} />
+            </label>
+          )}
+        </div>
+        {error && <Notice kind="error">{error}</Notice>}
+        <div className="button-row">
+          <button className="button primary" type="submit" disabled={busy}>
+            {t("list.newCreate")}
+          </button>
+          <button className="button secondary" type="button" onClick={onCancel}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      </form>
+      {(company.importNames?.length ?? 0) > 0 && (
+        <InvoiceImport company={company} canIssue={canIssue} drop={kind === "invoice"} onChanged={onChanged} />
+      )}
+    </section>
   );
 }
 
@@ -87,8 +91,9 @@ function InvoiceList() {
   const { list, code, error: companyError } = useCompany();
   const me = useEditorMe();
   const company = list?.companies.find((c) => c.code === code);
-  const p2plus = list ? usesP2Plus(list.companies) : false;
-  const companyP2Plus = company ? hasP2Plus(company) : code === "";
+  const p2plus = list ? listUsesP2Plus(list) : false;
+  const companyP2Plus = company ? hasP2Plus(company) : code === "" && p2plus;
+  const noCompany = Boolean(list?.restricted) && code === "";
 
   useEffect(() => {
     if (!p2plus) return;
@@ -138,26 +143,45 @@ function InvoiceList() {
       <PageHeading
         eyebrow={t("nav.section")}
         title={
-          code === "" ? t("list.titleUnassigned") : company ? t("list.titleCompany", { company: company.name || company.code }) : t("list.title")
+          code === "" && !noCompany
+            ? t("list.titleUnassigned")
+            : company
+              ? t("list.titleCompany", { company: company.name || company.code })
+              : t("list.title")
         }
         description={companyP2Plus || (!company && p2plus) ? t("list.description") : t("list.descriptionPlain")}
         actions={
-          company && canWrite && !making ? (
-            <button className="button primary" type="button" onClick={() => setMaking(true)}>
-              <Plus size={16} aria-hidden="true" /> {t("list.new")}
-            </button>
+          company ? (
+            <>
+              {(company.importNames?.length ?? 0) > 0 && (
+                <Link className="button secondary" href={`/history/?source=excel&company=${encodeURIComponent(company.code)}`}>
+                  <FileSpreadsheet size={16} aria-hidden="true" /> {t("upload.title")}
+                </Link>
+              )}
+              {canWrite && !making && (
+                <button className="button primary" type="button" onClick={() => setMaking(true)}>
+                  <Plus size={16} aria-hidden="true" /> {t("list.new")}
+                </button>
+              )}
+            </>
           ) : undefined
         }
       />
       {me && !me.read && <Notice kind="error">{t("list.noRole")}</Notice>}
-      {making && company && <NewInvoice company={company} p2plus={hasP2Plus(company)} onCancel={() => setMaking(false)} />}
-      {company && canWrite && (company.importNames?.length ?? 0) > 0 && (
-        <InvoiceImport key={company.code} company={company} canIssue={me ? me.issue : true} onChanged={() => setChanges((n) => n + 1)} />
+      {making && company && canWrite && (
+        <NewInvoice
+          key={company.code}
+          company={company}
+          canIssue={me ? me.issue : true}
+          onCancel={() => setMaking(false)}
+          onChanged={() => setChanges((n) => n + 1)}
+        />
       )}
       {company && hasP2Plus(company) && company.match.length === 0 && (
         <Notice kind="warn">{withLink(t("list.noMatch", { company: company.name || company.code }))}</Notice>
       )}
-      {code === "" && <Notice kind="warn">{withLink(t("list.unassignedNote"))}</Notice>}
+      {noCompany && <Notice kind="info">{t("list.noCompany")}</Notice>}
+      {code === "" && !noCompany && <Notice kind="warn">{withLink(t("list.unassignedNote"))}</Notice>}
       {companyP2Plus && status && !status.licensed && <Notice kind="error">{t("list.licence")}</Notice>}
       {companyP2Plus && status?.licensed && status.database === "unreachable" && <Notice kind="error">{status.problem ?? t("list.dbDown")}</Notice>}
       <form className="editor-search" role="search" onSubmit={submit}>
@@ -173,81 +197,22 @@ function InvoiceList() {
         </button>
       </form>
       {error && <Notice kind="error">{error}</Notice>}
-      <div className="panel table-panel">
-        <div className="table-scroll">
-          <table className="editor-table">
-            <thead>
-              <tr>
-                <th>{t("list.colInvoice")}</th>
-                <th>{t("list.colPrinted")}</th>
-                <th>{t("list.colKind")}</th>
-                <th>{t("list.colDate")}</th>
-                <th>{t("list.colCustomer")}</th>
-                <th>{t("list.colProject")}</th>
-                <th className="num">{t("list.colGross")}</th>
-                <th>{t("list.colState")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {hits === null && !error && (
-                <tr>
-                  <td colSpan={8} className="muted">
-                    {t("list.reading")}
-                  </td>
-                </tr>
-              )}
-              {hits?.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="muted">
-                    {search ? t("list.none", { search }) : t("list.noneYet")}
-                  </td>
-                </tr>
-              )}
-              {hits?.map((h) => {
-                const own = h.source === "hive";
-                const number = h.invoiceNo;
-                return (
-                  <tr key={own ? `hive:${h.id}` : `p2plus:${h.invoiceNo}`}>
-                    <td>
-                      <span className="invoice-cell">
-                        <Link href={rowLink(h)}>
-                          <strong>{number || t("state.draft")}</strong>
-                        </Link>
-                        <span className={`badge source-tag ${own ? "source-invoice" : "source-p2plus"}`}>
-                          {own ? t("source.invoice") : t("source.p2plus")}
-                        </span>
-                      </span>
-                    </td>
-                    <td>{h.numberPrinted}</td>
-                    <td>{t(kindKey(h.kind))}</td>
-                    <td className="nowrap">{germanDay(h.date)}</td>
-                    <td>{h.customer}</td>
-                    <td>{h.projectNo}</td>
-                    <td className="num">{money(h.gross)}</td>
-                    <td>
-                      {own ? (
-                        <span className={`badge ${h.status === "issued" ? "green" : "amber"}`}>
-                          {h.status === "issued" ? t("state.issued") : t("state.draft")}
-                        </span>
-                      ) : (
-                        h.hasDraft && <span className="badge amber">{t("state.saved")}</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {!error && <InvoiceTable hits={hits} empty={search ? t("list.none", { search }) : t("list.noneYet")} />}
     </>
   );
+}
+
+/** ?upload= shows the invoices of one Excel file. */
+function Invoices() {
+  const params = useSearchParams();
+  const upload = params.get("upload");
+  return upload ? <UploadInvoices key={upload} id={upload} /> : <InvoiceList />;
 }
 
 export default function InvoicesPage() {
   return (
     <Suspense>
-      <InvoiceList />
+      <Invoices />
     </Suspense>
   );
 }

@@ -5,7 +5,7 @@ import { PageHeading } from "@/components/page-heading";
 import { featuresOf, useConsole } from "@/components/console-context";
 import { useSettings, type Theme, type UserSettings } from "@/components/i18n";
 import { useCompany } from "@/components/p2plus-company";
-import { PAGES } from "@/components/shell";
+import { hasPage, PAGES } from "@/components/shell";
 import { LANGUAGES, pickLanguage, type Language } from "@/i18n";
 import { day, FORMATS, moneyText, timeZones, type Format } from "@/lib/format";
 
@@ -35,7 +35,7 @@ export default function AccountPage() {
   useEffect(() => setForm(settings), [settings]);
 
   const zones = useMemo(() => timeZones(), []);
-  const pages = PAGES.flatMap((g) => g.pages).filter((p) => features[p.feature]);
+  const pages = PAGES.flatMap((g) => g.pages).filter((p) => hasPage(p, features));
   const browserLanguage =
     LANGUAGES.find((l) => l.code === pickLanguage(null, typeof navigator === "undefined" ? [] : navigator.languages))?.name ?? "";
   const dirty = JSON.stringify(form) !== JSON.stringify(settings);

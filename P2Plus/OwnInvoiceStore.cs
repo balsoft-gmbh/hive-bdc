@@ -15,11 +15,14 @@ public sealed record ImportExisting(OwnInvoice Invoice, bool Different);
 
 public sealed record ImportSaved(List<OwnInvoice> Created, List<ImportExisting> Existing);
 
+/// <summary>One dropped Excel file and how many invoices still come from it.</summary>
+public sealed record ExcelUpload(long Id, string Company, string Profile, string Name, string At, string By, int Drafts, int Issued);
+
 public enum OwnOutcome { Done, Missing, Conflict, Issued, NotIssued, RangeFull, Taken }
 
 /// <summary>
 /// The invoices made in Hive BDC, in the editor's drafts file: own_invoices (the current state), own_versions (every
-/// issued version with its files, never changed) and number_counters (the last number per company and period).
+/// issued version with its files, never changed; a missing XRechnung can be added) and number_counters (the last number per company and period).
 /// Issuing runs in one write transaction (BEGIN IMMEDIATE), so two issues never take the same number and a failed issue
 /// takes none.
 /// </summary>
@@ -77,6 +80,7 @@ public sealed class OwnInvoiceStore
                 vat_id TEXT NOT NULL,
                 PRIMARY KEY (company, customer_no));
             """);
+        ImportHistory.EnsureTable(conn);
     }
 
     /// <summary>
@@ -133,6 +137,8 @@ public sealed class OwnInvoiceStore
         invoice.Shape = OwnInvoice.CurrentShape;
         invoice.CreatedBy = user;
         invoice.CreatedAt = Now();
+        invoice.ModifiedBy = invoice.CreatedBy;
+        invoice.ModifiedAt = invoice.CreatedAt;
         invoice.Draft.InvoiceNo = invoice.Id;
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -148,9 +154,10 @@ public sealed class OwnInvoiceStore
     /// <summary>
     /// Saves the invoices of one Excel file and the file itself, all or nothing. A number the company already has is not
     /// made again: its draft is replaced only when <paramref name="replace"/> names it, an issued invoice never.
+    /// <paramref name="errors"/> and <paramref name="skipped"/> count the rows without an invoice, for the import history.
     /// </summary>
     public ImportSaved Import(string company, string profile, string fileName, byte[] file, IReadOnlyList<OwnInvoice> invoices,
-        IReadOnlySet<string> replace, string user)
+        IReadOnlySet<string> replace, string user, int errors = 0, int skipped = 0)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -177,10 +184,12 @@ public sealed class OwnInvoiceStore
                 Keep(invoice, stored);
                 invoice.Import = origin;
                 invoice.Version = stored.Version + 1;
-                Write(conn, tx, invoice, number: null);
+                Write(conn, tx, invoice, number: null, user, Now());
             }
             created.Add(invoice);
         }
+        ImportHistory.Add(conn, tx, new ImportEntry(ImportHistory.Excel, fileName, profile, company, Now(), user,
+            fileId == 0 ? null : fileId, created.Count, existing.Count, errors, skipped));
         tx.Commit();
         return new ImportSaved(created, existing);
     }
@@ -195,13 +204,42 @@ public sealed class OwnInvoiceStore
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT body, version FROM own_invoices WHERE company = $company";
+        cmd.CommandText = "SELECT body, version, saved_at FROM own_invoices WHERE company = $company";
         cmd.Parameters.AddWithValue("$company", company);
         using var reader = cmd.ExecuteReader();
         var list = new List<OwnInvoice>();
         while (reader.Read())
-            if (Parse(reader.GetString(0), reader.GetInt64(1)) is { } invoice) list.Add(invoice);
+            if (Parse(reader.GetString(0), reader.GetInt64(1), reader.GetString(2)) is { } invoice) list.Add(invoice);
         return list;
+    }
+
+    /// <summary>The dropped Excel files, newest first, with the invoices that still come from each; a replaced draft counts for its newer file.</summary>
+    public List<ExcelUpload> Uploads()
+    {
+        var made = All().Where(o => o.Import is not null).ToLookup(o => o.Import!.FileId);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, company, profile, name, at, by FROM import_files ORDER BY id DESC";
+        using var reader = cmd.ExecuteReader();
+        var list = new List<ExcelUpload>();
+        while (reader.Read())
+        {
+            long id = reader.GetInt64(0);
+            list.Add(new ExcelUpload(id, reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
+                made[id].Count(o => !o.IsIssued), made[id].Count(o => o.IsIssued)));
+        }
+        return list;
+    }
+
+    /// <summary>A dropped Excel file as it was uploaded.</summary>
+    public (string Company, string Name, byte[] Content)? UploadedFile(long id)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT company, name, content FROM import_files WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? (reader.GetString(0), reader.GetString(1), (byte[])reader.GetValue(2)) : null;
     }
 
     private long KeepFile(SqliteConnection conn, SqliteTransaction tx, string company, string profile, string name, byte[] content, string user)
@@ -255,16 +293,16 @@ public sealed class OwnInvoiceStore
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT body, version FROM own_invoices ORDER BY saved_at DESC";
+        cmd.CommandText = "SELECT body, version, saved_at FROM own_invoices ORDER BY saved_at DESC";
         using var reader = cmd.ExecuteReader();
         var list = new List<OwnInvoice>();
         while (reader.Read())
-            if (Parse(reader.GetString(0), reader.GetInt64(1)) is { } invoice) list.Add(invoice);
+            if (Parse(reader.GetString(0), reader.GetInt64(1), reader.GetString(2)) is { } invoice) list.Add(invoice);
         return list;
     }
 
     /// <summary>Saves a draft when <paramref name="expectedVersion"/> is the stored one; an issued invoice is not saved here.</summary>
-    public (OwnOutcome Outcome, long Version) Save(OwnInvoice invoice, long expectedVersion)
+    public (OwnOutcome Outcome, long Version) Save(OwnInvoice invoice, long expectedVersion, string user)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -274,7 +312,7 @@ public sealed class OwnInvoiceStore
         if (stored.Version != expectedVersion) return (OwnOutcome.Conflict, stored.Version);
         Keep(invoice, stored);
         invoice.Version = stored.Version + 1;
-        Write(conn, tx, invoice, number: null);
+        Write(conn, tx, invoice, number: null, user, Now());
         KeepBuyerVatId(conn, tx, invoice);
         tx.Commit();
         return (OwnOutcome.Done, invoice.Version);
@@ -389,10 +427,40 @@ public sealed class OwnInvoiceStore
         invoice.Version = stored.Version + 1;
         string at = Now();
         invoice.Changes = [.. stored.Changes, new OwnChange { Issue = invoice.Issue, By = user, At = at, Reason = reason }];
-        Write(conn, tx, invoice, invoice.Number);
+        Write(conn, tx, invoice, invoice.Number, user, at);
         AddVersion(conn, tx, invoice, files, at, user, reason);
         tx.Commit();
         return (OwnOutcome.Done, invoice.Version);
+    }
+
+    /// <summary>
+    /// Adds the XRechnung to the current version, which has none. The files of the issue stay as they are; the history says
+    /// who typed which term.
+    /// </summary>
+    public OwnOutcome AddXRechnung(OwnInvoice invoice, long expectedVersion, byte[] xml, Dictionary<string, string> added, string user)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var stored = Read(conn, tx, invoice.Id);
+        if (stored is null) return OwnOutcome.Missing;
+        if (!stored.IsIssued) return OwnOutcome.NotIssued;
+        if (stored.Version != expectedVersion) return OwnOutcome.Conflict;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE own_versions SET xrechnung = $xrechnung, notes = '' WHERE id = $id AND issue = $issue AND xrechnung IS NULL";
+            cmd.Parameters.AddWithValue("$xrechnung", xml);
+            cmd.Parameters.AddWithValue("$id", stored.Id);
+            cmd.Parameters.AddWithValue("$issue", stored.Issue);
+            if (cmd.ExecuteNonQuery() != 1) return OwnOutcome.Conflict;
+        }
+        Keep(invoice, stored);
+        invoice.Version = stored.Version + 1;
+        string at = Now();
+        invoice.Changes = [.. stored.Changes, new OwnChange { Issue = stored.Issue, By = user, At = at, Added = added }];
+        Write(conn, tx, invoice, stored.Number, user, at);
+        tx.Commit();
+        return OwnOutcome.Done;
     }
 
     public List<IssuedVersion> Versions(string id)
@@ -443,7 +511,7 @@ public sealed class OwnInvoiceStore
         issued.IssuedAt = at;
         issued.Changes = [];
         issued.Version = stored.Version + 1;
-        Write(conn, tx, issued, number);
+        Write(conn, tx, issued, number, user, at);
         AddVersion(conn, tx, issued, files, at, user, "");
         KeepBuyerVatId(conn, tx, issued);
         tx.Commit();
@@ -468,8 +536,10 @@ public sealed class OwnInvoiceStore
         invoice.Draft.InvoiceNo = stored.Id;
     }
 
-    private void Write(SqliteConnection conn, SqliteTransaction tx, OwnInvoice invoice, string? number)
+    private static void Write(SqliteConnection conn, SqliteTransaction tx, OwnInvoice invoice, string? number, string user, string at)
     {
+        invoice.ModifiedBy = user;
+        invoice.ModifiedAt = at;
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "UPDATE own_invoices SET number = $number, status = $status, version = $version, body = $body, saved_at = $at WHERE id = $id";
@@ -477,7 +547,7 @@ public sealed class OwnInvoiceStore
         cmd.Parameters.AddWithValue("$status", invoice.Status);
         cmd.Parameters.AddWithValue("$version", invoice.Version);
         cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(invoice, DraftStore.Json));
-        cmd.Parameters.AddWithValue("$at", Now());
+        cmd.Parameters.AddWithValue("$at", at);
         cmd.Parameters.AddWithValue("$id", invoice.Id);
         cmd.ExecuteNonQuery();
     }
@@ -508,24 +578,33 @@ public sealed class OwnInvoiceStore
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT body, version FROM own_invoices WHERE id = $id";
+        cmd.CommandText = "SELECT body, version, saved_at FROM own_invoices WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id.Trim());
         using var reader = cmd.ExecuteReader();
-        return reader.Read() ? Parse(reader.GetString(0), reader.GetInt64(1)) : null;
+        return reader.Read() ? Parse(reader.GetString(0), reader.GetInt64(1), reader.GetString(2)) : null;
     }
 
-    private static OwnInvoice? Parse(string body, long version)
+    private static OwnInvoice? Parse(string body, long version, string savedAt = "")
     {
         try
         {
             if (JsonSerializer.Deserialize<OwnInvoice>(body, DraftStore.Json) is not { Shape: OwnInvoice.CurrentShape } invoice) return null;
             if (version > 0) invoice.Version = version;
+            if (invoice.ModifiedAt.Length == 0) (invoice.ModifiedBy, invoice.ModifiedAt) = LastChange(invoice, savedAt);
             return invoice;
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>The last change of an invoice saved before the change was kept. Of a saved draft only the time is known.</summary>
+    private static (string By, string At) LastChange(OwnInvoice invoice, string savedAt)
+    {
+        if (invoice.Changes.LastOrDefault() is { } change) return (change.By, change.At);
+        if (invoice.IsIssued) return (invoice.IssuedBy, invoice.IssuedAt);
+        return savedAt.Length == 0 || savedAt == invoice.CreatedAt ? (invoice.CreatedBy, invoice.CreatedAt) : ("", savedAt);
     }
 
     private SqliteConnection Open()

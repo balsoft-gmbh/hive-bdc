@@ -8,13 +8,14 @@ import { api, ApiError } from "@/lib/api";
 import { isImported, money, type ImportAnswer, type ImportedInvoice, type OwnAnswer } from "@/lib/p2pluslogic";
 import { Notice } from "./notice";
 
-type Props = { company: { code: string; name: string }; canIssue: boolean; onChanged: () => void };
+type Props = { company: { code: string; name: string }; canIssue: boolean; drop: boolean; onChanged: () => void };
 
 /**
  * The monthly Excel file as invoices: one draft per row (POST /invoices/import). When the service cannot tell which
  * import the file is, the clerk picks it; "Issue all" issues the drafts one by one, so one refusal stops no other.
+ * Without `drop` only the result of the last file is left.
  */
-export function InvoiceImport({ company, canIssue, onChanged }: Props) {
+export function InvoiceImport({ company, canIssue, drop, onChanged }: Props) {
   const { t, language, error: message } = useT();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -107,36 +108,42 @@ export function InvoiceImport({ company, canIssue, onChanged }: Props) {
 
   const left = answer ? [...answer.errors.map((r) => ({ ...r, error: true })), ...answer.skipped.map((r) => ({ ...r, error: false }))] : [];
 
+  if (!drop && !answer) return null;
   return (
     <section className="invoice-import" aria-label={t("import.title")}>
-      <div
-        className={`drop-zone${over ? " over" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setOver(false);
-          if (!busy && e.dataTransfer.files[0]) void send(e.dataTransfer.files[0]);
-        }}
-      >
-        {busy ? <LoaderCircle className="spin" size={18} strokeWidth={1.75} /> : <FileSpreadsheet size={18} strokeWidth={1.75} />}
-        <span aria-live="polite">{busy === "read" ? t("import.reading") : busy === "issue" ? t("import.issuing") : t("import.drop")}</span>
-        <button type="button" className="button secondary" disabled={!!busy} onClick={() => input.current?.click()}>
-          {t("import.chooseFile")}
-        </button>
-        <input
-          ref={input}
-          type="file"
-          accept=".xlsx"
-          aria-label={t("import.file")}
-          className="sr-only"
-          tabIndex={-1}
-          onChange={(e) => e.target.files?.[0] && void send(e.target.files[0])}
-        />
-      </div>
+      {drop && (
+        <>
+          <p className="import-or">{t("import.or")}</p>
+          <div
+            className={`drop-zone${over ? " over" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(false);
+              if (!busy && e.dataTransfer.files[0]) void send(e.dataTransfer.files[0]);
+            }}
+          >
+            {busy ? <LoaderCircle className="spin" size={18} strokeWidth={1.75} /> : <FileSpreadsheet size={18} strokeWidth={1.75} />}
+            <span aria-live="polite">{busy === "read" ? t("import.reading") : busy === "issue" ? t("import.issuing") : t("import.drop")}</span>
+            <button type="button" className="button secondary" disabled={!!busy} onClick={() => input.current?.click()}>
+              {t("import.chooseFile")}
+            </button>
+            <input
+              ref={input}
+              type="file"
+              accept=".xlsx"
+              aria-label={t("import.file")}
+              className="sr-only"
+              tabIndex={-1}
+              onChange={(e) => e.target.files?.[0] && void send(e.target.files[0])}
+            />
+          </div>
+        </>
+      )}
       {error && <Notice kind="error">{error}</Notice>}
       {choose.length > 0 && file && (
         <Notice kind="warn">
@@ -151,7 +158,7 @@ export function InvoiceImport({ company, canIssue, onChanged }: Props) {
         </Notice>
       )}
       {answer && file && (
-        <div className="panel import-result">
+        <div className="import-result">
           <div className="import-head">
             <div>
               <h2>{t("import.result", { file: file.name })}</h2>

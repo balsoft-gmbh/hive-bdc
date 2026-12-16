@@ -94,6 +94,30 @@ public sealed class InvoiceTermsTests : IDisposable
         Assert.NotEmpty(listed.Rule);
     }
 
+    /// <summary>Once XRechnung is the chosen format, what it needs is mandatory and no longer "only for XRechnung".</summary>
+    [Theory]
+    [InlineData("", InvoiceTerms.XRechnung)]
+    [InlineData(EInvoiceExport.Zugferd, InvoiceTerms.XRechnung)]
+    [InlineData(EInvoiceExport.XRechnung, InvoiceTerms.Always)]
+    public void ChoosingXRechnungMakesItsTermsMandatory(string format, string level)
+    {
+        var invoice = Invoice();
+        invoice.Draft.EInvoiceFormat = format;
+        invoice.Draft.BuyerReference = invoice.Draft.BuyerEInvoiceAddress = "";
+        foreach (bool own in new[] { true, false })
+        {
+            var terms = InvoiceTerms.Shown(invoice.Draft, invoice.View(), Seller(), own ? invoice : null).ToDictionary(t => t.Term);
+            foreach (string term in new[] { "BT-10", "BT-49" })
+            {
+                Assert.True(Missing(terms[term], level), $"{terms[term]}");
+                Assert.NotEmpty(terms[term].Rule);
+            }
+            Assert.All(["BT-41", "BT-42", "BT-43"], term => Assert.Equal((level, true), (terms[term].Level, terms[term].Filled)));
+            Assert.Equal(InvoiceTerms.Optional, terms["BT-11"].Level);
+            Assert.Equal(format != EInvoiceExport.XRechnung, terms.Values.Any(t => t.Level == InvoiceTerms.XRechnung));
+        }
+    }
+
     [Fact]
     public void EveryTagTheExportWritesIsInTheList()
     {

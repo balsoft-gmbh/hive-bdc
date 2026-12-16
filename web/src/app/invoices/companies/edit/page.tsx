@@ -169,7 +169,7 @@ function CompanyEdit() {
         <div className="editor-grid">
           <label className="field">
             <span>{t("companies.code")}</span>
-            <input value={form.code} disabled={ro} required onChange={(e) => edit({ code: e.target.value })} />
+            <input value={form.code} disabled={ro || Boolean(list?.restricted)} required onChange={(e) => edit({ code: e.target.value })} />
           </label>
           <label className="field">
             <span>{t("companies.name")}</span>

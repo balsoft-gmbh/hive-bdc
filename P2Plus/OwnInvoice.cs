@@ -28,6 +28,9 @@ public sealed class OwnChange
     public string By { get; set; } = "";
     public string At { get; set; } = "";
     public string Reason { get; set; } = "";
+
+    /// <summary>The terms typed for an XRechnung made after the issue, for example BT-10; null for a change of the invoice.</summary>
+    public Dictionary<string, string>? Added { get; set; }
 }
 
 /// <summary>
@@ -78,6 +81,10 @@ public sealed class OwnInvoice
     public int Issue { get; set; }
     public string CreatedBy { get; set; } = "";
     public string CreatedAt { get; set; } = "";
+
+    /// <summary>The last save, issue or change, kept by the service; the creation when there was none. The name is empty where it was not kept yet.</summary>
+    public string ModifiedBy { get; set; } = "";
+    public string ModifiedAt { get; set; } = "";
     public string IssuedBy { get; set; } = "";
     public string IssuedAt { get; set; } = "";
     public List<OwnChange> Changes { get; set; } = [];

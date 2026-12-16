@@ -106,6 +106,8 @@ export function BtBar({ bt }: { bt: ReturnType<typeof useBtFields> }) {
       <span className={className}>{label}</span> {meaning}
     </span>
   );
+  // With XRechnung chosen its fields are mandatory, so nothing on the page is "only for XRechnung".
+  const onlyXRechnung = Object.values(bt.terms).length === 0 || Object.values(bt.terms).some((one) => one.level === "xrechnung");
   return (
     <>
       <div className="bt-bar">
@@ -116,8 +118,8 @@ export function BtBar({ bt }: { bt: ReturnType<typeof useBtFields> }) {
           <div className="bt-legend">
             {sample("bt-tag bt-always", "BT *", t("bt.always"))}
             {sample("bt-tag bt-always bt-missing", "BT *", t("bt.missing"))}
-            {sample("bt-tag bt-xrechnung", "BT XR", t("bt.xrechnung"))}
-            {sample("bt-tag bt-xrechnung bt-missing", "BT XR", t("bt.xrechnungMissing"))}
+            {onlyXRechnung && sample("bt-tag bt-xrechnung", "BT XR", t("bt.xrechnung"))}
+            {onlyXRechnung && sample("bt-tag bt-xrechnung bt-missing", "BT XR", t("bt.xrechnungMissing"))}
             {sample("bt-tag bt-optional", "BT", t("bt.optional"))}
             {sample("bt-print", t("bt.print"), t("bt.printNote"))}
           </div>

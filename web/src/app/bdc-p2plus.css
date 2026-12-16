@@ -489,6 +489,88 @@ button.workspace-picker:hover {
 .muted.block {
   display: block;
 }
+/* Who and when: the time, the user below; used for created, changed and uploaded. */
+.who-when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.who-when small {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+}
+.excel-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.excel-origin svg {
+  flex: none;
+}
+.excel-origin:hover {
+  text-decoration: underline;
+}
+.table-panel .invoice-table th,
+.table-panel .invoice-table td {
+  padding-inline: 8px;
+}
+.invoice-table .excel-origin {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 4px;
+  width: max-content;
+  max-width: 190px;
+}
+@media (min-width: 1400px) {
+  .invoice-table .excel-origin {
+    max-width: 260px;
+  }
+}
+.invoice-table .excel-origin svg {
+  margin-top: 2px;
+}
+.invoice-table .excel-origin span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.table-panel .invoice-table td.customer {
+  min-width: 140px;
+  white-space: normal;
+}
+.file-name {
+  overflow-wrap: anywhere;
+}
+.table-panel .editor-table td.file-name {
+  min-width: 200px;
+  white-space: normal;
+}
+.record-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.record-excel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.record-excel .excel-origin {
+  font-size: inherit;
+}
+.record-excel .excel-origin span {
+  overflow-wrap: anywhere;
+}
 
 .new-invoice {
   padding: 18px 20px;
@@ -595,12 +677,35 @@ button.workspace-picker:hover {
   margin-bottom: 12px;
 }
 
+.xrechnung-box h2 + p {
+  margin: 0 0 16px;
+}
+.xrechnung-box .notice {
+  margin: 0 0 12px;
+}
+
 .invoice-import {
-  margin-bottom: 16px;
+  margin-top: 16px;
+}
+.import-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.import-or::before,
+.import-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.invoice-import .notice {
+  margin: 12px 0 0;
 }
 .import-result {
-  margin-top: 12px;
-  padding: 18px 20px;
+  margin-top: 16px;
 }
 .import-result h2 {
   margin: 0 0 4px;
@@ -712,4 +817,38 @@ button.workspace-picker:hover {
 .bt-panel td {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.history-document {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.history-document small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.history-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  white-space: normal;
+}
+.history-result .badge {
+  flex: none;
+}
+.history-result > span:last-child > span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.history-result > span:last-child > .history-message {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.table-panel .grid-empty {
+  margin: 0;
+  padding: 18px 14px;
+  color: var(--muted);
 }

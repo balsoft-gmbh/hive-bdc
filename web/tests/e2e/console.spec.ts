@@ -104,7 +104,7 @@ test("the editor runner shows the invoice pages only and never reads the instanc
   await mock(request, { "GET /me": { ...service, mode: "editor", features: { instance: false, invoices: true } } });
   await page.goto("/invoices/");
   await opened(page);
-  expect(words(await menu(page))).toEqual(["Invoices", "Companies", "Layout"]);
+  expect(words(await menu(page))).toEqual(["Invoices", "Document history", "Companies", "Layout"]);
   await expect(page.getByRole("link", { name: "Hive BDC, back to the overview" })).toHaveAttribute("href", "/invoices/");
   expect(asked.filter((p) => ["/api/status", "/api/config", "/api/service/updates"].includes(p))).toEqual([]);
   await expect(page.locator(".error-banner")).toHaveCount(0);
@@ -131,14 +131,31 @@ test("in German the menu, its groups and the breadcrumb are German (case 9)", as
   await expect(page.getByRole("navigation", { name: "Pfad" })).toContainText("Rechnungen");
 });
 
-
 test("Overview names the chosen company and lists only its documents, with all companies one click away", async ({ page, request }) => {
   await mock(request, {
     "GET /me": { ...service, features: { instance: true, invoices: true } },
     "GET /history/attention": {
       events: [
-        { id: 2, documentId: "d-mb", documentNumber: "MB-1", documentType: "SalesInvoice", dataAreaId: "Muster Bau GmbH", step: "export", state: "failed", message: "broken" },
-        { id: 1, documentId: "d-x", documentNumber: "X-1", documentType: "SalesInvoice", dataAreaId: "DEMF", step: "export", state: "failed", message: "broken" },
+        {
+          id: 2,
+          documentId: "d-mb",
+          documentNumber: "MB-1",
+          documentType: "SalesInvoice",
+          dataAreaId: "Muster Bau GmbH",
+          step: "export",
+          state: "failed",
+          message: "broken",
+        },
+        {
+          id: 1,
+          documentId: "d-x",
+          documentNumber: "X-1",
+          documentType: "SalesInvoice",
+          dataAreaId: "DEMF",
+          step: "export",
+          state: "failed",
+          message: "broken",
+        },
       ],
     },
   });

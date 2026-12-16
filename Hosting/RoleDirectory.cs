@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 namespace Balsoft.Hive.BDC.Hosting;
 
 /// <summary>A person or group with app roles of Hive BDC; <see cref="Assignments"/> pairs each role value with its assignment.</summary>
-public sealed record RolePerson(string Id, string Name, string Mail, IReadOnlyList<(string Role, string Assignment)> Assignments);
+public sealed record RolePerson(string Id, string Name, string Mail, IReadOnlyList<(string Role, string Assignment)> Assignments, bool Group = false);
 
 public sealed record DirectoryPerson(string Id, string Name, string Mail);
 
@@ -69,7 +69,8 @@ public sealed class GraphRoleDirectory(HttpClient http, string token, string cli
             .Where(a => byId.ContainsKey((string?)a["appRoleId"] ?? ""))
             .GroupBy(a => (string?)a["principalId"] ?? "")
             .Select(g => new RolePerson(g.Key, (string?)g.First()["principalDisplayName"] ?? "", "",
-                g.Select(a => (byId[(string)a["appRoleId"]!], (string)a["id"]!)).ToList()))
+                g.Select(a => (byId[(string)a["appRoleId"]!], (string)a["id"]!)).ToList(),
+                Group: (string?)g.First()["principalType"] == "Group"))
             .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
     }

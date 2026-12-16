@@ -40,6 +40,15 @@ public static class EditorRoles
         return who.Length > 0 && names.Any(n => string.Equals(Bare(n), who, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>The caller has the role Administrator, which sees every company: by the token, or by name in the local lists.</summary>
+    public static bool Administers(string? user, IReadOnlyCollection<string>? signedInRoles, IReadOnlyDictionary<string, List<string>>? local)
+    {
+        if (signedInRoles is not null) return signedInRoles.Any(r => string.Equals(r.Trim(), AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
+        string who = Bare(user ?? "");
+        return who.Length > 0 && local is not null && local.TryGetValue(AppRoles.Administrator, out var names)
+            && names.Any(n => string.Equals(Bare(n), who, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Local mode: the person is listed under a business role whose bundle has the permission.</summary>
     private static bool Bundled(string role, string? user, IReadOnlyDictionary<string, List<string>> local)
     {
@@ -50,7 +59,7 @@ public static class EditorRoles
             && AppRoles.Expand([kv.Key]).Contains(role, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static string Bare(string name)
+    internal static string Bare(string name)
     {
         int slash = name.LastIndexOf('\\');
         return (slash < 0 ? name : name[(slash + 1)..]).Trim();

@@ -268,6 +268,7 @@ public sealed class P2PlusLayoutTests : IDisposable
         var d = InvoiceLayout.Data(draft, Printed(), null);
         Assert.Equal("2.100,00", d.Fields["Net"]);
         Assert.Equal(["19,0", "7,0"], d.Lists["VatRates"].Select(r => r.Fields["VatRate.Rate"]));
+        Assert.Equal(["19", "7"], d.Lists["VatRates"].Select(r => r.Fields["VatRate.RateShort"]));
         Assert.Equal("387,00", d.Fields["Vat"]);   // 380,00 + 7,00, VAT on the total per rate
         Assert.Equal("1.892,00", d.Fields["RemainingGross"]);
         var block = Assert.Single(d.Lists["Deductions"]);
@@ -863,7 +864,7 @@ public sealed class P2PlusLayoutTests : IDisposable
         var store = new DraftStore(Path.Combine(_dir, "saved.db"));
         var api = new EditorApi(new ExactSource(hit), store, () => true);
         Assert.Empty(JsonNode.Parse((await Call(api, "GET", "/invoices", "q=saved")).Answer)!.AsArray());
-        store.Save(Draft(positions: 1, deductions: false), 0);
+        store.Save(Draft(positions: 1, deductions: false), 0, "clerk");
         var list = JsonNode.Parse((await Call(api, "GET", "/invoices", "q=Sav")).Answer)!.AsArray();
         var row = Assert.Single(list)!;
         Assert.Equal("17X00042", row["numberPrinted"]!.GetValue<string>());

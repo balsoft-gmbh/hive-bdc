@@ -152,7 +152,7 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
             : [];
         string user = Claim("preferred_username") is { Length: > 0 } pu ? pu : Claim("upn") is { Length: > 0 } upn ? upn : Claim("oid");
         string name = Claim("name") is { Length: > 0 } n ? n : user;
-        string key = Claim("oid") is { Length: > 0 } oid ? $"entra:{Claim("tid").ToLowerInvariant()}:{oid.ToLowerInvariant()}" : "entra:" + user.ToLowerInvariant();
+        string key = Claim("oid") is { Length: > 0 } oid ? P2Plus.CompanyAccess.EntraKey(Claim("tid"), oid) : "entra:" + user.ToLowerInvariant();
         return (new EditorSession(Random(32), user, name, roles, now + Lifetime, key), null);
     }
 
@@ -165,6 +165,8 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
     }
 
     public string ClientId => options.ClientId.Trim();
+
+    public string TenantId => options.TenantId.Trim();
 
     /// <summary>Keeps a session made elsewhere (tests), with a Graph token when given.</summary>
     internal void Remember(EditorSession session, string? graphToken = null)

@@ -73,18 +73,24 @@ issued invoice starts a correction that names it (BT-25, BT-26).
   e-invoice needs name, street, postcode, city and the two-letter country.
 - **Draft:** saved any time; it prints ENTWURF where the number goes and can be deleted, since it has no number yet.
 - **Issue:** checks the buyer, the positions, the company's print and the e-invoice (the same checks as above), then
-  takes the next number and keeps the PDF and the ZUGFeRD file; XRechnung is kept when it passes, else the reason is
-  noted. Nothing is issued and no number is used when a check fails. For a company with the P2Plus connector the
+  takes the next number and keeps the PDF, the ZUGFeRD file and, when nothing is missing for it, the XRechnung. With
+  "E-invoice as" on XRechnung a missing field stops the issue and is named; with ZUGFeRD or no choice the XRechnung can
+  follow later. Nothing is issued and no number is used when a check fails. For a company with the P2Plus connector the
   number must not exist in P2Plus; P2Plus down means no issue (503).
 - **After issue** the invoice is read only. A mistake is put right with a correction invoice. A user with the role
   `Invoices.EditIssued` can change it with a reason; that keeps a new version with its own files, and the list of
   versions shows who changed what and why.
+- **XRechnung after issue:** both downloads are always offered. When the XRechnung is not there yet, its button opens only
+  the fields it still needs (BT-10, BT-49, and BT-42 or BT-43 when the contact has none); everything else stays locked.
+  Hive BDC makes the file from the issued ZUGFeRD file plus these fields, so a company changed in the meantime does not get
+  into it. PDF and ZUGFeRD stay as issued; the history keeps who added which values. It needs the role `Invoices.Issue`.
 
 ### Invoices from an Excel file
 
 A company that keeps its monthly invoices in Excel gets an import (`Imports` of the company in the settings file; the
-Companies page keeps it but does not edit it). Its invoice list then takes an .xlsx, dropped or chosen: every row
-becomes a draft with the number, buyer, date and amount of the row, as in a Word mail merge.
+Companies page keeps it but does not edit it). "New invoice" then takes an .xlsx next to "Create", dropped or chosen,
+while the kind is Invoice: every row becomes a draft with the number, buyer, date and amount of the row, as in a Word
+mail merge. No empty draft is made for it.
 
 ```json
 "Imports": [ {
@@ -99,14 +105,23 @@ becomes a draft with the number, buyer, date and amount of the row, as in a Word
 
 - `Columns` names the heading of each value; `NumberStart`, `Month`, `Vat` and the three notes are optional. A named
   heading that the file lacks refuses the file. `Sheet` empty is the first sheet, `Layout` empty the company's.
+- `Text` is the position: its first line the text, the others the description. `{Month}` is the row's month and
+  `{column heading}` the row's value there, `{heading:N2}` as 1.234,50, `{heading:EUR}` with the euro sign and
+  `{heading:date}` as a date. A line whose columns are all empty in the row is left out, an empty line stays. `Subject`
+  takes the same placeholders and prints above the positions.
+- `"Positions": [ { "Net": "Wert 1", "Text": "{Text 1}" }, ... ]` makes one position per amount column; a column without
+  an amount gives none. Their sum must be the `Net` column, otherwise the row is an error.
+- `VatRate` beside `Columns` is a fixed rate, for a file without such a column.
 - The import is found by file name and headings. When several or none fit, the page asks.
 - Only stored values are read, no formula is run. The file may hold 5,000 rows and 100 MB unpacked.
 - Refused as a whole: a file that is no .xlsx or has a password, and one whose rows name another company's VAT ID.
-- A row without an amount is skipped. A row with an Excel error, an unreadable amount, date or VAT rate, a negative
+- A row without an amount is skipped, and so is one with a word in the number column, such as "repaid", which the list
+  gives as the reason. A row with an Excel error, an unreadable amount, date or VAT rate, a negative
   amount, an amount without a number, or a number that is twice in the file is listed as an error; the other rows
   become drafts. Rows with neither a customer number nor a street are helper rows and are ignored.
 - VAT is calculated from the net amount and the rate; a different VAT in the file is a warning on the draft.
-- At 0 %, the note "Steuerschuldnerschaft des Leistungsempfängers" makes it reverse charge (BT-151 AE). Any other 0 %
+- At 0 %, the note "Steuerschuldnerschaft des Leistungsempfängers" makes it reverse charge (BT-151 AE), a note that
+  starts with "Steuerfrei" makes it exempt (E) with the note as the reason (BT-120). Any other 0 %
   row needs its reason chosen before the issue. Reverse charge needs the buyer's VAT ID (BT-48); one typed by a clerk is
   kept per company and customer number and fills the next import.
 - Reverse charge prints its note and both VAT IDs also when the row has no such text. The note is the exemption reason
@@ -116,6 +131,42 @@ becomes a draft with the number, buyer, date and amount of the row, as in a Word
 - The same file again changes nothing. A draft whose row changed is replaced only on request, an issued invoice never.
 - "Issue all" issues the drafts one after the other; a refused one stays a draft with its reason.
 - The drafts and the file itself (table `import_files`) are saved together or not at all.
+- Every uploaded file is kept. The button "Excel uploads" opens the document history with the Excel files of the company (see
+  below); a click shows the invoices of one file, and the original file can be downloaded. In the invoice list the file name
+  stands under the invoice number. A draft replaced by a newer file belongs to the newer upload.
+
+### Created and changed
+
+Every invoice shows who created and who last changed it, and when: in the list, on its page, and through the list search
+(the part of the user name before the `@`). The service sets these values; a client cannot.
+
+| Invoice | Created | Changed |
+|---|---|---|
+| Made here | the user and the time | the user of the last save, issue, change of an issued invoice, or XRechnung added later |
+| From Excel | the user who uploaded the file | the same, and whoever replaced the draft with a newer file |
+| From P2Plus | "Service", with P2Plus's own entry date (`INSDATE`), which usually has no time | the user who last saved it in Hive BDC; empty until then |
+
+For drafts saved by a version that did not keep the user yet, only the time is shown.
+
+### Document history
+
+One page for everything that came in from another system, the newest first, with search, sorting and a filter on source, company,
+result and user. The search asks the service, so it also finds entries older than the newest 500 of each kind.
+
+| Source | One line | Time and user | A click opens |
+|---|---|---|---|
+| Excel | per dropped file, also a refused one with its reason | the upload and who uploaded it | the invoices of the file; nothing for a refused one |
+| P2Plus | when an invoice is saved in Hive BDC for the first time, and again after its changes were discarded | that save and who saved it | the invoice |
+| ERP, or the document system of an inbound flow | per document, with its newest step | that step, user "Service" | all steps of the document |
+
+- P2Plus invoices are read live from its database, so nothing is imported before the first save.
+- A file that is not an .xlsx or is larger than 5 MB is refused in the browser; the service never sees it and there is no line.
+- Single edits of an invoice are not in the history; the invoice itself shows who changed it last.
+- People with assigned companies see the lines of their companies only. The technical log on the Service page names documents of
+  every company, so they cannot read it.
+- The lines of Excel and P2Plus are in the table `imports` of the invoice database. At the start the service adds what was stored
+  before the table existed: the kept files, without the counts of that time, and the saved P2Plus invoices. An invoice that had been
+  saved more than once then says that time and user are those of the last save.
 
 ### Number range
 
@@ -193,9 +244,31 @@ An Administrator manages who has which role under SET UP, "Users and roles". Wit
 Microsoft Graph with the Administrator's own delegated token: the first visit asks for consent to
 `User.ReadBasic.All`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All` (the last one needs an admin
 consent in the tenant), and nothing is stored but the token in the session. The page lists the people with a role,
-finds a person in the directory, ticks a role on or off and removes a person. When Entra refuses the change the page
+finds a person in the directory, and gives or takes a role by dragging it or with its button; nothing changes until Save. When Entra refuses the change the page
 turns read only and says that IT must assign the role under Enterprise applications. In local mode the page edits
 `HiveBDC:P2Plus:Roles` by Windows account. On Azure the page only says where IT assigns the roles.
+
+### Companies of a person
+
+On the same page an Administrator gives a person companies, by dragging them or with the plus button. Until the first one
+is given the person sees every company. From then on the person sees only the companies listed, and no company when the
+last one is taken away. Hive BDC keeps the choice in its own settings, because Entra has no place for it:
+
+```json
+{ "HiveBDC": { "P2Plus": { "CompanyAccess": { "entra:<tenant id>:<object id>": { "Name": "Eva Muster", "Companies": [ "MB" ] } } } } }
+```
+
+- The service checks every request. The list, the Companies page and the company card show only these companies. An
+  invoice, PDF, e-invoice, draft, preview, attachment or letterhead of another company answers 404, the same as one that
+  does not exist. P2Plus invoices no company claims are shown only to people who see every company.
+- A change counts from the person's next click, without a new sign-in.
+- Administrators always see every company. Companies given to one count once the person has a smaller role.
+- Companies are given to people, never to groups. Someone who has a role through a group is found with the search on the page.
+- A company that was deleted or got another code is gone for the person too; it never opens the others.
+- With `Companies.Manage` a person with given companies changes those; adding a company or changing a code needs someone
+  who sees all of them. The service keeps the companies the page did not show.
+- History and the service pages of the document exchange show every company to everyone with `Viewer`.
+- In local mode the key is `windows:<account>`, which is the account Hive BDC runs as.
 
 ## Languages
 
@@ -309,7 +382,7 @@ company has a letterhead, a company without one cannot print.
   CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email,
   SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName, PaymentTerms, VatNote, BuyerVatNote, SellerVatNote. Lists:
   Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
-  (VatRate.Rate "19,0", .RateExact "19,00", .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
+  (VatRate.Rate "19,0", .RateExact "19,00", .RateShort "19", .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
   .Vat, .Gross). Amounts and dates print the German way.
 - BuyerReference (BT-10), EInvoiceTo (BT-49, else the customer contact's e-mail BT-58) and EInvoiceFormat ("XRechnung" or
   "ZUGFeRD", as chosen on the draft; the PDF inside a ZUGFeRD file always says ZUGFeRD). These and the other references
@@ -406,7 +479,8 @@ the draft as it is on screen, saved or not, from the same renderer.
 "Show BT fields" above the form of both draft pages marks every field with its EN 16931 term; the browser remembers the
 choice. A gold tag with a star is mandatory, red is mandatory and empty, "XR" is mandatory for XRechnung only (dashed when
 empty), grey is optional, and "print only" is not in the e-invoice. The tooltip has the term's name and the rule. Terms
-without an input (seller, type code, totals) are listed below the form with their value.
+without an input (seller, type code, totals) are listed below the form with their value. Once XRechnung is chosen
+as the e-invoice format, its fields are mandatory like the others and the "XR" tags are gone.
 
 `P2Plus/InvoiceTerms.cs` answers this from the content the export writes, so the page shows what the XML gets. Conditional
 terms follow the draft: BT-48 at reverse charge and intra-community supply, BT-25 on a correction, BT-9 or BT-20 when an
@@ -427,8 +501,10 @@ SQL the way the list builds it, so the database filters before the row limit.
 | Route | Role | |
 |---|---|---|
 | `GET /invoices?q=&top=&company=` | Read | the list (source `p2plus` or `hive`); `company=` empty lists the unassigned P2Plus ones |
+| `GET /invoices?upload=` | Read | all invoices that came from one uploaded Excel file |
 | `GET /invoices/me` | Read | the user, whether signed in with Entra, and what the roles allow |
-| `GET /invoices/companies` | Read | the companies with their problems; `PUT` (Companies.Manage) saves the list, 400 with the reasons |
+| `GET /invoices/companies` | Read | the companies the user sees with their problems, `restricted` when that is not all; `PUT` (Companies.Manage) saves the list, 400 with the reasons |
+| `PUT /users/companies` | Administrator | `{ principalId, name, companies }` gives a person companies, `{ principalId, name, all: true }` every company; `account` in place of `principalId` in local mode |
 | `GET /invoices/layout?company=` | Read | the letterhead's images, fixed texts, fields and what the renderer cannot draw |
 | `GET /invoices/layout/image?company=&id=` | Read | one image; `PUT` (Companies.Manage) with the PNG or JPEG replaces it |
 | `PUT /invoices/layout/texts?company=` | Companies.Manage | `{ "id": "text" }` changes fixed texts |
@@ -436,10 +512,14 @@ SQL the way the list builds it, so the database filters before the row limit.
 | `GET /invoices/preview?id=` | Read | a kept preview PDF |
 | `POST /invoices/own` | Write | a new invoice: `{ company, kind, copyNo, copyId, correctsNo, correctsId }` |
 | `POST /invoices/import?company=&name=&profile=&replace=` | Write | the .xlsx as the body: `{ profile, created, existing, skipped, errors }`, or `{ choose }` with the imports to pick from; `replace` lists the numbers of drafts to overwrite |
+| `GET /invoices/imports?search=&limit=` | Read | the Excel and P2Plus lines of the document history: `{ more, imports }` |
+| `GET /invoices/uploads?company=` | Read | the uploaded Excel files with time, user and the number of invoices; without `company` those of every company the user sees |
+| `GET /invoices/upload/file?id=` | Read | the uploaded Excel file itself |
 | `GET /invoices/own?id=` | Read | the invoice and its issued versions; `PUT` (Write) saves the draft, `DELETE` (Write) drops it |
 | `POST /invoices/own/recalculate`, `/invoices/own/preview?id=` | Read | totals or the PDF of the invoice in the body, nothing saved |
 | `POST /invoices/own/terms?id=` | Read | the BT fields of the invoice in the body, nothing saved |
 | `POST /invoices/own/issue?id=` | Issue | saves and issues; 400 or 422 with `messages` (code, text, args) when a check fails |
+| `POST /invoices/own/xrechnung?id=` | Issue | `{ version, fields }`: adds the XRechnung to an issued invoice that has none; `fields` are the terms in `xrechnungNeeds` of `GET /invoices/own`, any other term is refused |
 | `PUT /invoices/own/issued?id=` | EditIssued | `{ invoice, reason }`: a new version of an issued invoice |
 | `GET /invoices/own/file?id=&v=&format=pdf\|zugferd\|xrechnung` | Read | a kept file of an issued version |
 | `POST /invoices/attachments?no=\|id=&name=&with=` | Write | the file as the body; `no` is a P2Plus invoice, `id` one made in Hive BDC (an issued one needs EditIssued), `with` the ids already on the draft; answers `{ id, name, type, size, description }` for the draft's `attachments`, 413 when the files are too large together |

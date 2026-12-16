@@ -24,6 +24,8 @@ export type InvoiceView = {
   plant: string;
   kind: "prepayment" | "invoice" | "correction";
   date: string | null;
+  /** When P2Plus got it; only a day where P2Plus kept no time. */
+  createdAt?: string;
   postingDate: string | null;
   valueDate?: string | null;
   projectNo: string;
@@ -158,6 +160,7 @@ export type InvoiceAnswer = {
   draft: ReworkDraft;
   saved: boolean;
   savedAt: string | null;
+  savedBy?: string | null;
   warning: string | null;
   sellerMissing: boolean;
   references: string[];
@@ -196,7 +199,21 @@ export type InvoiceHit = {
   source?: "p2plus" | "hive";
   id?: string;
   status?: string;
+  /** Empty for a P2Plus invoice: the service brought it. */
+  createdBy?: string;
+  /** A time, or only a day ("2026-12-16") where P2Plus kept no time. */
+  createdAt?: string;
+  modifiedBy?: string;
+  modifiedAt?: string;
+  /** The Excel upload an invoice came from; 0 without one. */
+  uploadId?: number;
+  uploadName?: string;
 };
+
+/** One dropped Excel file and the invoices that still come from it. */
+export type ExcelUpload = { id: number; company: string; profile: string; name: string; at: string; by: string; drafts: number; issued: number };
+
+export const uploadLink = (id: number) => `/invoices/?upload=${id}`;
 
 export type Company = {
   code: string;
@@ -226,7 +243,8 @@ export function inkOn(color: string): "#1b1b1b" | "#ffffff" {
 }
 
 export type CompanyState = Company & { importNames?: string[]; layoutFound: boolean; problems: string[]; messages?: ApiProblem[] };
-export type CompanyList = { editable: boolean; problems: string[]; messages?: ApiProblem[]; companies: CompanyState[] };
+/** `restricted`: the user sees only the companies assigned to them, and these are all the list has. */
+export type CompanyList = { editable: boolean; restricted?: boolean; problems: string[]; messages?: ApiProblem[]; companies: CompanyState[] };
 
 export type LayoutImage = { id: string; part: string; contentType: string; bytes: number };
 export type LayoutText = { id: string; part: string; text: string };
@@ -470,7 +488,8 @@ export function setContact(draft: ReworkDraft, printed: InvoiceView, which: Cont
 // ---- Invoices made in Hive BDC ----
 
 export type OwnBuyer = { name: string; street: string; postcode: string; city: string; country: string; nameLines: number };
-export type OwnChange = { issue: number; by: string; at: string; reason: string };
+/** `added`: the terms typed for an XRechnung made after the issue; absent for a change of the invoice. */
+export type OwnChange = { issue: number; by: string; at: string; reason: string; added?: Record<string, string> | null };
 
 /** The VAT categories a position at 0 % can have, as the e-invoice names them. */
 export const ZERO_VAT = ["AE", "E", "K", "G", "O"] as const;
@@ -478,7 +497,7 @@ export const ZERO_VAT = ["AE", "E", "K", "G", "O"] as const;
 export type OwnInvoice = {
   /** The number an imported file gave the draft; the issue takes it. */
   assignedNumber?: string;
-  import?: { profile: string; fileName: string; row: number; warnings: ApiProblem[] } | null;
+  import?: { profile: string; fileName: string; fileId?: number; row: number; warnings: ApiProblem[] } | null;
   shape: number;
   id: string;
   company: string;
@@ -496,6 +515,8 @@ export type OwnInvoice = {
   issue: number;
   createdBy: string;
   createdAt: string;
+  modifiedBy?: string;
+  modifiedAt?: string;
   issuedBy: string;
   issuedAt: string;
   changes: OwnChange[];
@@ -546,6 +567,8 @@ export type OwnAnswer = {
   companyProblems: string[];
   companyMessages?: ApiProblem[];
   versions: IssuedVersion[];
+  /** The terms the current version needs for its XRechnung, when it has none. */
+  xrechnungNeeds?: string[];
   may: { write?: boolean; issue: boolean; editIssued: boolean };
   /** True when the company has the P2Plus connector: the buyer can come from P2Plus. */
   p2plus?: boolean;
@@ -608,6 +631,16 @@ export function berlinTime(iso: string) {
   return moment(iso);
 }
 
+/** When an invoice was created or changed: day and time, or only the day where no time was kept. */
+export function recordTime(at: string | null | undefined) {
+  return at && at.length === 10 ? germanDay(at) : moment(at);
+}
+
+/** "n.berg" of "n.berg@contoso.example" or "CONTOSO\n.berg", for a narrow column. */
+export function userName(user: string) {
+  return user.split("@")[0].split("\\").at(-1) || user;
+}
+
 export const P2PLUS_CONNECTOR = "p2plus";
 
 /** True when the company's invoices also come from P2Plus (its P2Plus connector is on). */
@@ -619,6 +652,16 @@ export function hasP2Plus(company: Pick<Company, "connectors" | "match"> | undef
 /** P2Plus plays a part at all: a company has the connector, or no company is set up yet (the plain P2Plus editor). */
 export function usesP2Plus(companies: Pick<Company, "connectors" | "match">[]): boolean {
   return companies.length === 0 || companies.some(hasP2Plus);
+}
+
+/** P2Plus belongs to what this user sees. Without a company it does only for someone who is not limited. */
+export function listUsesP2Plus(list: Pick<CompanyList, "restricted" | "companies">): boolean {
+  return list.restricted ? list.companies.some(hasP2Plus) : usesP2Plus(list.companies);
+}
+
+/** "Unassigned" is a choice while P2Plus is used, and never for someone who sees only some companies. */
+export function offersUnassigned(list: Pick<CompanyList, "restricted" | "companies">): boolean {
+  return !list.restricted && usesP2Plus(list.companies);
 }
 
 /** The connectors with P2Plus switched on or off; other connectors stay. */

@@ -245,7 +245,10 @@ test("the references, the service period and the customer contact are sent with 
   await page.getByLabel("Customer's order no.").fill("A-3");
   await page.getByLabel("Contract no.").fill("V-1");
   await page.getByLabel("Tender no.").fill("T-2");
-  for (const [label, day] of [["Service period from", "01.01.2026"], ["Service period to", "31.03.2026"]]) {
+  for (const [label, day] of [
+    ["Service period from", "01.01.2026"],
+    ["Service period to", "31.03.2026"],
+  ]) {
     await page.getByRole("textbox", { name: label }).fill(day);
     await page.getByRole("textbox", { name: label }).blur();
   }
@@ -330,8 +333,7 @@ test("of several files each refused one says why, the others are attached and ca
   await page.route("**/api/invoices/attachments?**", async (route) => {
     const query = new URL(route.request().url()).searchParams;
     const name = query.get("name")!;
-    if (name.endsWith(".docx"))
-      await route.fulfill({ status: 400, json: { error: "x", code: "attachmentType", args: { name } } });
+    if (name.endsWith(".docx")) await route.fulfill({ status: 400, json: { error: "x", code: "attachmentType", args: { name } } });
     else await route.fulfill({ json: { ...attached, id: name, name, description: query.get("with") } });
   });
   await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
@@ -446,6 +448,25 @@ test("an e-invoice is made from the saved version, and a refusal shows its reaso
   expect(sent.filter((c) => c.method === "PUT")).toHaveLength(1);
   await expect(page.getByText("ZUGFeRD: ready")).toBeVisible();
   await expect(page.getByText("XRechnung: not ready")).toBeVisible();
+});
+
+test("a P2Plus invoice says the service created it, and after a save who changed it", async ({ page, request }) => {
+  const by = { savedBy: "anna@contoso.example", savedAt: "2026-12-16T09:30:00Z" };
+  await mock(request, {
+    "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], printed: { ...printed, createdAt: "2026-04-03" } },
+    "POST /p2plus/recalculate": draft,
+    "PUT /p2plus/draft": { ...draft, version: 1, ...by },
+  });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const line = page.locator(".record-line");
+  await expect(line).toHaveText("Created 03.04.2026 by Service");
+  await page.getByLabel("Long text of position 1").fill("neu");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(line).toHaveText("Created 03.04.2026 by ServiceChanged 16.12.2026 10:30 by anna@contoso.example");
+  await page.getByLabel("Long text of position 1").fill("noch neuer");
+  await page.getByRole("button", { name: "Save" }).click();
+  const put = (await calls(request)).filter((c) => c.method === "PUT").at(-1)!;
+  expect(Object.keys(typeof put.body === "string" ? JSON.parse(put.body) : put.body)).not.toContain("savedBy");
 });
 
 test("the last printed version opens in its own tab", async ({ page }) => {
@@ -648,7 +669,6 @@ test("a company that claims no invoices yet says how to give it some", async ({ 
   await page.getByRole("menuitemradio", { name: "Empty GmbH" }).click();
   await expect(page.getByText("No P2Plus invoices belong to Empty GmbH yet.")).toBeVisible();
 });
-
 
 test("the editor uses only the P2Plus invoice date and shows no posting date", async ({ page }) => {
   await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");

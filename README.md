@@ -1423,7 +1423,11 @@ masked, line breaks flattened and a line is capped at 2000 characters. The histo
 pruned with the export ledger. The loopback API serves it as
 `GET /history?search=<text>&limit=<n>`: every step of the documents (at most 20) whose
 number, id or input file name contains the text, in any case; without `search` it
-returns the newest lines of all documents. `GET /history/attention` lists the documents whose
+returns the newest lines of all documents; `?document=<id>` returns the steps of exactly
+that document. `GET /history/documents?search=<text>&limit=<n>` returns one line per
+document with its newest step, for the web console's Document history, which also shows
+the Excel files and P2Plus invoices (`docs/p2plus-editor.md`). A person with assigned
+companies gets the documents of those companies only. `GET /history/attention` lists the documents whose
 last line failed or is waiting, and `POST /history/retry` with `{"documentId": "..."}`
 moves that document's files from the error folder back into its input folder.
 

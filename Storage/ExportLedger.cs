@@ -259,7 +259,7 @@ public sealed class ExportLedger : IStateStore
         return list;
     }
 
-    public IReadOnlyList<DocumentEvent> Events(string? search, int limit)
+    public IReadOnlyList<DocumentEvent> Events(string? search, int limit, bool exact = false)
     {
         var list = new List<DocumentEvent>();
         try
@@ -269,6 +269,12 @@ public sealed class ExportLedger : IStateStore
             string columns = "id, at, document_id, input, step, state, message, document_number, document_type, data_area_id, target";
             if (string.IsNullOrWhiteSpace(search))
                 cmd.CommandText = $"SELECT {columns} FROM (SELECT {columns} FROM events ORDER BY id DESC LIMIT $n) ORDER BY id";
+            else if (exact)
+            {
+                // The newest steps when there are more than the limit, oldest first.
+                cmd.CommandText = $"SELECT {columns} FROM (SELECT {columns} FROM events WHERE document_id = $s ORDER BY id DESC LIMIT $n) ORDER BY id";
+                cmd.Parameters.AddWithValue("$s", search.Trim());
+            }
             else
             {
                 // A search is part of a document number, a document id or an input file name, in any case. Every step

@@ -170,7 +170,7 @@ public sealed class TableStateStore : IStateStore
         }
     }
 
-    public IReadOnlyList<DocumentEvent> Events(string? search, int limit)
+    public IReadOnlyList<DocumentEvent> Events(string? search, int limit, bool exact = false)
     {
         int n = Math.Clamp(limit, 1, 5000);
         lock (_gate)
@@ -192,9 +192,12 @@ public sealed class TableStateStore : IStateStore
                     return found.OrderByDescending(e => e.Id).Take(n).OrderBy(e => e.Id).ToList();
                 }
 
+                string term = search.Trim();
+                if (exact)
+                    return newestFirst.Where(d => d.Text("DocumentId") == term).SelectMany(History).OrderByDescending(e => e.Id).Take(n).OrderBy(e => e.Id).ToList();
+
                 // Part of a document number, a document id or an input file name, in any case; every step of the twenty
                 // newest matching documents, oldest first.
-                string term = search.Trim();
                 bool Has(string? text) => text is not null && text.Contains(term, StringComparison.OrdinalIgnoreCase);
                 return newestFirst
                     .Where(d => Has(d.Text("DocumentId")) || Has(d.Text("Numbers")) || Has(d.Text("Inputs")))

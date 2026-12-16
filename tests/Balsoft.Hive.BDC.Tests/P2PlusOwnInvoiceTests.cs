@@ -50,12 +50,12 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
     }
 
     internal static async Task<ApiCall> Call(EditorApi api, string method, string path, string query = "", object? body = null, string user = "clerk",
-        IReadOnlyCollection<string>? roles = null)
+        IReadOnlyCollection<string>? roles = null, string? person = null)
     {
         var q = query.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
             .ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]), StringComparer.OrdinalIgnoreCase);
         string json = body switch { null => "", string s => s, _ => JsonSerializer.Serialize(body, DraftStore.Json) };
-        var call = new ApiCall(method, path, q, json) { RawBody = Encoding.UTF8.GetBytes(json), User = user, Roles = roles };
+        var call = new ApiCall(method, path, q, json) { RawBody = Encoding.UTF8.GetBytes(json), User = user, Roles = roles, Person = person };
         Assert.True(await api.TryRoute(call, CancellationToken.None));
         return call;
     }
@@ -63,9 +63,9 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
     internal static JsonNode Json(ApiCall call) => JsonNode.Parse(Encoding.UTF8.GetString(call.Answer))!;
 
     /// <summary>A new invoice with buyer, date and one position, ready to issue; returns the invoice as the page sends it.</summary>
-    internal static async Task<JsonObject> Ready(EditorApi api, string date = "2026-12-02", string company = "MB")
+    internal static async Task<JsonObject> Ready(EditorApi api, string date = "2026-12-02", string company = "MB", IReadOnlyCollection<string>? roles = null)
     {
-        var created = await Call(api, "POST", "/invoices/own", body: new { company, kind = "invoice" });
+        var created = await Call(api, "POST", "/invoices/own", body: new { company, kind = "invoice" }, roles: roles);
         Assert.Equal(200, created.Status);
         var invoice = Json(created)["invoice"]!.AsObject();
         invoice["buyer"] = new JsonObject { ["name"] = "Example GmbH", ["street"] = "Weg 1", ["postcode"] = "54321", ["city"] = "Stadt", ["country"] = "DE", ["nameLines"] = 1 };
@@ -598,6 +598,213 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         Assert.Equal(200, (await Call(api, "POST", "/invoices/own/issue", "id=" + Id(other), other.ToJsonString(), roles: [AppRoles.FinanceManager])).Status);
     }
 
+    // ── XRechnung beside ZUGFeRD ───────────────────────────────────────────────────────────────
+
+    private static readonly Dictionary<string, List<string>> Boss = new(StringComparer.OrdinalIgnoreCase) { [EditorRoles.EditIssued] = ["boss"] };
+
+    private static Task<ApiCall> AddXRechnung(EditorApi api, JsonNode invoice, params (string Term, string Value)[] fields)
+        => AddXRechnung(api, invoice, "clerk", null, fields);
+
+    private static Task<ApiCall> AddXRechnung(EditorApi api, JsonNode invoice, string user, IReadOnlyCollection<string>? roles, params (string Term, string Value)[] fields)
+        => Call(api, "POST", "/invoices/own/xrechnung", "id=" + Id(invoice.AsObject()),
+            new { version = invoice["version"]!.GetValue<long>(), fields = fields.ToDictionary(f => f.Term, f => f.Value) }, user, roles);
+
+    private static string[] Codes(ApiCall call) => Json(call)["messages"]!.AsArray().Select(m => m!["code"]!.GetValue<string>()).ToArray();
+
+    private static string[] Needs(ApiCall call) => Json(call)["xrechnungNeeds"]!.AsArray().Select(t => t!.GetValue<string>()).ToArray();
+
+    private static async Task<byte[]?> Kept(EditorApi api, JsonNode invoice, string format, int version = 1)
+        => await Call(api, "GET", "/invoices/own/file", $"id={Id(invoice.AsObject())}&v={version}&format={format}") is { Status: 200 } file ? file.Answer : null;
+
+    private static async Task<JsonObject> IssuedAsZugferd(EditorApi api, Action<JsonObject>? change = null)
+    {
+        var invoice = await Ready(api);
+        invoice["draft"]!["eInvoiceFormat"] = "zugferd";
+        invoice["draft"]!["dueDate"] = "2026-12-30";
+        change?.Invoke(invoice["draft"]!.AsObject());
+        var issued = await Issue(api, invoice);
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        return Json(issued)["invoice"]!.AsObject();
+    }
+
+    [Fact]
+    public async Task AChosenXRechnungWithoutItsFieldsIssuesNothingAndNamesThem()
+    {
+        var api = Api();
+        var invoice = await Ready(api);
+        invoice["draft"]!["dueDate"] = "2026-12-30";
+        async Task<string> Marked(string term) => Json(await Call(api, "POST", "/invoices/own/terms", "id=" + Id(invoice), invoice.ToJsonString()))["terms"]!.AsArray()
+            .Single(t => t!["term"]!.GetValue<string>() == term)!["level"]!.GetValue<string>();
+        Assert.Equal(("xrechnung", "xrechnung"), (await Marked("BT-10"), await Marked("BT-49")));
+        invoice["draft"]!["eInvoiceFormat"] = "xrechnung";
+        Assert.Equal(("always", "always"), (await Marked("BT-10"), await Marked("BT-49")));
+        var refused = await Issue(api, invoice);
+        Assert.Equal(400, refused.Status);
+        Assert.Equal(["xrechnungChosen", "xrechnungBT-10", "xrechnungBT-49"], Codes(refused));
+        Assert.Equal("draft", Json(await Call(api, "GET", "/invoices/own", "id=" + Id(invoice)))["invoice"]!["status"]!.GetValue<string>());
+
+        invoice["draft"]!["buyerReference"] = "991-12345-06";
+        invoice["draft"]!["buyerEInvoiceAddress"] = "Einkauf";
+        Assert.Equal(["xrechnungChosen", "xrechnungAddress"], Codes(await Issue(api, invoice)));
+        invoice["draft"]!["buyerEInvoiceAddress"] = "invoice@example.test";
+        var issued = await Issue(api, invoice);
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        Assert.Equal("H-2026-0001", Json(issued)["invoice"]!["number"]!.GetValue<string>());
+        Assert.NotNull(await Kept(api, invoice, "xrechnung"));
+        Assert.Empty(Needs(issued));
+    }
+
+    [Fact]
+    public async Task AnIssuedZugferdGetsItsXRechnungFromTheMissingFieldsAlone()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api);
+        Assert.Equal(["BT-10", "BT-49"], Needs(await Call(api, "GET", "/invoices/own", "id=" + Id(issued))));
+        byte[]? pdf = await Kept(api, issued, "pdf"), zugferd = await Kept(api, issued, "zugferd");
+        Assert.Null(await Kept(api, issued, "xrechnung"));
+
+        var added = await AddXRechnung(api, issued, ("BT-10", " 991-12345-06 "), ("BT-49", "invoice@example.test"));
+        Assert.True(added.Status == 200, Encoding.UTF8.GetString(added.Answer));
+        var now = Json(added);
+        Assert.Empty(Needs(added));
+        Assert.Single(now["versions"]!.AsArray());
+        Assert.True(now["versions"]![0]!["xrechnung"]!.GetValue<bool>());
+        Assert.Equal("", now["versions"]![0]!["notes"]!.GetValue<string>());
+        Assert.Equal("991-12345-06", now["invoice"]!["draft"]!["buyerReference"]!.GetValue<string>());
+        Assert.Equal("invoice@example.test", now["invoice"]!["draft"]!["buyerEInvoiceAddress"]!.GetValue<string>());
+        var entry = now["invoice"]!["changes"]![0]!;
+        Assert.Equal(("clerk", 1, "991-12345-06"), (entry["by"]!.GetValue<string>(), entry["issue"]!.GetValue<int>(), entry["added"]!["BT-10"]!.GetValue<string>()));
+
+        Assert.Equal(pdf, await Kept(api, issued, "pdf"));
+        Assert.Equal(zugferd, await Kept(api, issued, "zugferd"));
+        var stored = new OwnInvoiceStore(Db, _clock).Load(Id(issued))!;
+        var direct = EInvoiceExport.EInvoice(stored.Draft, stored.View(), Company().Seller, EInvoiceExport.XRechnung);
+        Assert.Equal(Encoding.UTF8.GetString(direct.File!), Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+    }
+
+    [Fact]
+    public async Task OnlyAMissingFieldIsOpenAfterTheIssue()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api, d => d["buyerReference"] = "991-12345-06");
+        Assert.Equal(["BT-49"], Needs(await Call(api, "GET", "/invoices/own", "id=" + Id(issued))));
+        foreach (string closed in new[] { "BT-10", "BT-44", "BT-112", "" })
+        {
+            var refused = await AddXRechnung(api, issued, (closed, "other"), ("BT-49", "invoice@example.test"));
+            Assert.Equal((400, "xrechnungClosed"), (refused.Status, Json(refused)["code"]!.GetValue<string>()));
+        }
+        Assert.Null(await Kept(api, issued, "xrechnung"));
+        Assert.Equal(200, (await AddXRechnung(api, issued, ("BT-49", "invoice@example.test"))).Status);
+        Assert.Contains("991-12345-06", Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+    }
+
+    [Fact]
+    public async Task AnEmptyFieldOrAnAddressXRechnungCannotCarryKeepsNothing()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api);
+        var empty = await AddXRechnung(api, issued, ("BT-10", " "));
+        Assert.Equal(422, empty.Status);
+        Assert.Equal(["xrechnungBT-10", "xrechnungBT-49"], Codes(empty));
+        Assert.Equal(["xrechnungAddress"], Codes(await AddXRechnung(api, issued, ("BT-10", "1"), ("BT-49", "Einkauf"))));
+        var same = Json(await Call(api, "GET", "/invoices/own", "id=" + Id(issued)))["invoice"]!;
+        Assert.Equal(issued["version"]!.GetValue<long>(), same["version"]!.GetValue<long>());
+        Assert.Empty(same["changes"]!.AsArray());
+        Assert.Equal(200, (await AddXRechnung(api, issued, ("BT-10", "1"), ("BT-49", "991-12345-06"))).Status);
+        Assert.Contains("schemeID=\"0204\"", Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+    }
+
+    [Fact]
+    public async Task AnAddressIssuedWithoutACheckIsStillOpen()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api, d => { d["buyerReference"] = "1"; d["buyerEInvoiceAddress"] = "Einkauf"; });
+        Assert.Null(await Kept(api, issued, "xrechnung"));
+        Assert.Equal(["BT-49"], Needs(await Call(api, "GET", "/invoices/own", "id=" + Id(issued))));
+        Assert.Equal(200, (await AddXRechnung(api, issued, ("BT-49", "invoice@example.test"))).Status);
+        Assert.DoesNotContain("Einkauf", Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+    }
+
+    [Fact]
+    public async Task TheSellersPhoneAndMailAreOpenWhenTheyAreEmpty()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api, d => d["contact"] = null);
+        Assert.Equal(["BT-10", "BT-42", "BT-43", "BT-49"], Needs(await Call(api, "GET", "/invoices/own", "id=" + Id(issued))));
+        var added = await AddXRechnung(api, issued, ("BT-10", "1"), ("BT-42", "+49 1234 5678"), ("BT-43", "eva@example.test"), ("BT-49", "invoice@example.test"));
+        Assert.True(added.Status == 200, Encoding.UTF8.GetString(added.Answer));
+        var stored = new OwnInvoiceStore(Db, _clock).Load(Id(issued))!;
+        Assert.Equal("eva@example.test", stored.Draft.Contact!.Email);
+        var direct = EInvoiceExport.EInvoice(stored.Draft, stored.View(), Company().Seller, EInvoiceExport.XRechnung);
+        Assert.Equal(Encoding.UTF8.GetString(direct.File!), Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+    }
+
+    [Fact]
+    public async Task TheAddedXRechnungHasTheCompanysDataOfTheIssue()
+    {
+        var issued = await IssuedAsZugferd(Api());
+        var moved = Company();
+        moved.Seller["BT-27"] = "Renamed GmbH";
+        moved.Seller["BT-84"] = "DE02120300000000202051";
+        var later = Api(null, moved);
+        Assert.Equal(200, (await AddXRechnung(later, issued, ("BT-10", "1"), ("BT-49", "invoice@example.test"))).Status);
+        string xml = Encoding.UTF8.GetString((await Kept(later, issued, "xrechnung"))!);
+        Assert.Contains("DE89370400440532013000", xml);
+        Assert.DoesNotContain("DE02120300000000202051", xml);
+        Assert.DoesNotContain("Renamed GmbH", xml);
+        Assert.Equal(200, (await AddXRechnung(Api(null, Company("XY")), await IssuedAsZugferd(Api(null, Company())), ("BT-10", "1"), ("BT-49", "invoice@example.test"))).Status);
+    }
+
+    [Fact]
+    public async Task TwoUsersAtOnceKeepOneXRechnung()
+    {
+        var api = Api();
+        var issued = await IssuedAsZugferd(api);
+        var both = await Task.WhenAll(Enumerable.Range(1, 6).Select(i => Task.Run(() => AddXRechnung(api, issued, ("BT-10", "ref-" + i), ("BT-49", "invoice@example.test")))));
+        Assert.Single(both, c => c.Status == 200);
+        Assert.Equal(5, both.Count(c => c.Status == 409));
+        var kept = Json(await Call(api, "GET", "/invoices/own", "id=" + Id(issued)))["invoice"]!;
+        string reference = Assert.Single(kept["changes"]!.AsArray())!["added"]!["BT-10"]!.GetValue<string>();
+        Assert.Contains(reference, Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung"))!));
+        Assert.Equal(409, (await AddXRechnung(api, kept)).Status);
+    }
+
+    [Fact]
+    public async Task TheXRechnungGoesToTheCurrentVersionAndAChangeFollowsTheChoiceToo()
+    {
+        var api = Api(Boss);
+        var issued = await IssuedAsZugferd(api);
+        issued["draft"]!["subject"] = new JsonArray("Neuer Betreff");
+        issued["draft"]!["eInvoiceFormat"] = "xrechnung";
+        var refused = await Call(api, "PUT", "/invoices/own/issued", "id=" + Id(issued), new { invoice = issued, reason = "Betreff" }, user: "boss");
+        Assert.Equal(422, refused.Status);
+        Assert.Equal(["xrechnungChosenChange", "xrechnungBT-10", "xrechnungBT-49"], Codes(refused));
+        issued["draft"]!["eInvoiceFormat"] = "zugferd";
+        var changed = await Call(api, "PUT", "/invoices/own/issued", "id=" + Id(issued), new { invoice = issued, reason = "Betreff" }, user: "boss");
+        Assert.Equal(200, changed.Status);
+        var added = await AddXRechnung(api, Json(changed)["invoice"]!, ("BT-10", "1"), ("BT-49", "invoice@example.test"));
+        Assert.Equal(200, added.Status);
+        Assert.Null(await Kept(api, issued, "xrechnung", 1));
+        Assert.Contains("Neuer Betreff", Encoding.UTF8.GetString((await Kept(api, issued, "xrechnung", 2))!));
+        Assert.Equal([2, 2], Json(added)["invoice"]!["changes"]!.AsArray().Select(c => c!["issue"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task AnXRechnungIsAddedOnlyToAnIssuedInvoiceByWhoMayIssue()
+    {
+        var api = Api();
+        var draft = await Ready(api);
+        Assert.Empty(Needs(await Call(api, "GET", "/invoices/own", "id=" + Id(draft))));
+        Assert.Equal(409, (await AddXRechnung(api, draft, ("BT-10", "1"), ("BT-49", "invoice@example.test"))).Status);
+        var issued = await IssuedAsZugferd(api);
+        Assert.Equal(403, (await AddXRechnung(api, issued, "clerk", [AppRoles.FinanceUser], ("BT-10", "1"), ("BT-49", "invoice@example.test"))).Status);
+        Assert.Equal(400, (await Call(api, "POST", "/invoices/own/xrechnung", "id=" + Id(issued), "no json")).Status);
+        var gone = issued.DeepClone().AsObject();
+        gone["id"] = "NEW-none";
+        Assert.Equal(404, (await AddXRechnung(api, gone, ("BT-10", "1"))).Status);
+        Assert.Equal(200, (await AddXRechnung(api, issued, "clerk", [AppRoles.FinanceManager], ("BT-10", "1"), ("BT-49", "invoice@example.test"))).Status);
+    }
+
     [Theory]
     [InlineData("GET", "/invoices", EditorRoles.Read)]
     [InlineData("POST", "/invoices/own/preview", EditorRoles.Read)]
@@ -606,6 +813,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
     [InlineData("POST", "/invoices/own", EditorRoles.Write)]
     [InlineData("DELETE", "/invoices/own", EditorRoles.Write)]
     [InlineData("POST", "/invoices/own/issue", EditorRoles.Issue)]
+    [InlineData("POST", "/invoices/own/xrechnung", EditorRoles.Issue)]
     [InlineData("PUT", "/invoices/own/issued", EditorRoles.EditIssued)]
     [InlineData("PUT", "/invoices/companies", EditorRoles.ManageCompanies)]
     [InlineData("PUT", "/invoices/layout/texts", EditorRoles.ManageCompanies)]

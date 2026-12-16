@@ -183,7 +183,8 @@ public sealed class ImportProcessor
     private void Note(string id, string input, string step, string state, string message, FlowOptions flow, string? target = null)
     {
         _log.LogInformation("[import] {Flow}: {Id} {Step} - {Message}", flow.DisplayName, id, step, message);
-        _state?.RecordEvent(new DocumentEvent(id, input, step, state, message, id, flow.DisplayName, null, target));
+        _state?.RecordEvent(new DocumentEvent(id, input, step, state, message, id, flow.DisplayName,
+            flow.DataAreaId.Length == 0 ? null : flow.DataAreaId, target));
     }
 
     private void WarnOnce(string flowId, string message)

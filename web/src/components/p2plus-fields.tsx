@@ -124,16 +124,27 @@ export function Remark({ value, onChange, disabled = false }: { value: string; o
 
 type Format = NonNullable<ReworkDraft["eInvoiceFormat"]>;
 
-/** Which e-invoice the print says the buyer gets; both files can be made whatever it says. */
-export function EInvoiceFormat({ value, onChange }: { value: Format | undefined; onChange: (v: Format) => void }) {
+/**
+ * Which e-invoice the buyer gets. On a P2Plus invoice it is only printed; an invoice made here is not issued as XRechnung
+ * while a field for it is missing (`decides`). Both files can be made whatever it says.
+ */
+export function EInvoiceFormat({
+  value,
+  onChange,
+  decides = false,
+}: {
+  value: Format | undefined;
+  onChange: (v: Format) => void;
+  decides?: boolean;
+}) {
   const { t } = useT();
   return (
     <label className="field">
       <span>
-        {t("own.eInvoiceFormat")} <Bt />
+        {t("own.eInvoiceFormat")} {!decides && <Bt />}
       </span>
       <select value={value ?? ""} onChange={(e) => onChange(e.target.value as Format)}>
-        <option value="">{t("own.eInvoiceFormatNone")}</option>
+        <option value="">{t(decides ? "own.eInvoiceFormatOpen" : "own.eInvoiceFormatNone")}</option>
         <option value="xrechnung">XRechnung</option>
         <option value="zugferd">ZUGFeRD</option>
       </select>

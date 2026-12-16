@@ -155,9 +155,10 @@ public sealed partial class LocalStatusServer : BackgroundService
             switch ((call.Method, call.Path))
             {
                 case ("GET", "/status"): Respond(call, 200, Status()); return;
-                case ("GET", "/metrics"): Respond(call, 200, Metrics(RecentParam(call))); return;
-                case ("GET", "/logs"): Respond(call, 200, Logs(TailParam(call))); return;
+                case ("GET", "/metrics"): Respond(call, 200, Metrics(SeenMetrics(call, RecentParam(call)))); return;
+                case ("GET", "/logs"): Respond(call, 200, Limited(call) ? NoLog : Logs(TailParam(call))); return;
                 case ("GET", "/history"): Respond(call, 200, History(call)); return;
+                case ("GET", "/history/documents"): Respond(call, 200, ImportedDocuments(call)); return;
                 case ("GET", "/history/attention"): Respond(call, 200, Attention(call)); return;
                 case ("POST", "/history/retry"): PostRetry(call); return;
                 case ("POST", "/config/test-docuware"): await PostTestDocuWare(call); return;
@@ -244,9 +245,8 @@ public sealed partial class LocalStatusServer : BackgroundService
         };
     }
 
-    private object Metrics(int recent = 20)
+    private static object Metrics(ExportLedger.MetricsSnapshot m)
     {
-        var m = _ledger.Metrics(recent);
         return new
         {
             today = m.Today,
@@ -292,13 +292,13 @@ public sealed partial class LocalStatusServer : BackgroundService
 
     /// <summary>
     /// GET /history?search=&amp;limit=: the steps of one document (search by its id or number), or the newest steps of
-    /// all documents when search is blank.
+    /// all documents when search is blank. ?document= names one document by its whole id.
     /// </summary>
     private object History(ApiCall call)
     {
-        string? search = call.Query("search");
+        string? document = call.Query("document"), search = document ?? call.Query("search");
         int limit = int.TryParse(call.Query("limit"), out var n) ? Math.Clamp(n, 1, 5000) : 500;
-        var events = _ledger.Events(search, limit);
+        var events = SeenSteps(call, search, limit, exact: document is not null);
         return new
         {
             search = search ?? "",

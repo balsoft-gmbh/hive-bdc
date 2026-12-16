@@ -1,22 +1,53 @@
 "use client";
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Check, GripVertical, LoaderCircle, Minus, Plus, Search, ShieldCheck, Undo2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { boardChanges, boardOf, dropOnBoard, hostOf, initials, leaveRole, managesUsers, rolesOf, type RoleBoard } from "@/lib/logic";
+import {
+  boardChanges,
+  boardOf,
+  companyBoardOf,
+  companyChanges,
+  dropOnBoard,
+  giveCompany,
+  hostOf,
+  initials,
+  leaveRole,
+  managesUsers,
+  rolesOf,
+  takeCompany,
+  type CompanyBoard,
+  type RoleBoard,
+} from "@/lib/logic";
 import { useConsole } from "./console-context";
 import { useT } from "./i18n";
 import { Notice } from "./notice";
+import { companyStyle } from "./p2plus-company";
 import { PageHeading } from "./page-heading";
 import { ICON, Panel } from "./setup-parts";
 
-type Person = { id: string; name: string; mail: string; roles: { role: string; assignment: string }[] };
-type Answer = { mode: "entra" | "local"; needsConsent: boolean; consentUrl?: string; canEdit: boolean; itMustDo: boolean; roles: string[]; people: Person[] };
-type Hit = { id: string; name: string; mail: string };
+type Hit = { id: string; name: string; mail: string; group?: boolean };
+/** `companies`: the codes this person sees, null for every company. */
+type Person = Hit & { roles: { role: string; assignment: string }[]; companies?: string[] | null };
+type Company = { code: string; name: string; color?: string };
+type Answer = {
+  mode: "entra" | "local";
+  needsConsent: boolean;
+  consentUrl?: string;
+  canEdit: boolean;
+  itMustDo: boolean;
+  roles: string[];
+  people: Person[];
+  companies?: Company[] | null;
+};
 
 const roleKey = (role: string) => `role.${role}` as "role.Viewer";
 const roleText = (role: string) => `role.${role}.text` as "role.Viewer.text";
 const DRAG_ROLE = "application/x-hivebdc-role";
-const ORDER = ["Administrator", "FinanceManager", "FinanceUser", "Viewer"];
+const DRAG_COMPANY = "application/x-hivebdc-company";
+// A dragged value is never empty, so "every company" has a name of its own there.
+const ALL_COMPANIES = "*";
+const ADMINISTRATOR = "Administrator";
+const ORDER = [ADMINISTRATOR, "FinanceManager", "FinanceUser", "Viewer"];
 const rank = (role: string) => (ORDER.includes(role) ? ORDER.indexOf(role) : ORDER.length);
 /** What each role may do, as shown on a person; the service decides, this only explains it. */
 const CAN: { key: "read" | "write" | "issue" | "admin"; roles: string[] }[] = [
@@ -30,12 +61,14 @@ const CAN: { key: "read" | "write" | "issue" | "admin"; roles: string[] }[] = [
  * Users and roles (design 2026-12-08-onboarding-wizard.md): the people first; a click opens one person with their roles,
  * and roles are dragged onto the person (or onto a row in the list). Nothing changes until Save. With Entra sign-in the
  * page acts through Microsoft Graph with the Administrator's own token; without sign-in it edits the settings lists.
+ * Companies are given the same way; Hive BDC keeps them in its own settings, so they need no right in Entra.
  */
 export function UsersPage() {
   const { me } = useConsole();
-  const { t } = useT();
+  const { t, error: message } = useT();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [draft, setDraft] = useState<RoleBoard>({});
+  const [access, setAccess] = useState<CompanyBoard>({});
   const [known, setKnown] = useState<Record<string, Hit>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -50,7 +83,8 @@ export function UsersPage() {
         const a = { ...answered, people: answered.people ?? [], roles: answered.roles ?? [] };
         setAnswer(a);
         setDraft(boardOf(a.people, a.roles));
-        setKnown((k) => ({ ...k, ...Object.fromEntries(a.people.map((p) => [p.id, { id: p.id, name: p.name, mail: p.mail }])) }));
+        setAccess(companyBoardOf(a.people));
+        setKnown((k) => ({ ...k, ...Object.fromEntries(a.people.map((p) => [p.id, { id: p.id, name: p.name, mail: p.mail, group: p.group }])) }));
         setSelected((s) => s ?? a.people[0]?.id ?? null);
         setError("");
       })
@@ -62,8 +96,12 @@ export function UsersPage() {
 
   const saved = useMemo(() => (answer ? boardOf(answer.people, answer.roles) : {}), [answer]);
   const changes = useMemo(() => boardChanges(saved, draft), [saved, draft]);
-  const count = changes.add.length + changes.remove.length;
+  const savedAccess = useMemo(() => companyBoardOf(answer?.people ?? []), [answer]);
+  const accessChanges = useMemo(() => companyChanges(savedAccess, access), [savedAccess, access]);
+  const count = changes.add.length + changes.remove.length + accessChanges.length;
+  const companies = answer?.companies ?? [];
   const editable = Boolean(answer?.canEdit) && !saving;
+  const companiesEditable = companies.length > 0 && !saving;
 
   useEffect(() => {
     if (count === 0) return;
@@ -80,6 +118,19 @@ export function UsersPage() {
     setNote("");
     setDraft((d) => leaveRole(d, person, role));
   };
+  const giveCompanyTo = (person: string, code: string) => {
+    if (known[person]?.group) return;
+    setNote("");
+    setAccess((a) => giveCompany(a, person, code === ALL_COMPANIES ? null : code));
+  };
+  const takeCompanyFrom = (person: string, code: string) => {
+    setNote("");
+    setAccess((a) => takeCompany(a, person, code));
+  };
+  const discard = () => {
+    setDraft(saved);
+    setAccess(savedAccess);
+  };
   const addPerson = (hit: Hit) => {
     setKnown((k) => (k[hit.id] ? k : { ...k, [hit.id]: hit }));
     setSelected(hit.id);
@@ -92,6 +143,12 @@ export function UsersPage() {
     setNote("");
     const local = answer.mode === "local";
     const failed: string[] = [];
+    // The companies first: a new person never sees every company between two calls.
+    for (const { person, companies: codes } of accessChanges) {
+      const who = local ? { account: person } : { principalId: person };
+      const body = { ...who, name: known[person]?.name ?? person, ...(codes ? { companies: codes } : { all: true }) };
+      await api("/users/companies", { method: "PUT", body: JSON.stringify(body) }).catch((e) => failed.push(reason(e)));
+    }
     for (const { person, role } of changes.remove) {
       const assignment = answer.people.find((p) => p.id === person)?.roles.find((r) => r.role === role)?.assignment ?? "";
       const query = local ? `account=${encodeURIComponent(person)}&role=${encodeURIComponent(role)}` : `assignment=${encodeURIComponent(assignment)}`;
@@ -109,7 +166,7 @@ export function UsersPage() {
 
   const reason = (e: unknown) => {
     const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : "";
-    return code === "directoryRefused" ? t("users.refused") : (e as Error).message;
+    return code === "directoryRefused" ? t("users.refused") : message(e);
   };
 
   const heading = <PageHeading title={t("users.title")} description={answer?.mode === "local" ? t("users.localLine") : t("users.line")} />;
@@ -172,11 +229,15 @@ export function UsersPage() {
                     key={p.id}
                     person={p}
                     roles={rolesOf(draft, p.id)}
-                    changed={changes.add.some((c) => c.person === p.id) || changes.remove.some((c) => c.person === p.id)}
+                    companies={companies}
+                    sees={access[p.id] ?? null}
+                    changed={[...changes.add, ...changes.remove, ...accessChanges].some((c) => c.person === p.id)}
                     selected={p.id === selected}
                     editable={editable}
+                    companiesEditable={companiesEditable && !p.group}
                     onSelect={() => setSelected(p.id)}
                     onRole={(role) => give(p.id, role)}
+                    onCompany={(code) => giveCompanyTo(p.id, code)}
                   />
                 ))}
                 {listed.length === 0 && <li className="role-empty">{t("users.nobody")}</li>}
@@ -195,17 +256,29 @@ export function UsersPage() {
                   editable={editable}
                   onGive={(role) => give(person.id, role)}
                   onTake={(role) => take(person.id, role)}
-                />
+                >
+                  {companies.length > 0 && (
+                    <PersonCompanies
+                      person={person}
+                      companies={companies}
+                      sees={access[person.id] ?? null}
+                      administrator={rolesOf(draft, person.id).includes(ADMINISTRATOR)}
+                      editable={companiesEditable}
+                      onGive={(code) => giveCompanyTo(person.id, code)}
+                      onTake={(code) => takeCompanyFrom(person.id, code)}
+                    />
+                  )}
+                </PersonDetail>
               ) : (
                 <section className="panel users-pick">{t("users.pick")}</section>
               )}
             </div>
           </div>
-          {answer.canEdit && (
+          {(answer.canEdit || companies.length > 0) && (
             <div className={`role-save-bar${count ? " dirty" : ""}`} role="region" aria-label={t("users.saveRegion")}>
               <span>{count ? t("users.changes", { count: String(count) }) : t("common.noChanges")}</span>
               <div className="role-save-actions">
-                <button type="button" className="button secondary" disabled={!count || saving} onClick={() => setDraft(saved)}>
+                <button type="button" className="button secondary" disabled={!count || saving} onClick={discard}>
                   {t("users.discard")}
                 </button>
                 <button type="button" className="button primary" disabled={!count || saving} onClick={() => void save()}>
@@ -221,17 +294,15 @@ export function UsersPage() {
   );
 }
 
-const roleFrom = (e: DragEvent) => (e.dataTransfer.types.includes(DRAG_ROLE) ? e.dataTransfer.getData(DRAG_ROLE) : "");
-
-/** Drop handlers for a role dragged from the role list; `over` lights the target. */
-function useRoleDrop(editable: boolean, onRole: (role: string) => void) {
+/** Drop handlers for a role or a company dragged from its list; a kind without a handler is not taken. `over` lights the target. */
+function useDrop(handlers: Record<string, ((value: string) => void) | undefined>) {
   const [over, setOver] = useState(false);
-  const accepts = (e: DragEvent) => editable && e.dataTransfer.types.includes(DRAG_ROLE);
+  const kindOf = (e: DragEvent) => Object.keys(handlers).find((kind) => handlers[kind] && e.dataTransfer.types.includes(kind));
   return {
     over,
     handlers: {
       onDragOver: (e: DragEvent) => {
-        if (!accepts(e)) return;
+        if (!kindOf(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         setOver(true);
@@ -239,19 +310,33 @@ function useRoleDrop(editable: boolean, onRole: (role: string) => void) {
       onDragLeave: () => setOver(false),
       onDrop: (e: DragEvent) => {
         setOver(false);
-        if (!accepts(e)) return;
+        const kind = kindOf(e);
+        if (!kind) return;
         e.preventDefault();
-        const role = roleFrom(e);
-        if (role) onRole(role);
+        const value = e.dataTransfer.getData(kind);
+        if (value) handlers[kind]?.(value);
       },
     },
   };
 }
 
-function UserRow(props: { person: Hit; roles: string[]; changed: boolean; selected: boolean; editable: boolean; onSelect: () => void; onRole: (role: string) => void }) {
+function UserRow(props: {
+  person: Hit;
+  roles: string[];
+  companies: Company[];
+  sees: string[] | null;
+  changed: boolean;
+  selected: boolean;
+  editable: boolean;
+  companiesEditable: boolean;
+  onSelect: () => void;
+  onRole: (role: string) => void;
+  onCompany: (code: string) => void;
+}) {
   const { t } = useT();
   const { person, roles } = props;
-  const { over, handlers } = useRoleDrop(props.editable, props.onRole);
+  const { over, handlers } = useDrop({ [DRAG_ROLE]: props.editable ? props.onRole : undefined, [DRAG_COMPANY]: props.companiesEditable ? props.onCompany : undefined });
+  const sees = roles.includes(ADMINISTRATOR) ? null : props.sees;
   return (
     <li {...handlers} className={`user-row${props.selected ? " selected" : ""}${over ? " over" : ""}`}>
       <button type="button" aria-current={props.selected ? "true" : undefined} onClick={props.onSelect}>
@@ -264,6 +349,9 @@ function UserRow(props: { person: Hit; roles: string[]; changed: boolean; select
           <span className="user-row-roles">
             {roles.length ? roles.map((r) => <span key={r} className={`role-tag role-${r}`}>{t(roleKey(r))}</span>) : <span className="muted small">{t("users.noRole")}</span>}
           </span>
+          {props.companies.length > 0 && !person.group && (
+            <small className="user-row-companies">{sees === null ? t("users.allCompanies") : sees.length ? sees.join(", ") : t("users.noCompany")}</small>
+          )}
         </span>
         {props.changed && <span className="badge amber">{t("users.changed")}</span>}
       </button>
@@ -281,10 +369,11 @@ function PersonDetail(props: {
   editable: boolean;
   onGive: (role: string) => void;
   onTake: (role: string) => void;
+  children?: ReactNode;
 }) {
   const { t } = useT();
   const { person, has, editable } = props;
-  const { over, handlers } = useRoleDrop(editable, props.onGive);
+  const { over, handlers } = useDrop({ [DRAG_ROLE]: editable ? props.onGive : undefined });
   const free = props.roles.filter((r) => !has.includes(r));
   return (
     <section className="panel person-detail" aria-labelledby="person-heading">
@@ -377,7 +466,95 @@ function PersonDetail(props: {
           </section>
         )}
       </div>
+      {props.children}
     </section>
+  );
+}
+
+/** The companies one person sees: "All companies" until the first one is given, then only the ones listed. */
+function PersonCompanies(props: {
+  person: Hit;
+  companies: Company[];
+  sees: string[] | null;
+  administrator: boolean;
+  editable: boolean;
+  onGive: (code: string) => void;
+  onTake: (code: string) => void;
+}) {
+  const { t } = useT();
+  const { person, sees, editable } = props;
+  const { over, handlers } = useDrop({ [DRAG_COMPANY]: editable && !person.group ? props.onGive : undefined });
+  const chosen = props.companies.filter((c) => sees?.includes(c.code));
+  const free = props.companies.filter((c) => !sees?.includes(c.code));
+  const offers: Company[] = sees === null ? free : [{ code: ALL_COMPANIES, name: t("users.allCompanies") }, ...free];
+  if (person.group) {
+    return (
+      <section className="person-companies" aria-labelledby="companies-heading">
+        <h3 id="companies-heading">{t("users.companiesOf", { person: person.name })}</h3>
+        <p className="muted small">{t("users.companiesGroup")}</p>
+      </section>
+    );
+  }
+  return (
+    <div className="person-detail-grid person-companies">
+      <section aria-labelledby="companies-heading">
+        <h3 id="companies-heading">{t("users.companiesOf", { person: person.name })}</h3>
+        {props.administrator && <p className="muted small">{t("users.companiesAdmin")}</p>}
+        <ul {...handlers} className={`role-drop${over ? " over" : ""}`} aria-label={t("users.companyZone", { person: person.name })}>
+          {sees === null && (
+            <li className="role-chip company-chip">
+              <span>
+                <strong>{t("users.allCompanies")}</strong>
+                <small>{t("users.allCompaniesText")}</small>
+              </span>
+            </li>
+          )}
+          {chosen.map((c) => (
+            <li key={c.code} className="role-chip company-chip" style={companyStyle(c.color)}>
+              <span>
+                <strong>{c.name || c.code}</strong>
+                <small>{c.code}</small>
+              </span>
+              {editable && (
+                <button type="button" className="role-icon-button" aria-label={t("users.remove", { person: person.name, role: c.name || c.code })} onClick={() => props.onTake(c.code)}>
+                  <X {...ICON} />
+                </button>
+              )}
+            </li>
+          ))}
+          {sees !== null && chosen.length === 0 && <li className="role-empty">{t("users.noCompanyText")}</li>}
+        </ul>
+      </section>
+      {editable && (
+        <section aria-labelledby="give-companies-heading" className="role-palette">
+          <h3 id="give-companies-heading">{t("users.companiesAvailable")}</h3>
+          <p className="muted small">{t("users.dragCompanyTip")}</p>
+          <ul>
+            {offers.map((c) => (
+              <li
+                key={c.code}
+                className="role-source company-chip"
+                style={companyStyle(c.color)}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(DRAG_COMPANY, c.code);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+              >
+                <GripVertical className="person-grip" {...ICON} aria-hidden="true" />
+                <span className="person-text">
+                  <strong>{c.name || c.code}</strong>
+                  <small>{c.code === ALL_COMPANIES ? t("users.allCompaniesText") : c.code}</small>
+                </span>
+                <button type="button" className="role-icon-button" aria-label={t("users.give", { role: c.name || c.code, person: person.name })} onClick={() => props.onGive(c.code)}>
+                  <Plus {...ICON} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 

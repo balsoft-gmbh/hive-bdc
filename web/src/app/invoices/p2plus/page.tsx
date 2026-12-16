@@ -8,6 +8,7 @@ import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
 import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from "@/components/p2plus-fields";
 import { PageHeading } from "@/components/page-heading";
+import { RecordLine } from "@/components/created-changed";
 import { useEditorMe } from "@/components/p2plus-company";
 import { useT } from "@/components/i18n";
 import { kindKey } from "@/i18n";
@@ -140,11 +141,14 @@ function Editor() {
     setConflict("");
     setError("");
     try {
-      const saved = await api<ReworkDraft>(`/p2plus/draft?no=${encodeURIComponent(no)}`, { method: "PUT", body: JSON.stringify(draft) });
+      const { savedBy, savedAt, ...saved } = await api<ReworkDraft & Pick<InvoiceAnswer, "savedBy" | "savedAt">>(
+        `/p2plus/draft?no=${encodeURIComponent(no)}`,
+        { method: "PUT", body: JSON.stringify(draft) },
+      );
       setDraft(saved);
       setBaseline(saved);
       setSavedNote(t("p2.saved"));
-      setAnswer((a) => a && { ...a, saved: true });
+      setAnswer((a) => a && { ...a, saved: true, savedBy, savedAt });
       void loadCheck();
       return true;
     } catch (e) {
@@ -296,6 +300,7 @@ function Editor() {
           </>
         }
       />
+      <RecordLine created={{ by: t("record.service"), at: p.createdAt }} changed={{ by: answer.savedBy, at: answer.savedAt }} />
       {answer.warning && <Notice kind="warn">{answer.warning}</Notice>}
       {conflict && (
         <Notice kind="error">
@@ -679,7 +684,10 @@ function Editor() {
                     {t("p2.paidSum")} <Bt term="BT-113" />
                   </strong>
                   <span className="muted">
-                    {t("p2.deductedOf", { included: String(draft.deductions.filter((d) => d.included).length), all: String(draft.deductions.length) })}
+                    {t("p2.deductedOf", {
+                      included: String(draft.deductions.filter((d) => d.included).length),
+                      all: String(draft.deductions.length),
+                    })}
                   </span>
                   <span className="deduction-sums">
                     {t("p2.sums", { net: money(sums.deductionsNet), vat: money(sums.deductionsVat) })}{" "}
@@ -708,7 +716,8 @@ function Editor() {
                         </label>
                         {d.unresolved && <span className="badge rose">{t("p2.notFound")}</span>}
                         <span className="deduction-sums">
-                          {t("p2.sums", { net: money(d.net), vat: money(d.vat) })} <strong>{t("p2.grossSum", { gross: money(d.net + d.vat) })}</strong>
+                          {t("p2.sums", { net: money(d.net), vat: money(d.vat) })}{" "}
+                          <strong>{t("p2.grossSum", { gross: money(d.net + d.vat) })}</strong>
                         </span>
                       </div>
                       <Payments block={i} entries={d.payments} onChange={(v) => update(setPayments(draft, i, v))} />

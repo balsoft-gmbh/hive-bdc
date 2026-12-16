@@ -6,6 +6,8 @@ using Balsoft.Hive.BDC.Documents;
 using Balsoft.Hive.BDC.Documents.Word;
 using Balsoft.Hive.BDC.EInvoice;
 using Balsoft.Hive.EInvoice;
+using Balsoft.Hive.EInvoice.Pdf;
+using Balsoft.Hive.EInvoice.Reading;
 
 namespace Balsoft.Hive.BDC.P2Plus;
 
@@ -219,6 +221,54 @@ public static partial class EInvoiceExport
             try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>The e-invoice inside an issued ZUGFeRD file; null when there is none.</summary>
+    public static Invoice? Issued(byte[]? zugferd)
+        => zugferd is { Length: > 0 } && HybridPdf.ExtractXml(zugferd) is { } xml ? CiiReader.Read(xml).Invoice : null;
+
+    /// <summary>The terms XRechnung needs and the issued invoice lacks, in the order of the page.</summary>
+    public static List<string> XRechnungNeeds(Invoice invoice)
+    {
+        var needs = new List<string>();
+        if (string.IsNullOrWhiteSpace(invoice.BuyerReference)) needs.Add("BT-10");
+        if (string.IsNullOrWhiteSpace(invoice.Seller.Contact?.Phone)) needs.Add("BT-42");
+        if (string.IsNullOrWhiteSpace(invoice.Seller.Contact?.Email)) needs.Add("BT-43");
+        if (!IsEInvoiceAddress(invoice.Buyer.ElectronicAddress?.Value)) needs.Add("BT-49");
+        return needs;
+    }
+
+    /// <summary>
+    /// The XRechnung of an issued invoice (<see cref="Issued"/>): its own content plus the terms it lacks, so a company
+    /// changed since the issue does not get into it.
+    /// </summary>
+    public static ExportResult XRechnungOf(Invoice invoice, IReadOnlyDictionary<string, string> terms)
+    {
+        invoice.BusinessProcess = InvoiceMapper.BusinessProcess;
+        if (terms.TryGetValue("BT-10", out var reference)) invoice.BuyerReference = reference;
+        if (terms.TryGetValue("BT-49", out var address)) invoice.Buyer.ElectronicAddress = InvoiceMapper.BuyerElectronicAddress(address);
+        if (terms.ContainsKey("BT-42") || terms.ContainsKey("BT-43"))
+        {
+            var contact = invoice.Seller.Contact ??= new Contact { Name = invoice.Seller.Name };
+            if (terms.TryGetValue("BT-42", out var phone)) contact.Phone = phone;
+            if (terms.TryGetValue("BT-43", out var email))
+            {
+                contact.Email = email;
+                // As the mapper does: the contact's mail address is the seller's e-invoice address (BT-34).
+                invoice.Seller.ElectronicAddress ??= new SchemedIdentifier(email, ElectronicAddressScheme.Email);
+            }
+        }
+        var check = EInvoiceGenerator.Preflight(invoice, InvoiceProfile.XRechnung, _ => { });
+        return check.IsValid
+            ? new ExportResult(EInvoiceGenerator.BuildCiiXml(invoice, InvoiceProfile.XRechnung), "", "application/xml", [], [])
+            : new ExportResult(null, "", "", check.Errors.Select(e => e.ToString()).ToList(), []);
+    }
+
+    /// <summary>BT-49 as XRechnung takes it: a mail address or a Leitweg-ID.</summary>
+    public static bool IsEInvoiceAddress(string? value)
+        => InvoiceMapper.BuyerElectronicAddress(value) is { } address && (address.Scheme != ElectronicAddressScheme.Email || MailAddress().IsMatch(address.Value));
+
+    [GeneratedRegex(@"^[^@\s]+@[^@\s]+$")]
+    private static partial Regex MailAddress();
 
     /// <summary>
     /// 384 for a correction, 877 (final construction invoice) when earlier invoices are deducted, 875 (partial

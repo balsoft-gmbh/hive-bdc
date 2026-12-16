@@ -42,6 +42,9 @@ public sealed class InvoiceView
     /// <summary>prepayment (ART A), invoice (ART R) or correction (ART G); the raw code otherwise.</summary>
     public string Kind { get; init; } = "";
     public DateOnly? Date { get; init; }
+
+    /// <summary>When P2Plus got the invoice, as <see cref="P2PlusRow.Moment"/> writes it; "" for an invoice made in Hive BDC.</summary>
+    public string CreatedAt { get; init; } = "";
     public DateOnly? PostingDate { get; init; }
 
     /// <summary>When P2Plus says payment is due (VALUTADATUM); null on a credit note, which asks for no payment.</summary>
@@ -104,6 +107,7 @@ public static partial class P2PlusInvoiceMapper
         {
             InvoiceNo = r.Text("RECHNUNG"),
             NumberPrinted = NumberPrinted(r),
+            CreatedAt = r.Moment("INSDATE"),
             CorrectedInvoiceNo = CorrectedNumber(r, record.CorrectedInvoice),
             CorrectedInvoiceDate = record.CorrectedInvoice?.Date("DATUM"),
             Plant = r.Text("AOWERK"),
