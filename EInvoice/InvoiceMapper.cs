@@ -7,7 +7,8 @@ namespace Balsoft.Hive.BDC.EInvoice;
 /// <summary>
 /// Builds a Balsoft.Hive.EInvoice <see cref="Invoice"/> (EN 16931 model) from the AX invoice JSON.
 /// Amounts are recomputed from line items (quantity * unitPrice) and the VAT rate per line
-/// (header rate as the default); the AX-provided totals are intentionally ignored. Credit
+/// (header rate as the default); the VAT the ERP posted is taken when it differs by rounding only,
+/// and <see cref="ErpTotalsCheck"/> stops an invoice whose total is not the ERP's. Credit
 /// notes carry positive amounts with the sign in the type code, and the seller/buyer
 /// identifiers plus the ZR contract reference that a settlement house (Aktivbank) requires
 /// are written when the export supplies them.
@@ -39,6 +40,13 @@ public static partial class InvoiceMapper
         ["kgm"] = UnitCode.Kilogram,
         ["ltr"] = UnitCode.Litre,
         ["mtr"] = UnitCode.Metre,
+        ["m²"] = "MTK",
+        ["m2"] = "MTK",
+        ["qm"] = "MTK",
+        ["to"] = "TNE",
+        ["t"] = "TNE",
+        ["tfl"] = UnitCode.Piece,     // Tafel, a metal sheet sold by the piece
+        ["satz"] = "SET",
     };
 
     public static decimal Round2(decimal n) => Math.Round(n, 2, MidpointRounding.AwayFromZero);
@@ -46,7 +54,7 @@ public static partial class InvoiceMapper
     /// <summary>Header keys Hive BDC reads elsewhere or recomputes; not reported as "not used in the e-invoice".</summary>
     private static readonly HashSet<string> NotForTheXml = new[]
     {
-        "amountDue", "grossAmount", "netAmount", "taxAmount", "lineTotalAmount", // recomputed from the lines
+        "amountDue", "grossAmount", "netAmount", "taxAmount", "lineTotalAmount", // recomputed from the lines, compared by ErpTotalsCheck
         "lineGrossAmount", "lineNetAmount", "lineTaxAmount", "lineId", // line totals recomputed, ids numbered 1..n
         "recipientEmailBcc", "aosInstance", "documentNumber", "party",
     }.Select(InvoiceFieldAliases.Normalize).ToHashSet();
@@ -71,10 +79,13 @@ public static partial class InvoiceMapper
         // EN 16931 carries the sign in BT-3, not in the amounts: a credit note is 381 with
         // POSITIVE amounts (Aktivbank rejects negative values outright). AX exports returns
         // with negative quantities, so the lines are taken as absolute values once the type
-        // is known. Without a type code, a negative line total means credit note.
+        // is known. Without a type code, a negative total means credit note. The total counts, not the
+        // lines: returned goods with a freight charge above their value are an invoice and keep their signs.
         decimal rawTotal = data.LineItems.Sum(i => i.Quantity * i.UnitPrice);
-        var type = ResolveInvoiceType(data.InvoiceTypeCode, rawTotal, warn);
-        bool absolute = (type != InvoiceTypeCode.CommercialInvoice && !KeepsLineSigns(type)) || rawTotal < 0m;
+        var erpTotals = ErpTotals.Read(data, warn);
+        decimal documentTotal = !string.IsNullOrWhiteSpace(data.InvoiceTypeCode) && erpTotals.Gross is { } erpGross ? erpGross : SignedTotal(data, extra);
+        var type = ResolveInvoiceType(data.InvoiceTypeCode, documentTotal, warn);
+        bool absolute = !KeepsTotalSign(type) || documentTotal < 0m;
         // Absolute values drop the ERP's relative signs: a line with the opposite sign (a fee kept on a credit note) is then
         // added instead of deducted, and the total differs from the ERP's. Not silent.
         if (absolute && data.LineItems.Any(i => i.Quantity * i.UnitPrice > 0m) && data.LineItems.Any(i => i.Quantity * i.UnitPrice < 0m))
@@ -383,7 +394,9 @@ public static partial class InvoiceMapper
             || inv.AllowancesAndCharges.Any(a => a.VatCategory == VatCategory.IntraCommunitySupply))
             inv.Delivery.Address ??= new PostalAddress { CountryCode = buyerCountry };
 
-        // After the lines and the header charge: a cash discount given as an amount only needs the gross total.
+        ErpTotalsCheck.TakePostedVat(inv, erpTotals.For(type), info);
+
+        // After the lines, the header charge and the VAT: a cash discount given as an amount only needs the gross total.
         AddPaymentTerms(inv, data, issueDate, warn);
 
         ApplyNotSubjectToVat(inv, warn, info);
@@ -422,6 +435,32 @@ public static partial class InvoiceMapper
     private static bool KeepsLineSigns(InvoiceTypeCode type)
         => type is InvoiceTypeCode.PartialConstructionInvoice or InvoiceTypeCode.PartialFinalConstructionInvoice
                 or InvoiceTypeCode.FinalConstructionInvoice;
+
+    /// <summary>
+    /// The types whose amounts keep their sign in the XML: an invoice, a corrected invoice (384, it replaces or adjusts an
+    /// invoice and is no credit note) and the construction invoices. Every other type is written with positive amounts.
+    /// </summary>
+    internal static bool KeepsTotalSign(InvoiceTypeCode type)
+        => type is InvoiceTypeCode.CommercialInvoice or InvoiceTypeCode.CorrectedInvoice || KeepsLineSigns(type);
+
+    /// <summary>The net total with the signs of the export: lines with their charge and discount, plus the header charge, minus the header discount.</summary>
+    private static decimal SignedTotal(AxDocument data, Dictionary<string, InvoiceFieldAliases.Found> header)
+    {
+        static decimal Amount(Dictionary<string, InvoiceFieldAliases.Found> found, InvoiceFieldAliases.Term amount, InvoiceFieldAliases.Term baseAmount, InvoiceFieldAliases.Term percent)
+            => AmountOrPercentOfBase(Decimal(Value(found, amount), "", null), Decimal(Value(found, baseAmount), "", null), Decimal(Value(found, percent), "", null));
+
+        decimal total = 0m;
+        foreach (var item in data.LineItems)
+        {
+            var (line, _) = InvoiceFieldAliases.ReadLine(item.Extra);
+            total += item.Quantity * item.UnitPrice
+                + Amount(line, InvoiceFieldAliases.LineChargeAmount, InvoiceFieldAliases.LineChargeBase, InvoiceFieldAliases.LineChargePercentage)
+                - Amount(line, InvoiceFieldAliases.LineAllowanceAmount, InvoiceFieldAliases.LineAllowanceBase, InvoiceFieldAliases.LineAllowancePercentage);
+        }
+        return total
+            + Amount(header, InvoiceFieldAliases.DocumentChargeAmount, InvoiceFieldAliases.DocumentChargeBase, InvoiceFieldAliases.DocumentChargePercentage)
+            - Amount(header, InvoiceFieldAliases.DocumentAllowanceAmount, InvoiceFieldAliases.DocumentAllowanceBase, InvoiceFieldAliases.DocumentAllowancePercentage);
+    }
 
     // Leitweg-ID: Grobadressierung (2 to 12 digits), optional Feinadressierung, two check digits, e.g. 991-80032-33.
     private static readonly System.Text.RegularExpressions.Regex LeitwegId =
@@ -526,7 +565,7 @@ public static partial class InvoiceMapper
         return "…" + (compact.Length <= 4 ? compact : compact[^4..]);
     }
 
-    private static InvoiceTypeCode ResolveInvoiceType(string? code, decimal rawTotal, Action<string>? warn)
+    private static InvoiceTypeCode ResolveInvoiceType(string? code, decimal documentTotal, Action<string>? warn)
     {
         string c = (code ?? "").Trim().TrimStart('0');
         if (c.Length > 0)
@@ -535,7 +574,7 @@ public static partial class InvoiceMapper
                 return (InvoiceTypeCode)n;
             warn?.Invoke($"invoiceTypeCode '{code}' is not a supported UNTDID 1001 code; using 380 (invoice).");
         }
-        else if (rawTotal < 0m)
+        else if (documentTotal < 0m)
         {
             warn?.Invoke("no invoiceTypeCode and a negative total: treated as a credit note (381) with absolute amounts.");
             return InvoiceTypeCode.CreditNote;

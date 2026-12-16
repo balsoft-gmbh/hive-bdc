@@ -89,6 +89,7 @@ public sealed class EInvoiceHandler : IDocumentHandler
             string.IsNullOrWhiteSpace(ctx.JsonPath) ? null : Path.GetDirectoryName(ctx.JsonPath));
         var profile = EInvoiceGenerator.ProfileFor(data);
         EInvoiceGenerator.Preflight(invoice, profile, ctx.Warn);
+        ErpTotalsCheck.Verify(invoice, data);
         Directory.CreateDirectory(ctx.OutputDir);
 
         if (data.IsZugferd)

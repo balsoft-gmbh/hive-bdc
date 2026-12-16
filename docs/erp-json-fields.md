@@ -25,8 +25,15 @@ Rules that apply to every key:
   upper case and with their country prefix; a number without prefix gets the party's country (`U12345678` for an
   Austrian buyer becomes `ATU12345678`, Greece `EL`).
 - Text with several lines uses `\n`.
-- Hive BDC computes all totals (line amounts, VAT, gross, amount due) from the lines. Totals in the JSON
-  (`netAmount`, `taxAmount`, `grossAmount`, `amountDue`, `lineNetAmount`, ...) are only used for a plausibility check.
+- Hive BDC computes all totals (line amounts, VAT, gross, amount due) from the lines and compares the result with
+  `grossAmount`. **A difference of one cent stops the invoice:** the files go to the error folder, the log and the document
+  history name both totals and the lines that differ from `lineNetAmount`, and nothing is sent. Without `grossAmount`
+  nothing is compared.
+- `taxAmount` is the VAT the ERP posted. When it differs from the computed VAT by rounding only (at most one cent per line
+  and header charge, never more than 0.50) and adds up with the net total to `grossAmount`, it is written to the e-invoice.
+  With several VAT rates the cents go to the rate with the largest VAT.
+- `netAmount` only appears in the message; `amountDue` is not read. Send `roundingAmount` (BT-114) when the ERP rounds the
+  invoice total.
 - When a term comes under two keys, the first non-empty key in the file wins. One exception: for BT-13 `purchOrderReference`
   wins, then `purchaseOrderReference`, wherever they stand in the file (`purchOrderReference` is the customer's order
   number in the AX 2012 export).
@@ -105,7 +112,7 @@ register (BT-30) nor the legal information (BT-33, e.g. registered office, regis
 |---|---|---|
 | `description` | BT-153 | item name |
 | `quantity` | BT-129 | |
-| `unit` | BT-130 | UN/ECE Rec 20 code (`C62`, `H87`, `HUR`, `KGM`, `SET`, ...) or `piece`, `stk`, `hour`, `kg`, `m`, `l`; anything else becomes `C62` with a warning |
+| `unit` | BT-130 | UN/ECE Rec 20 code (`C62`, `H87`, `HUR`, `KGM`, `SET`, ...) or `piece`, `stk`, `tfl`, `satz`, `hour`, `kg`, `to`, `m`, `m²`, `qm`, `l`; anything else becomes `C62` with a warning |
 | `unitPrice` | BT-146 | net price per unit |
 | `vatRate`, `vatCategory` | BT-152, BT-151 | line VAT, else the header's. `E`, `Z`, `AE`, `K` and `G` have the rate 0: a header rate is not taken over, a different rate on the line is a warning and becomes 0. With `K` and no deliver-to address the buyer's country is the deliver-to country (BR-IC-12) |
 | `priceUnit`, `priceUnitPrice` | BT-149, BT-146 | AX price unit (for example 100) and the price per that quantity |
@@ -314,7 +321,10 @@ The keys of each list entry (first spelling recommended, the others accepted too
 - **Seller mail.** `senderEmail` is the seller's electronic address (BT-34). Send the person's mail as
   `senderContactEmail` (BT-43); without it the contact gets `senderEmail` as well.
 - **Credit notes.** Send `invoiceTypeCode` `381`. Negative quantities from the ERP are written as positive amounts,
-  the sign lives in the type code.
+  the sign lives in the type code. The totals may come negative or positive. A credit note with a line of the opposite sign
+  (a fee kept) is stopped, because its total would not be the ERP's.
+- **Negative lines on an invoice.** An invoice (`380`) or a corrected invoice (`384`) whose total is positive keeps the sign of every line, also when the
+  lines alone add up negative and only a header charge makes the total positive.
 - **Units.** A unit Hive BDC does not know becomes `C62` (one) with a warning. Send the UN/ECE code where the ERP has
   its own unit names (`SET` for a set, `KGM` for kilogram).
 

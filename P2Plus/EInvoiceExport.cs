@@ -181,6 +181,8 @@ public static partial class EInvoiceExport
         var check = EInvoiceGenerator.Preflight(invoice, profile, warnings.Add);
         if (!check.IsValid)
             return new ExportResult(null, "", "", ["The e-invoice check failed; see the warnings."], warnings);
+        try { ErpTotalsCheck.Verify(invoice, data); }
+        catch (InvalidOperationException ex) { return new ExportResult(null, "", "", [ex.Message], warnings); }
 
         string stem = FileStem(printed);
         if (!produce) return new ExportResult([], stem, "", problems, warnings);

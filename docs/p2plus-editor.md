@@ -416,6 +416,9 @@ the reasons are listed above the tabs.
 - VAT is computed per rate from the line amounts, as EN 16931 requires; it can differ by a cent from the VAT P2Plus
   stored line by line.
 - Type code: correction 384, an invoice that deducts earlier ones 877, prepayment 875, otherwise 380.
+- A correction keeps the sign of every position, so a deducted position lowers the total as in the PDF. When the total of
+  the finished e-invoice differs from the PDF's, or a correction has a negative total, no e-invoice is made and the reason
+  is listed above the tabs.
 - Corrected invoice (BT-25, BT-26): P2Plus names the original invoice in `AOURRECHNUNG`. Its printed number and
   date go into the e-invoice and the PDF prints them as "Korrektur zu Rechnung ... vom ..." (XRechnung BR-DE-26 wants
   this on every 384). When P2Plus does not have that invoice, its number is used without a date. The editor shows it

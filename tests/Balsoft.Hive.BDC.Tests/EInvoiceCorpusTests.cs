@@ -6,9 +6,10 @@ using Xunit;
 namespace Balsoft.Hive.BDC.Tests;
 
 /// <summary>
-/// The release corpus (design 2026-12-06-standard-checks-like-portinvoice.md): every parity fixture the pre-flight lets
-/// through, written as XRechnung XML and as ZUGFeRD PDF into HIVE_BDC_CORPUS. tools/validate/validate.sh then runs
-/// KoSIT and Mustang on the folder; a release needs all of them accepted.
+/// The release corpus (design 2026-12-06-standard-checks-like-portinvoice.md): every parity fixture and every export in
+/// Corpus (cases the parity version did not support) the pre-flight lets through, written as XRechnung XML and as ZUGFeRD
+/// PDF into HIVE_BDC_CORPUS. tools/validate/validate.sh then runs KoSIT and Mustang on the folder; a release needs all of
+/// them accepted.
 /// </summary>
 public sealed class EInvoiceCorpusTests
 {
@@ -22,14 +23,16 @@ public sealed class EInvoiceCorpusTests
         }
     }
 
-    private static readonly string Fixtures = Path.Combine(AppContext.BaseDirectory, "Parity", "Fixtures");
+    private static readonly string[] FixtureFolders =
+        [Path.Combine(AppContext.BaseDirectory, "Parity", "Fixtures"), Path.Combine(AppContext.BaseDirectory, "Corpus")];
 
     /// <summary>The files the product would write for one AX export: none for a profile whose pre-flight has errors.</summary>
     public static IReadOnlyList<string> Write(string fixture, string folder)
     {
         var written = new List<string>();
-        var doc = AxDocument.Parse(File.ReadAllText(Path.Combine(Fixtures, fixture + ".json")));
+        var doc = AxDocument.Parse(File.ReadAllText(FixtureFolders.Select(f => Path.Combine(f, fixture + ".json")).First(File.Exists)));
         var invoice = InvoiceMapper.Map(doc, _ => { });
+        ErpTotalsCheck.Verify(invoice, doc);
         string carrier = Path.Combine(folder, fixture + ".carrier.pdf");
         File.WriteAllBytes(carrier, TestPdf.Build(TestPdf.ImagePage(600, 600, text: false, 72)));
         try
@@ -69,7 +72,7 @@ public sealed class EInvoiceCorpusTests
     public void WritesTheReleaseCorpus()
     {
         Directory.CreateDirectory(Folder!);
-        int files = Directory.GetFiles(Fixtures, "*.json").Sum(f => Write(Path.GetFileNameWithoutExtension(f), Folder!).Count);
+        int files = FixtureFolders.SelectMany(d => Directory.GetFiles(d, "*.json")).Sum(f => Write(Path.GetFileNameWithoutExtension(f), Folder!).Count);
         Assert.True(files >= 30, $"only {files} corpus files");
     }
 }

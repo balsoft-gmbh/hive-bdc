@@ -524,7 +524,7 @@ public static class InvoiceFieldAliases
         return (found, unused);
     }
 
-    private static string? Text(JsonElement e) => e.ValueKind switch
+    internal static string? Text(JsonElement e) => e.ValueKind switch
     {
         JsonValueKind.String => e.GetString(),
         JsonValueKind.Number => e.GetRawText(),

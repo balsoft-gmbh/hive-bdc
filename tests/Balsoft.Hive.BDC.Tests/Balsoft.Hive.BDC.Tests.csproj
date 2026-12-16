@@ -28,6 +28,7 @@
   <ItemGroup>
     <None Include="Parity\Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="Parity\Fixtures" />
     <None Include="Parity\Golden\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Parity\Golden" />
+    <None Include="Corpus\*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="Corpus" />
   </ItemGroup>
 
 </Project>

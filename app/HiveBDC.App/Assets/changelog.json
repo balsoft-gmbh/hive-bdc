@@ -5,7 +5,12 @@
       "version": "1.17.0",
       "date": "2026-12-15",
       "changes": [
-        "ZUGFeRD 2.6 / Factur-X 1.10, valid from 4 January 2027 (e-invoice library 1.3.0): ZUGFeRD invoices are checked against the new code lists. XRechnung stays at 3.0.2.",
+        "ZUGFeRD 2.6 / Factur-X 1.10, valid from 4 January 2027 (e-invoice library 1.4.0): ZUGFeRD invoices are checked against the new code lists. XRechnung stays at 3.0.2.",
+        "An e-invoice whose total differs from the ERP's grossAmount is stopped: the files go to the error folder, the log and the document history name both totals and the lines that differ, and nothing is sent. Exports without grossAmount are not compared.",
+        "The VAT amount the ERP posted (taxAmount) is written to the e-invoice when it differs from the calculated one by rounding only, so the XML equals the PDF to the cent.",
+        "An invoice with negative lines keeps their signs when a header charge makes its total positive. Until now all amounts were written positive and the total was too high.",
+        "A corrected invoice (type 384) keeps the sign of a deducted line or position. Until now it was added and the e-invoice total was too high, also for corrections made in the invoice editor. The editor makes no e-invoice whose total differs from the PDF.",
+        "Units m², qm, to, t, Tfl and Satz are written with their UN/ECE codes instead of C62.",
         "A company's monthly Excel file can become invoices: dropped on the Invoices page, each row is a draft with the number from the file, the letterhead of that invoice type, and VAT category, payment terms and service period in the e-invoice. The imports are set up in the settings file.",
         "Invoice numbers made in Hive BDC are unique per company instead of per installation, so two companies can use the same number. An existing database is converted once at the first start.",
         "The console on a Windows server can be opened from other computers over HTTPS with a certificate of the machine, only with Entra sign-in. Without both it stays on 127.0.0.1.",

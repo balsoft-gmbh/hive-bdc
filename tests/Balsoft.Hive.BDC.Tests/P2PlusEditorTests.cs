@@ -595,9 +595,10 @@ public sealed class P2PlusEditorTests : IDisposable
 
     // ── Corrected invoice (design 2026-12-06-p2plus-corrected-invoice-reference.md, C1 to C4) ─────
 
-    private static (InvoiceView Printed, ReworkDraft Draft) Correction(string art, string? original, P2PlusRow? corrected)
+    private static (InvoiceView Printed, ReworkDraft Draft) Correction(string art, string? original, P2PlusRow? corrected,
+        IReadOnlyList<P2PlusRow>? positions = null, decimal gross = 119m)
     {
-        var record = Record(Invoice(art: art, original: original ?? ""));
+        var record = Record(Invoice(art: art, gross: gross, original: original ?? ""), positions);
         record = new P2PlusInvoiceRecord
         {
             Invoice = record.Invoice, Positions = record.Positions, Order = record.Order, BillTo = record.BillTo, Company = record.Company,
@@ -621,6 +622,41 @@ public sealed class P2PlusEditorTests : IDisposable
         Assert.Equal("384", f["BT-3"]);
         Assert.Equal(printed.CorrectedInvoiceNo, f["BT-25"]);
         Assert.Equal(printed.CorrectedInvoiceDate!.Value.ToString("yyyy-MM-dd"), f["BT-26"]);
+    }
+
+    [Theory]
+    [InlineData(EInvoiceExport.XRechnung)]
+    [InlineData(EInvoiceExport.Zugferd)]
+    public void ACorrectionWithADeductedPositionKeepsTheTotalOfThePdf(string format)
+    {
+        var (printed, draft) = Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)),
+            [Position(1, 100m), Position(2, -20m)], 95.20m);
+        Assert.Equal("95,20", EInvoiceExport.Content(Ready(draft), printed, Seller, format).Fields["BT-112"]);
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, format);
+        Assert.True(r.Ok, string.Join("\n", r.Problems.Concat(r.Warnings)));
+        string xml;
+        if (format == EInvoiceExport.XRechnung) xml = Encoding.UTF8.GetString(r.File!);
+        else
+        {
+            Directory.CreateDirectory(_dir);
+            string file = Path.Combine(_dir, r.FileName);
+            File.WriteAllBytes(file, r.File!);
+            xml = Balsoft.Hive.BDC.EInvoice.EInvoiceGenerator.ExtractEmbeddedXml(file)!;
+        }
+        Assert.Contains("GrandTotalAmount>95.20<", xml);
+        Assert.DoesNotContain(r.Warnings, w => w.Contains("opposite signs"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACorrectionWithANegativeTotalIsRefusedWithTheReason(bool produce)
+    {
+        var (printed, draft) = Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)),
+            [Position(1, 100m), Position(2, -120m)], -23.80m);
+        var r = EInvoiceExport.EInvoice(Ready(draft), printed, Seller, EInvoiceExport.XRechnung, produce);
+        Assert.False(r.Ok);
+        Assert.Contains(r.Problems, p => p.Contains("ERP total -23.80"));
     }
 
     [Fact]
@@ -700,6 +736,8 @@ public sealed class P2PlusEditorTests : IDisposable
             ("p2plus-invoice", WithBuyer(BillTo("Musteramt für", "Liegenschaftsverwaltung"))),
             ("p2plus-references", WithReferences()),
             ("p2plus-correction", Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)))),
+            ("p2plus-correction-deduction", Correction("G", "M-2026-AR-21000", Invoice("M-2026-AR-21000", art: "R", date: new DateTime(2026, 6, 12)),
+                [Position(1, 100m), Position(2, -20m)], 95.20m)),
         };
         foreach (var (name, (printed, draft)) in cases)
         {

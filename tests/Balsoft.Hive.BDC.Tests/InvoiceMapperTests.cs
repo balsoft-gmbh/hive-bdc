@@ -7,13 +7,14 @@ namespace Balsoft.Hive.BDC.Tests;
 
 public class InvoiceMapperTests
 {
-    // Aktivbank (and EN 16931 practice) want the sign in BT-3 only: every non-380 document, and a
-    // 380 whose lines add up negative, is written with absolute quantities and prices. A plain
-    // invoice with a positive total keeps its offset lines.
+    // Aktivbank (and EN 16931 practice) want the sign of a credit note in BT-3 only: it is written with absolute
+    // quantities and prices, like every document whose total is negative. An invoice, a corrected one (384) too,
+    // keeps its offset lines.
     [Theory]
     [InlineData("381", "-1", "1", 120)]
     [InlineData("381", "1", "-1", 120)]
-    [InlineData("384", "1", "-1", 120)]
+    [InlineData("384", "1", "-1", 80)]
+    [InlineData("384", "-1", "1", 120)]
     [InlineData("84", "1", "-1", 120)]
     [InlineData("380", "-1", "1", 120)]
     [InlineData("380", "1", "-1", 80)]
