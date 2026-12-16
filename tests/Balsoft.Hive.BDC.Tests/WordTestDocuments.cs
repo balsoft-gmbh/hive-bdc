@@ -19,6 +19,7 @@ internal static class WordTestDocuments
             ["BT-109"] = "2.500,00", ["BT-119"] = "19", ["BT-110"] = "475,00", ["BT-112"] = "2.975,00",
         })
             c.Fields[k] = v;
+        foreach (var (k, v) in WordTemplateBuilder.SampleSeller) c.Fields.TryAdd(k, v);
         c.Lines.Add(new() { ["BT-126"] = "1.0", ["BT-153"] = "Modulgebäude", ["BT-154"] = "4 Raummodule\n-netto- 10.000,00 EUR, davon 20 %",
             ["BT-129"] = "1", ["BT-130"] = "LS", ["BT-146"] = "2.000,00", ["BT-152"] = "19", ["BT-131"] = "2.000,00" });
         c.Lines.Add(new() { ["BT-126"] = "2.0", ["BT-153"] = "Nachtrag Nr. 1", ["BT-154"] = "Photovoltaik 10 kWp",

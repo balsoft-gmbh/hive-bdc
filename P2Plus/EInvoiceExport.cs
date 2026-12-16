@@ -27,7 +27,7 @@ public static class EInvoiceExport
 
     private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
 
-    /// <summary>The seller terms one plant needs; BT-41 to BT-43 fall back to the clerk P2Plus names.</summary>
+    /// <summary>The seller terms one plant needs; BT-41 to BT-43 fall back to the contact on the draft, else the clerk P2Plus names.</summary>
     public static readonly string[] SellerTerms = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-84"];
 
     public static WordInvoiceContent Content(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format)
@@ -72,9 +72,9 @@ public static class EInvoiceExport
                 Set(term, value);
         else
             Set("BT-27", $"Verkäuferdaten fehlen (Werk {printed.Plant})");
-        if (!c.Fields.ContainsKey("BT-41")) Set("BT-41", printed.Contact.Name);
-        if (!c.Fields.ContainsKey("BT-42")) Set("BT-42", printed.Contact.Phone);
-        if (!c.Fields.ContainsKey("BT-43")) Set("BT-43", printed.Contact.Email);
+        if (!c.Fields.ContainsKey("BT-41")) Set("BT-41", draft.Contact?.Name ?? printed.Contact.Name);
+        if (!c.Fields.ContainsKey("BT-42")) Set("BT-42", draft.Contact?.Phone ?? printed.Contact.Phone);
+        if (!c.Fields.ContainsKey("BT-43")) Set("BT-43", draft.Contact?.Email ?? printed.Contact.Email);
 
         Set("BT-22", Note(draft, deductions));
         if (draft.VatCategory.Trim().Length > 0 && included.Any(p => p.VatRate == 0m))

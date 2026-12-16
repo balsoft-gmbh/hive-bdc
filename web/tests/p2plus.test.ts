@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView } from '../src/lib/p2pluslogic';
+import { btLook, btPanel, btValue, type BtTerm } from '../src/lib/p2pluslogic';
 import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
 const draft = (): ReworkDraft => ({
@@ -126,4 +127,23 @@ test('a company color is #RRGGBB and its text is dark on light colors and white 
   assert.equal(inkOn('#FFFFFF'), '#1b1b1b');
   assert.equal(inkOn('#0B3D91'), '#ffffff');
   assert.equal(inkOn('#000000'), '#ffffff');
+});
+
+const term = (change: Partial<BtTerm>): BtTerm => ({ term: 'BT-9', level: 'always', rule: 'BR-CO-25', value: '', filled: false, source: 'invoice', atIssue: false, ...change });
+
+test('a BT tag says mandatory, missing or given at issue, and nothing without an answer', () => {
+  assert.equal(btLook(term({})).meaning, 'missing');
+  assert.equal(btLook(term({ filled: true })).meaning, 'always');
+  assert.equal(btLook(term({ level: 'xrechnung' })).meaning, 'xrechnungMissing');
+  assert.equal(btLook(term({ level: 'optional' })).className, 'bt-tag bt-optional');
+  assert.equal(btLook(term({ atIssue: true })).meaning, 'atIssue');
+  assert.equal(btLook(undefined).meaning, null);
+});
+
+test('the BT panel lists what has no input, in the format of the user', () => {
+  const terms = Object.fromEntries([term({ term: 'BT-3', value: '380' }), term({ term: 'BT-113' }), term({ term: 'BT-27', value: 'Muster' }), term({ term: 'BT-44' })].map((t) => [t.term, t]));
+  assert.deepEqual(btPanel(terms, false).map((t) => t.term), ['BT-3', 'BT-27']);
+  assert.deepEqual(btPanel(terms, true).map((t) => t.term), ['BT-27']);
+  assert.equal(btValue(term({ term: 'BT-112', value: '1302736.74' })), '1.302.736,74');
+  assert.equal(btValue(term({ term: 'BT-2', value: '2026-03-10' })), '10.03.2026');
 });

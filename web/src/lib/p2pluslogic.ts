@@ -607,3 +607,47 @@ export type EditorMe = {
   manageCompanies: boolean;
   p2plus: boolean;
 };
+
+/** One EN 16931 term of the draft on screen (P2Plus/InvoiceTerms.cs). */
+export type BtTerm = {
+  term: string;
+  level: "always" | "xrechnung" | "optional";
+  rule: string;
+  value: string;
+  filled: boolean;
+  source: "invoice" | "companies" | "calculated" | "fixed";
+  atIssue: boolean;
+};
+
+/** How a term's tag looks and what its tooltip says; plain without an answer of the service. */
+export function btLook(state?: BtTerm) {
+  if (!state) return { className: "bt-tag bt-optional", mark: "", meaning: null };
+  const missing = state.level !== "optional" && !state.filled && !state.atIssue;
+  return {
+    className: `bt-tag bt-${state.level}${missing ? " bt-missing" : ""}`,
+    mark: state.level === "always" ? " *" : state.level === "xrechnung" ? " XR" : "",
+    meaning: state.atIssue
+      ? ("atIssue" as const)
+      : missing
+        ? state.level === "xrechnung"
+          ? ("xrechnungMissing" as const)
+          : ("missing" as const)
+        : state.level,
+  };
+}
+
+const BT_DATES = ["BT-2", "BT-72"];
+const BT_AMOUNTS = ["BT-109", "BT-110", "BT-112", "BT-113", "BT-115"];
+
+/** A term's value in the user's format. */
+export function btValue(one: BtTerm) {
+  if (!one.value) return "";
+  return BT_DATES.includes(one.term) ? germanDay(one.value) : BT_AMOUNTS.includes(one.term) ? money(Number(one.value)) : one.value;
+}
+
+/** The terms no field of the page holds, in the order of an invoice; a paid amount only when there is one. */
+export function btPanel(terms: Record<string, BtTerm>, kindIsInput: boolean) {
+  const order = ["BT-1", ...(kindIsInput ? [] : ["BT-3"]), "BT-5", "BT-72", ...BT_AMOUNTS];
+  const seller = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-32", "BT-30", "BT-33", "BT-84", "BT-86"];
+  return [...order, ...seller].map((term) => terms[term]).filter((one) => one && (one.term !== "BT-113" || one.filled));
+}

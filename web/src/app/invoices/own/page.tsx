@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Download, FilePlus2, Plus, Search, Stamp, Trash2 } from "lucide-react";
+import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
 import { BackLink, DateField, Lines, NumberField } from "@/components/p2plus-fields";
@@ -153,6 +154,7 @@ function OwnEditor() {
     if (id) void load();
   }, [id, load]);
 
+  const bt = useBtFields(`/invoices/own/terms?id=${encodeURIComponent(id)}`, invoice);
   const dirty = ownChanged(invoice, baseline);
   useEffect(() => {
     if (!dirty) return;
@@ -486,335 +488,403 @@ function OwnEditor() {
         <iframe className="pdf-frame" title={t("own.tabVersion", { issue: tab.slice(2) })} src={file(Number(tab.slice(2)), "pdf")} />
       )}
 
+      {tab === "edit" && <BtBar bt={bt} />}
       {tab === "edit" && (
-        <fieldset className="own-form" disabled={locked}>
-          <section className="panel editor-panel">
-            <h2>{t("own.buyer")}</h2>
-            {!locked && answer.p2plus && <BuyerSearch disabled={locked} company={invoice.company} onPick={(h) => update(pickBuyer(invoice, h))} />}
-            <div className="editor-grid">
-              <label className="field">
-                <span>
-                  {t("own.buyerName")} <span className="muted">BT-44</span>
-                </span>
-                <input value={invoice.buyer.name} onChange={(e) => buyerField("name", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>
-                  {t("own.street")} <span className="muted">BT-50</span>
-                </span>
-                <input value={invoice.buyer.street} onChange={(e) => buyerField("street", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>
-                  {t("own.postcode")} <span className="muted">BT-53</span>
-                </span>
-                <input value={invoice.buyer.postcode} onChange={(e) => buyerField("postcode", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>
-                  {t("own.city")} <span className="muted">BT-52</span>
-                </span>
-                <input value={invoice.buyer.city} onChange={(e) => buyerField("city", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>
-                  {t("own.country")} <span className="muted">BT-55</span>
-                </span>
-                <input
-                  value={invoice.buyer.country}
-                  maxLength={2}
-                  placeholder="DE"
-                  onChange={(e) => buyerField("country", e.target.value.toUpperCase())}
-                />
-              </label>
-              <label className="field">
-                <span>{t("own.customerNo")}</span>
-                <input value={invoice.customerNo} onChange={(e) => update({ ...invoice, customerNo: e.target.value })} />
-              </label>
-              <label className="field">
-                <span>{t("own.project")}</span>
-                <input value={invoice.projectNo} onChange={(e) => update({ ...invoice, projectNo: e.target.value })} />
-              </label>
-              <label className="field">
-                <span>{t("own.buyerReference")}</span>
-                <input value={d.buyerReference} onChange={(e) => draftField("buyerReference", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>{t("own.buyerAddress")}</span>
-                <input value={d.buyerEInvoiceAddress} onChange={(e) => draftField("buyerEInvoiceAddress", e.target.value)} />
-              </label>
-            </div>
-            <div className="editor-grid">
-              <label className="field">
-                <span>
-                  {t("own.buyerVatId")} <span className="muted">BT-48</span>
-                </span>
-                <input value={d.buyerVatId ?? ""} onChange={(e) => draftField("buyerVatId", e.target.value)} />
-              </label>
-              {(zeroVat || d.vatCategory) && (
+        <BtProvider bt={bt}>
+          <fieldset className="own-form" disabled={locked}>
+            <section className="panel editor-panel">
+              <h2>{t("own.buyer")}</h2>
+              {!locked && answer.p2plus && <BuyerSearch disabled={locked} company={invoice.company} onPick={(h) => update(pickBuyer(invoice, h))} />}
+              <div className="editor-grid">
                 <label className="field">
                   <span>
-                    {t("own.vatCategory")} <span className="muted">BT-151</span>
+                    {t("own.buyerName")} <Bt term="BT-44" />
                   </span>
-                  <select value={d.vatCategory ?? ""} onChange={(e) => draftField("vatCategory", e.target.value)}>
-                    <option value="">{t("own.vatCategoryNone")}</option>
-                    {ZERO_VAT.map((c) => (
-                      <option key={c} value={c}>
-                        {t(`own.vatCategory${c}`)}
+                  <input value={invoice.buyer.name} onChange={(e) => buyerField("name", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.street")} <Bt term="BT-50" />
+                  </span>
+                  <input value={invoice.buyer.street} onChange={(e) => buyerField("street", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.postcode")} <Bt term="BT-53" />
+                  </span>
+                  <input value={invoice.buyer.postcode} onChange={(e) => buyerField("postcode", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.city")} <Bt term="BT-52" />
+                  </span>
+                  <input value={invoice.buyer.city} onChange={(e) => buyerField("city", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.country")} <Bt term="BT-55" />
+                  </span>
+                  <input
+                    value={invoice.buyer.country}
+                    maxLength={2}
+                    placeholder="DE"
+                    onChange={(e) => buyerField("country", e.target.value.toUpperCase())}
+                  />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.customerNo")} <Bt />
+                  </span>
+                  <input value={invoice.customerNo} onChange={(e) => update({ ...invoice, customerNo: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.project")} <Bt term="BT-11" />
+                  </span>
+                  <input value={invoice.projectNo} onChange={(e) => update({ ...invoice, projectNo: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.buyerReference")} <Bt term="BT-10" />
+                  </span>
+                  <input value={d.buyerReference} onChange={(e) => draftField("buyerReference", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.buyerAddress")} <Bt term="BT-49" />
+                  </span>
+                  <input value={d.buyerEInvoiceAddress} onChange={(e) => draftField("buyerEInvoiceAddress", e.target.value)} />
+                </label>
+              </div>
+              <div className="editor-grid">
+                <label className="field">
+                  <span>
+                    {t("own.buyerVatId")} <Bt term="BT-48" />
+                  </span>
+                  <input value={d.buyerVatId ?? ""} onChange={(e) => draftField("buyerVatId", e.target.value)} />
+                </label>
+                {(zeroVat || d.vatCategory) && (
+                  <label className="field">
+                    <span>
+                      {t("own.vatCategory")} <Bt term="BT-151" />
+                    </span>
+                    <select value={d.vatCategory ?? ""} onChange={(e) => draftField("vatCategory", e.target.value)}>
+                      <option value="">{t("own.vatCategoryNone")}</option>
+                      {ZERO_VAT.map((c) => (
+                        <option key={c} value={c}>
+                          {t(`own.vatCategory${c}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {invoice.import &&
+                  (["vatNote", "buyerVatNote", "sellerVatNote"] as const).map((key) => (
+                    <label className="field" key={key}>
+                      <span>
+                        {t(`own.${key}`)} <Bt term={key === "vatNote" ? "BT-120" : undefined} />
+                      </span>
+                      <input value={d[key] ?? ""} onChange={(e) => draftField(key, e.target.value)} />
+                    </label>
+                  ))}
+              </div>
+              <div className="editor-grid two">
+                <label className="field">
+                  <span>
+                    {t("own.recipient")} <Bt term="BT-44" />
+                  </span>
+                  <Lines label={t("own.recipient")} value={d.recipient} onChange={(v) => draftField("recipient", v)} rows={6} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.subject")} <Bt term="BT-22" />
+                  </span>
+                  <Lines label={t("own.subject")} value={d.subject} onChange={(v) => draftField("subject", v)} rows={6} />
+                </label>
+              </div>
+            </section>
+
+            <section className="panel editor-panel">
+              <h2>{t("own.header")}</h2>
+              <div className="editor-grid">
+                <label className="field">
+                  <span>
+                    {t("own.kind")} <Bt term="BT-3" />
+                  </span>
+                  <select
+                    value={invoice.kind}
+                    disabled={issued}
+                    onChange={(e) => {
+                      const kind = e.target.value as OwnInvoice["kind"];
+                      const title = d.title === ownTitle(invoice.kind) ? ownTitle(kind) : d.title;
+                      update({ ...invoice, kind, draft: { ...d, title } });
+                    }}
+                  >
+                    {OWN_KINDS.map((k) => (
+                      <option key={k.kind} value={k.kind}>
+                        {t(kindKey(k.kind))}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-              {invoice.import &&
-                (["vatNote", "buyerVatNote", "sellerVatNote"] as const).map((key) => (
-                  <label className="field" key={key}>
-                    <span>{t(`own.${key}`)}</span>
-                    <input value={d[key] ?? ""} onChange={(e) => draftField(key, e.target.value)} />
-                  </label>
-                ))}
-            </div>
-            <div className="editor-grid two">
-              <label className="field">
-                <span>{t("own.recipient")}</span>
-                <Lines label={t("own.recipient")} value={d.recipient} onChange={(v) => draftField("recipient", v)} rows={6} />
-              </label>
-              <label className="field">
-                <span>{t("own.subject")}</span>
-                <Lines label={t("own.subject")} value={d.subject} onChange={(v) => draftField("subject", v)} rows={6} />
-              </label>
-            </div>
-          </section>
-
-          <section className="panel editor-panel">
-            <h2>{t("own.header")}</h2>
-            <div className="editor-grid">
-              <label className="field">
-                <span>{t("own.kind")}</span>
-                <select
-                  value={invoice.kind}
-                  disabled={issued}
-                  onChange={(e) => {
-                    const kind = e.target.value as OwnInvoice["kind"];
-                    const title = d.title === ownTitle(invoice.kind) ? ownTitle(kind) : d.title;
-                    update({ ...invoice, kind, draft: { ...d, title } });
-                  }}
-                >
-                  {OWN_KINDS.map((k) => (
-                    <option key={k.kind} value={k.kind}>
-                      {t(kindKey(k.kind))}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>{t("own.title")}</span>
-                <input value={d.title} onChange={(e) => draftField("title", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>{t("own.date")}</span>
-                <DateField label={t("own.date")} value={d.date} onCommit={(v) => draftField("date", v)} />
-              </label>
-              <label className="field">
-                <span>{t("own.initials")}</span>
-                <input value={d.initials ?? ""} maxLength={12} onChange={(e) => draftField("initials", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>{t("own.due")}</span>
-                <DateField label={t("own.due")} value={d.dueDate} onCommit={(v) => draftField("dueDate", v)} />
-              </label>
-              {invoice.import && (
-                <>
-                  <label className="field">
-                    <span>{t("own.paymentTerms")}</span>
-                    <input value={d.paymentTerms ?? ""} onChange={(e) => draftField("paymentTerms", e.target.value)} />
-                  </label>
-                  {(["periodFrom", "periodTo"] as const).map((key) => (
-                    <label className="field" key={key}>
-                      <span>{t(`own.${key}`)}</span>
-                      <DateField label={t(`own.${key}`)} value={d[key] ?? null} onCommit={(v) => draftField(key, v)} />
-                    </label>
-                  ))}
-                </>
-              )}
-              <label className="field">
-                <span>{t("own.acceptance")}</span>
-                <DateField label={t("own.acceptance")} value={d.acceptanceDate} onCommit={(v) => draftField("acceptanceDate", v)} />
-              </label>
-              <label className="field">
-                <span>{t("own.yourOrder")}</span>
-                <input value={d.yourOrder} onChange={(e) => draftField("yourOrder", e.target.value)} />
-              </label>
-              <label className="field">
-                <span>{t("own.yourReference")}</span>
-                <input value={d.yourReference} onChange={(e) => draftField("yourReference", e.target.value)} />
-              </label>
-              {invoice.kind === "correction" && (
-                <>
-                  <label className="field">
-                    <span>
-                      {t("own.corrects")} <span className="muted">BT-25</span>
-                    </span>
-                    <input value={invoice.correctedNumber} onChange={(e) => update({ ...invoice, correctedNumber: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    <span>
-                      {t("own.correctsOf")} <span className="muted">BT-26</span>
-                    </span>
-                    <DateField label={t("own.correctsOf")} value={invoice.correctedDate} onCommit={(v) => update({ ...invoice, correctedDate: v })} />
-                  </label>
-                </>
-              )}
-            </div>
-            <div className="editor-grid contacts">
-              {(["onSite", "contact"] as const).map((which) => {
-                const c = contact(which);
-                const label = which === "onSite" ? t("own.onSite") : t("own.contact");
-                return (
-                  <Fragment key={which}>
+                <label className="field">
+                  <span>
+                    {t("own.title")} <Bt />
+                  </span>
+                  <input value={d.title} onChange={(e) => draftField("title", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.date")} <Bt term="BT-2" />
+                  </span>
+                  <DateField label={t("own.date")} value={d.date} onCommit={(v) => draftField("date", v)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.initials")} <Bt />
+                  </span>
+                  <input value={d.initials ?? ""} maxLength={12} onChange={(e) => draftField("initials", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.due")} <Bt term="BT-9" />
+                  </span>
+                  <DateField label={t("own.due")} value={d.dueDate} onCommit={(v) => draftField("dueDate", v)} />
+                </label>
+                {invoice.import && (
+                  <>
                     <label className="field">
-                      <span>{label}</span>
-                      <input value={c.name} onChange={(e) => setContactField(which, { name: e.target.value })} />
+                      <span>
+                        {t("own.paymentTerms")} <Bt term="BT-20" />
+                      </span>
+                      <input value={d.paymentTerms ?? ""} onChange={(e) => draftField("paymentTerms", e.target.value)} />
+                    </label>
+                    {(["periodFrom", "periodTo"] as const).map((key) => (
+                      <label className="field" key={key}>
+                        <span>
+                          {t(`own.${key}`)} <Bt term={key === "periodFrom" ? "BT-134" : "BT-135"} />
+                        </span>
+                        <DateField label={t(`own.${key}`)} value={d[key] ?? null} onCommit={(v) => draftField(key, v)} />
+                      </label>
+                    ))}
+                  </>
+                )}
+                <label className="field">
+                  <span>
+                    {t("own.acceptance")} <Bt />
+                  </span>
+                  <DateField label={t("own.acceptance")} value={d.acceptanceDate} onCommit={(v) => draftField("acceptanceDate", v)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.yourOrder")} <Bt term="BT-13" />
+                  </span>
+                  <input value={d.yourOrder} onChange={(e) => draftField("yourOrder", e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>
+                    {t("own.yourReference")} <Bt />
+                  </span>
+                  <input value={d.yourReference} onChange={(e) => draftField("yourReference", e.target.value)} />
+                </label>
+                {invoice.kind === "correction" && (
+                  <>
+                    <label className="field">
+                      <span>
+                        {t("own.corrects")} <Bt term="BT-25" />
+                      </span>
+                      <input value={invoice.correctedNumber} onChange={(e) => update({ ...invoice, correctedNumber: e.target.value })} />
                     </label>
                     <label className="field">
-                      <span>{t("own.phone", { label })}</span>
-                      <input value={c.phone} onChange={(e) => setContactField(which, { phone: e.target.value })} />
+                      <span>
+                        {t("own.correctsOf")} <Bt term="BT-26" />
+                      </span>
+                      <DateField
+                        label={t("own.correctsOf")}
+                        value={invoice.correctedDate}
+                        onCommit={(v) => update({ ...invoice, correctedDate: v })}
+                      />
                     </label>
-                    <label className="field">
-                      <span>{t("own.email", { label })}</span>
-                      <input value={c.email} onChange={(e) => setContactField(which, { email: e.target.value })} />
-                    </label>
-                  </Fragment>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="panel editor-panel">
-            <h2>{t("own.positions")}</h2>
-            <div className="table-scroll">
-              <table className="editor-table">
-                <thead>
-                  <tr>
-                    <th>{t("own.colPos")}</th>
-                    <th>{t("own.colText")}</th>
-                    <th className="num">{t("own.colQuantity")}</th>
-                    <th>{t("own.colUnit")}</th>
-                    <th className="num">{t("own.colPrice")}</th>
-                    <th className="num">{t("own.colTotal")}</th>
-                    <th className="num">{t("own.colVat")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.positions.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="muted">
-                        {t("own.noPosition")}
-                      </td>
-                    </tr>
-                  )}
-                  {d.positions.map((pos, i) => (
-                    <Fragment key={`${pos.position}-${i}`}>
-                      <tr>
-                        <td className="static">
-                          {pos.position}
-                          {!locked && (
-                            <button
-                              className="icon-button"
-                              aria-label={t("own.removePosition", { pos: pos.position })}
-                              onClick={() => update({ ...invoice, draft: removePosition(d, i) })}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </td>
-                        <td className="text-cell">
-                          <textarea
-                            aria-label={t("own.textOf", { pos: pos.position })}
-                            rows={Math.min(6, Math.max(1, Math.ceil(pos.text.length / 70)))}
-                            value={pos.text}
-                            onChange={(e) => update({ ...invoice, draft: editPosition(d, i, { text: e.target.value }) })}
-                          />
-                        </td>
-                        <td>
-                          <NumberField
-                            label={t("own.quantityOf", { pos: pos.position })}
-                            value={pos.quantity}
-                            onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { quantity: v }) })}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="cell-input unit"
-                            aria-label={t("own.unitOf", { pos: pos.position })}
-                            value={pos.unit}
-                            onChange={(e) => update({ ...invoice, draft: editPosition(d, i, { unit: e.target.value }) })}
-                          />
-                        </td>
-                        <td>
-                          <NumberField
-                            money
-                            label={t("own.priceOf", { pos: pos.position })}
-                            value={pos.unitPrice}
-                            onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { unitPrice: v }) })}
-                          />
-                        </td>
-                        <td className="num nowrap static">{money(pos.total)}</td>
-                        <td>
-                          <NumberField
-                            label={t("own.vatOf", { pos: pos.position })}
-                            value={pos.vatRate}
-                            onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { vatRate: v }) })}
-                          />
-                        </td>
-                      </tr>
-                      <tr className="description-row">
-                        <td />
-                        <td colSpan={6}>
-                          <textarea
-                            aria-label={t("own.longTextOf", { pos: pos.position })}
-                            placeholder={t("own.longTextPlaceholder")}
-                            rows={Math.min(14, Math.max(2, pos.description.split("\n").length + 1))}
-                            value={pos.description}
-                            onChange={(e) => update({ ...invoice, draft: describePosition(d, i, e.target.value) })}
-                          />
-                        </td>
-                      </tr>
+                  </>
+                )}
+              </div>
+              <div className="editor-grid contacts">
+                {(["onSite", "contact"] as const).map((which) => {
+                  const c = contact(which);
+                  const label = which === "onSite" ? t("own.onSite") : t("own.contact");
+                  return (
+                    <Fragment key={which}>
+                      <label className="field">
+                        <span>
+                          {label} <Bt term={which === "contact" ? "BT-41" : undefined} />
+                        </span>
+                        <input value={c.name} onChange={(e) => setContactField(which, { name: e.target.value })} />
+                      </label>
+                      <label className="field">
+                        <span>
+                          {t("own.phone", { label })} <Bt term={which === "contact" ? "BT-42" : undefined} />
+                        </span>
+                        <input value={c.phone} onChange={(e) => setContactField(which, { phone: e.target.value })} />
+                      </label>
+                      <label className="field">
+                        <span>
+                          {t("own.email", { label })} <Bt term={which === "contact" ? "BT-43" : undefined} />
+                        </span>
+                        <input value={c.email} onChange={(e) => setContactField(which, { email: e.target.value })} />
+                      </label>
                     </Fragment>
-                  ))}
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="panel editor-panel">
+              <h2>{t("own.positions")}</h2>
+              <div className="table-scroll">
+                <table className="editor-table">
+                  <thead>
+                    <tr>
+                      <th>
+                        {t("own.colPos")} <Bt term="BT-126" />
+                      </th>
+                      <th>
+                        {t("own.colText")} <Bt term={["BT-153", "BT-154"]} />
+                      </th>
+                      <th className="num">
+                        {t("own.colQuantity")} <Bt term="BT-129" />
+                      </th>
+                      <th>
+                        {t("own.colUnit")} <Bt term="BT-130" />
+                      </th>
+                      <th className="num">
+                        {t("own.colPrice")} <Bt term="BT-146" />
+                      </th>
+                      <th className="num">
+                        {t("own.colTotal")} <Bt term="BT-131" />
+                      </th>
+                      <th className="num">
+                        {t("own.colVat")} <Bt term={["BT-152", "BT-151"]} />
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.positions.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="muted">
+                          {t("own.noPosition")}
+                        </td>
+                      </tr>
+                    )}
+                    {d.positions.map((pos, i) => (
+                      <Fragment key={`${pos.position}-${i}`}>
+                        <tr>
+                          <td className="static">
+                            {pos.position}
+                            {!locked && (
+                              <button
+                                className="icon-button"
+                                aria-label={t("own.removePosition", { pos: pos.position })}
+                                onClick={() => update({ ...invoice, draft: removePosition(d, i) })}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                          <td className="text-cell">
+                            <textarea
+                              aria-label={t("own.textOf", { pos: pos.position })}
+                              rows={Math.min(6, Math.max(1, Math.ceil(pos.text.length / 70)))}
+                              value={pos.text}
+                              onChange={(e) => update({ ...invoice, draft: editPosition(d, i, { text: e.target.value }) })}
+                            />
+                          </td>
+                          <td>
+                            <NumberField
+                              label={t("own.quantityOf", { pos: pos.position })}
+                              value={pos.quantity}
+                              onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { quantity: v }) })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              className="cell-input unit"
+                              aria-label={t("own.unitOf", { pos: pos.position })}
+                              value={pos.unit}
+                              onChange={(e) => update({ ...invoice, draft: editPosition(d, i, { unit: e.target.value }) })}
+                            />
+                          </td>
+                          <td>
+                            <NumberField
+                              money
+                              label={t("own.priceOf", { pos: pos.position })}
+                              value={pos.unitPrice}
+                              onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { unitPrice: v }) })}
+                            />
+                          </td>
+                          <td className="num nowrap static">{money(pos.total)}</td>
+                          <td>
+                            <NumberField
+                              label={t("own.vatOf", { pos: pos.position })}
+                              value={pos.vatRate}
+                              onCommit={(v) => update({ ...invoice, draft: editPosition(d, i, { vatRate: v }) })}
+                            />
+                          </td>
+                        </tr>
+                        <tr className="description-row">
+                          <td />
+                          <td colSpan={6}>
+                            <textarea
+                              aria-label={t("own.longTextOf", { pos: pos.position })}
+                              placeholder={t("own.longTextPlaceholder")}
+                              rows={Math.min(14, Math.max(2, pos.description.split("\n").length + 1))}
+                              value={pos.description}
+                              onChange={(e) => update({ ...invoice, draft: describePosition(d, i, e.target.value) })}
+                            />
+                          </td>
+                        </tr>
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!locked && (
+                <div className="position-actions">
+                  <button className="button secondary" onClick={() => update({ ...invoice, draft: addPosition(d) })}>
+                    <Plus size={15} /> {t("own.addPosition")}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            <section className="panel editor-panel">
+              <h2>{t("own.totals")}</h2>
+              <table className="totals-table">
+                <tbody>
+                  <tr>
+                    <td>
+                      {t("own.net")} <Bt term="BT-109" />
+                    </td>
+                    <td className="num">{money(sums.remainingNet)}</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      {t("own.vat")} <Bt term="BT-110" />
+                    </td>
+                    <td className="num">{money(sums.remainingVat)}</td>
+                  </tr>
+                  <tr className="strong">
+                    <td>
+                      {t("own.gross")} <Bt term={["BT-112", "BT-115"]} />
+                    </td>
+                    <td className="num">{money(sums.remainingGross)}</td>
+                  </tr>
                 </tbody>
               </table>
-            </div>
-            {!locked && (
-              <div className="position-actions">
-                <button className="button secondary" onClick={() => update({ ...invoice, draft: addPosition(d) })}>
-                  <Plus size={15} /> {t("own.addPosition")}
-                </button>
-              </div>
-            )}
-          </section>
-
-          <section className="panel editor-panel">
-            <h2>{t("own.totals")}</h2>
-            <table className="totals-table">
-              <tbody>
-                <tr>
-                  <td>{t("own.net")}</td>
-                  <td className="num">{money(sums.remainingNet)}</td>
-                </tr>
-                <tr>
-                  <td>{t("own.vat")}</td>
-                  <td className="num">{money(sums.remainingVat)}</td>
-                </tr>
-                <tr className="strong">
-                  <td>{t("own.gross")}</td>
-                  <td className="num">{money(sums.remainingGross)}</td>
-                </tr>
-              </tbody>
-            </table>
-            {zeroVat && !d.vatCategory && <p className="muted small">{t("own.zeroVat")}</p>}
-          </section>
-        </fieldset>
+              {zeroVat && !d.vatCategory && <p className="muted small">{t("own.zeroVat")}</p>}
+            </section>
+          </fieldset>
+          <BtPanel kindIsInput />
+        </BtProvider>
       )}
       {issued && answer.versions.length > 0 && (
         <section className="panel editor-panel" aria-label={t("own.versions")}>

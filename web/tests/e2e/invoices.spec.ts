@@ -604,3 +604,45 @@ for (const theme of ["light", "dark"]) {
     await page.screenshot({ path: `test-results/import-${theme}.png`, fullPage: true });
   });
 }
+
+for (const theme of ["light", "dark"]) {
+  test(`the BT fields of a draft pass the accessibility check in the ${theme} theme`, async ({ page, request }) => {
+    const one = (term: string, level: string, value: string, more: object = {}) => ({
+      term,
+      level,
+      value,
+      filled: value !== "",
+      rule: level === "optional" ? "" : "BR-01",
+      source: "invoice",
+      atIssue: false,
+      ...more,
+    });
+    await mock(request, {
+      "GET /invoices/own": { ...answer, invoice: own },
+      "POST /invoices/own/terms": {
+        terms: [
+          one("BT-1", "always", "", { atIssue: true }),
+          one("BT-44", "always", "Example GmbH"),
+          one("BT-50", "always", ""),
+          one("BT-10", "xrechnung", ""),
+          one("BT-43", "xrechnung", "eva@example.test"),
+          one("BT-27", "always", "", { source: "companies" }),
+        ],
+      },
+    });
+    await page.addInitScript((shown) => {
+      localStorage.setItem("hivebdc.settings", JSON.stringify({ theme: shown }));
+      localStorage.setItem("hivebdc-theme", shown);
+      localStorage.setItem("hivebdc.showBt", "1");
+    }, theme);
+    await page.goto("/invoices/own/?id=NEW-1");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const other = page.getByRole("region", { name: "Other BT fields" });
+    await expect(other.getByRole("row", { name: /BT-1 .*given at issue/ })).toBeVisible();
+    await expect(other.locator(".bt-missing")).toHaveText(["BT-27 *"]);
+    const street = page.getByLabel(/^Street/);
+    expect(await street.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe("rgb(180, 35, 54)");
+    const axe = await new AxeBuilder({ page }).include("main").analyze();
+    expect(axe.violations.map((v) => v.id)).toEqual([]);
+  });
+}

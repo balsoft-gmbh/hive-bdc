@@ -149,6 +149,18 @@ const open = {
   },
 };
 
+const bt = (term: string, level: string, value: string, more: object = {}) => ({
+  term,
+  level,
+  value,
+  filled: value !== "",
+  rule: level === "optional" ? "" : "BR-01",
+  source: "invoice",
+  atIssue: false,
+  ...more,
+});
+const isTag = (term: string) => new RegExp(`^${term}( \\*| XR)?$`);
+
 test.beforeEach(async ({ request, page }) => {
   // These tests read amounts and dates as the invoice prints them: the German format, whatever the language.
   await page.addInitScript(() => localStorage.setItem("hivebdc.settings", JSON.stringify({ format: "de" })));
@@ -478,4 +490,63 @@ test("the editor uses only the P2Plus invoice date and shows no posting date", a
   await expect(page.getByLabel("Invoice date", { exact: true }).first()).toHaveValue(/10\.03\.2026|2026-03-10/);
   await expect(page.locator(".editor-fact").filter({ hasText: "Posting date" })).toHaveCount(0);
   await expect(page.locator(".editor-fact").filter({ hasText: "Invoice date in P2Plus" })).toHaveCount(0);
+});
+
+test("the BT fields are shown on demand, mandatory ones by level, and follow the draft", async ({ page, request }) => {
+  const violations = await watchCsp(page);
+  const terms = [
+    bt("BT-2", "always", "2026-03-10"),
+    bt("BT-9", "always", ""),
+    bt("BT-10", "xrechnung", ""),
+    bt("BT-13", "optional", ""),
+    bt("BT-27", "always", "Muster Bau GmbH", { source: "companies" }),
+    bt("BT-112", "always", "1302736.74", { source: "calculated" }),
+  ];
+  await mock(request, { "POST /p2plus/terms": { terms }, "POST /p2plus/recalculate": draft });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const button = page.getByRole("button", { name: "Show BT fields" });
+  await expect(button).toBeVisible();
+  await expect(page.locator(".bt-tag")).toHaveCount(0);
+  expect((await calls(request)).filter((c) => c.path === "/p2plus/terms")).toHaveLength(0);
+  await button.click();
+  const main = page.locator(".editor-panel");
+  await expect(main.getByText(isTag("BT-2"))).toHaveClass("bt-tag bt-always");
+  await expect(main.getByText(isTag("BT-9"))).toHaveClass("bt-tag bt-always bt-missing");
+  await expect(main.getByText(isTag("BT-10"))).toHaveClass("bt-tag bt-xrechnung bt-missing");
+  await expect(main.getByText(isTag("BT-13"))).toHaveClass("bt-tag bt-optional");
+  const other = page.getByRole("region", { name: "Other BT fields" });
+  await expect(other.getByRole("row", { name: /BT-112 .*1\.302\.736,74 Calculated/ })).toBeVisible();
+  await expect(other.getByRole("row", { name: /BT-27 .*Muster Bau GmbH Companies/ })).toBeVisible();
+  await mock(request, { "POST /p2plus/terms": { terms: terms.map((one) => (one.term === "BT-9" ? bt("BT-9", "always", "2026-04-10") : one)) } });
+  await page.getByLabel(/^Payment due/).fill("10.04.2026");
+  await page.getByLabel(/^Payment due/).press("Enter");
+  await expect(main.getByText(isTag("BT-9"))).toHaveClass("bt-tag bt-always");
+  const sent = (await calls(request)).filter((c) => c.path === "/p2plus/terms");
+  expect(sent[sent.length - 1].body.dueDate).toBe("2026-04-10");
+  await page.reload();
+  await page.getByRole("button", { name: "Hide BT fields" }).click();
+  await expect(page.locator(".bt-tag")).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
+
+test("without an answer about the BT fields the form stays usable", async ({ page, request }) => {
+  await mock(request, { "POST /p2plus/terms": { __status: 500, error: "Broken." }, "POST /p2plus/recalculate": draft });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await page.getByRole("button", { name: "Show BT fields" }).click();
+  await expect(page.getByText("The service did not say which fields are mandatory", { exact: false })).toBeVisible();
+  await expect(page.locator(".bt-missing")).toHaveCount(2);
+  await page.getByLabel(/^Title/).fill("Neu");
+  await expect(page.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+test("a correction names the corrected invoice as BT-25 and BT-26", async ({ page, request }) => {
+  const correction = { ...printed, kind: "correction", correctedInvoiceNo: "12C20001", correctedInvoiceDate: "2025-12-01" };
+  await mock(request, {
+    "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], printed: correction },
+    "POST /p2plus/terms": { terms: [bt("BT-25", "always", "12C20001"), bt("BT-26", "optional", "2025-12-01")] },
+  });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await page.getByRole("button", { name: "Show BT fields" }).click();
+  const fact = page.locator(".editor-fact", { hasText: "Corrects invoice" });
+  await expect(fact.locator(".bt-tag")).toHaveText(["BT-25 *", "BT-26"]);
 });

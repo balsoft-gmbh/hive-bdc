@@ -19,12 +19,14 @@ namespace Balsoft.Hive.BDC.P2Plus;
 ///   GET    /invoices/own?id=         one, with its issued versions;  PUT saves the draft;  DELETE drops the draft
 ///   POST   /invoices/own/recalculate totals of the invoice in the request, nothing saved
 ///   POST   /invoices/own/preview?id=&amp;keep=1   the invoice in the request as PDF, kept like /p2plus/preview
+///   POST   /invoices/own/terms?id=   the EN 16931 terms of the invoice in the request, nothing saved
 ///   POST   /invoices/own/issue?id=   saves and issues: takes the number, keeps the PDF and the e-invoices
 ///   PUT    /invoices/own/issued?id=  changes an issued invoice (role Invoices.EditIssued, with a reason): a new kept version
 ///   GET    /invoices/own/version?id=&amp;v=   a kept version;  GET /invoices/own/file?id=&amp;v=&amp;format=pdf|zugferd|xrechnung its file
 ///   GET    /p2plus/status            licence and database state ("unused" when no company has the connector)
 ///   GET    /p2plus/invoice?no=       printed invoice and the saved draft (or the proposed rework)
 ///   POST   /p2plus/recalculate?no=   totals for an edited draft, nothing saved
+///   POST   /p2plus/terms?no=         the EN 16931 terms of the draft in the request, nothing saved
 ///   PUT    /p2plus/draft?no=         save (409 when another window saved first)
 ///   DELETE /p2plus/draft?no=         drop the saved draft
 ///   GET    /p2plus/pdf?no=           the saved rework as PDF (Hive BDC's Word invoice, drawn by its renderer)
@@ -106,12 +108,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
                 case ("DELETE", "/invoices/own"): DeleteOwn(call); break;
                 case ("POST", "/invoices/own/recalculate"): RecalculateOwn(call); break;
                 case ("POST", "/invoices/own/preview"): PreviewOwn(call); break;
+                case ("POST", "/invoices/own/terms"): TermsOwn(call); break;
                 case ("POST", "/invoices/own/issue"): await IssueOwn(call, ct); break;
                 case ("PUT", "/invoices/own/issued"): ChangeIssued(call); break;
                 case ("GET", "/invoices/own/version"): OwnVersion(call); break;
                 case ("GET", "/invoices/own/file"): OwnFile(call); break;
                 case ("GET", "/p2plus/invoice"): await Invoice(call, ct); break;
                 case ("POST", "/p2plus/recalculate"): await Recalculate(call, ct); break;
+                case ("POST", "/p2plus/terms"): await Terms(call, ct); break;
                 case ("PUT", "/p2plus/draft"): await Save(call, ct); break;
                 case ("DELETE", "/p2plus/draft"): Drop(call); break;
                 case ("GET", "/p2plus/pdf"): await Pdf(call, ct); break;
@@ -246,6 +250,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         if (Body(call) is not { } draft) return;
         ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
         Respond(call, 200, draft);
+    }
+
+    private async Task Terms(ApiCall call, CancellationToken ct)
+    {
+        if (await Printed(call, ct) is not { } loaded) return;
+        if (Body(call) is not { } draft) return;
+        ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
+        Respond(call, 200, new { terms = InvoiceTerms.Of(draft, loaded.Printed, SellerOf(loaded.Printed)) });
     }
 
     private async Task Save(ApiCall call, CancellationToken ct)
@@ -668,7 +680,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         ("POST", "/invoices/own/issue") => EditorRoles.Issue,
         ("PUT", "/invoices/own/issued") => EditorRoles.EditIssued,
         ("PUT", var path) when path == "/invoices/companies" || path.StartsWith("/invoices/layout", StringComparison.Ordinal) => EditorRoles.ManageCompanies,
-        ("POST", "/p2plus/recalculate" or "/p2plus/preview" or "/invoices/own/recalculate" or "/invoices/own/preview") => EditorRoles.Read,
+        ("POST", "/p2plus/recalculate" or "/p2plus/preview" or "/invoices/own/recalculate" or "/invoices/own/preview"
+            or "/p2plus/terms" or "/invoices/own/terms") => EditorRoles.Read,
         ("GET", _) => EditorRoles.Read,
         _ => EditorRoles.Write,
     };
@@ -1046,6 +1059,23 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         => new("companyGone", $"The company {code} of this invoice no longer exists; add it again on the Companies page.", ("company", code));
 
     private static IEnumerable<object> Messages(IEnumerable<EditorMessage> problems) => problems.Select(p => new { p.Code, text = p.Text, args = p.Args });
+
+    private void TermsOwn(ApiCall call)
+    {
+        if (OwnBody(call) is not { } invoice) return;
+        if (_own.Load(invoice.Id) is not { } stored)
+        {
+            Fail(call, 404, "missing", $"There is no Hive BDC invoice {invoice.Id}.");
+            return;
+        }
+        invoice.Import = stored.Import;
+        invoice.AssignedNumber = stored.AssignedNumber;
+        invoice.Number = stored.Number;
+        invoice.Status = stored.Status;
+        var (company, _) = OwnCompany(invoice, stored.Company);
+        var seller = company is { Seller.Count: > 0 } ? new Dictionary<string, string>(company.Seller, StringComparer.OrdinalIgnoreCase) : null;
+        Respond(call, 200, new { terms = InvoiceTerms.Of(invoice.Draft, invoice.View(), seller, invoice) });
+    }
 
     private void PreviewOwn(ApiCall call)
     {

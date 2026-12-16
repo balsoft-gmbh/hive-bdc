@@ -33,7 +33,7 @@ public static class WordTemplateBuilder
 
     public static readonly (string Display, string Code)[] Formats = { ("XRechnung", "xrechnung"), ("ZUGFeRD", "zugferd"), ("ZUGFeRD-XRechnung", "zugferd-xrechnung") };
 
-    /// <summary>Seller data of the template (fictitious), used where the caller gives none.</summary>
+    /// <summary>Seller data of the blank template (fictitious); never written into an invoice.</summary>
     public static readonly IReadOnlyDictionary<string, string> SampleSeller = new Dictionary<string, string>
     {
         ["BT-27"] = "Musterbau GmbH", ["BT-35"] = "Industriestraße 1", ["BT-38"] = "12345", ["BT-37"] = "Musterstadt",
@@ -45,9 +45,10 @@ public static class WordTemplateBuilder
 
     public static void Write(Stream output, WordInvoiceContent? content = null)
     {
+        bool template = content is null;
         content ??= new WordInvoiceContent();
         string V(string tag) => content.Fields.TryGetValue(tag, out var v) ? v : "";
-        string Seller(string tag) => content.Fields.TryGetValue(tag, out var v) ? v : SampleSeller.GetValueOrDefault(tag, "");
+        string Seller(string tag) => template ? SampleSeller.GetValueOrDefault(tag, "") : V(tag);
 
         using var doc = WordprocessingDocument.Create(output, WordprocessingDocumentType.Document, true);
         var main = doc.AddMainDocumentPart();

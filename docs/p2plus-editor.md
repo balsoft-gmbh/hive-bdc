@@ -339,6 +339,8 @@ the reasons are listed above the tabs.
 - Buyer name (BT-44): the recipient lines that hold the P2Plus name (FIRMA1 and FIRMA2, so one or two), joined with
   a space; a clerk's edit of those lines wins. FIRMA2 is sometimes a department ("Rechnungsstelle"), which then
   follows the name; FIRMA3 is not part of it. The address (BT-50, BT-52, BT-53, BT-55) comes from P2Plus.
+- Contact (BT-41 to BT-43): the one on the draft, as the PDF prints it, unless the company's seller data sets one. An empty
+  contact stays empty; nothing is filled in from the template's sample data.
 - Buyer reference (Leitweg-ID, BT-10), the buyer's e-invoice address (BT-49) and the payment due date (BT-9) are not
   in P2Plus; the clerk types them. XRechnung needs the first two.
 - The seller is not in P2Plus either. It comes from the invoice's company (above); the terms:
@@ -359,6 +361,17 @@ the reasons are listed above the tabs.
 
 The e-invoice files are always made from the saved version; the buttons save first. The PDF tab shows the print of
 the draft as it is on screen, saved or not, from the same renderer.
+
+## BT fields on the draft
+
+"Show BT fields" above the form of both draft pages marks every field with its EN 16931 term; the browser remembers the
+choice. A gold tag with a star is mandatory, red is mandatory and empty, "XR" is mandatory for XRechnung only (dashed when
+empty), grey is optional, and "print only" is not in the e-invoice. The tooltip has the term's name and the rule. Terms
+without an input (seller, type code, totals) are listed below the form with their value.
+
+`P2Plus/InvoiceTerms.cs` answers this from the content the export writes, so the page shows what the XML gets. Conditional
+terms follow the draft: BT-48 at reverse charge and intra-community supply, BT-25 on a correction, BT-9 or BT-20 when an
+amount is due. An invoice made in Hive BDC also needs the buyer's full address, because it is not issued without it.
 
 ## Search
 
@@ -386,12 +399,14 @@ SQL the way the list builds it, so the database filters before the row limit.
 | `POST /invoices/import?company=&name=&profile=&replace=` | Write | the .xlsx as the body: `{ profile, created, existing, skipped, errors }`, or `{ choose }` with the imports to pick from; `replace` lists the numbers of drafts to overwrite |
 | `GET /invoices/own?id=` | Read | the invoice and its issued versions; `PUT` (Write) saves the draft, `DELETE` (Write) drops it |
 | `POST /invoices/own/recalculate`, `/invoices/own/preview?id=` | Read | totals or the PDF of the invoice in the body, nothing saved |
+| `POST /invoices/own/terms?id=` | Read | the BT fields of the invoice in the body, nothing saved |
 | `POST /invoices/own/issue?id=` | Issue | saves and issues; 400 or 422 with `messages` (code, text, args) when a check fails |
 | `PUT /invoices/own/issued?id=` | EditIssued | `{ invoice, reason }`: a new version of an issued invoice |
 | `GET /invoices/own/file?id=&v=&format=pdf\|zugferd\|xrechnung` | Read | a kept file of an issued version |
 | `GET /p2plus/status` | Read | licence and database state; `unused` when no company has the connector |
 | `GET /p2plus/invoice?no=` | Read | printed invoice and the saved draft, or the proposed rework |
 | `POST /p2plus/recalculate?no=` | Read | totals for an edited draft, nothing saved |
+| `POST /p2plus/terms?no=` | Read | the BT fields of the draft in the body, nothing saved |
 | `PUT /p2plus/draft?no=` | Write | save; 409 when another window saved first |
 | `DELETE /p2plus/draft?no=` | Write | drop the saved draft |
 | `GET /p2plus/pdf?no=` | Read | the saved rework as PDF (inline) |

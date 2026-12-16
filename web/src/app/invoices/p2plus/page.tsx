@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Download, Plus, Trash2 } from "lucide-react";
+import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
 import { Notice } from "@/components/notice";
 import { BackLink, DateField, Lines, NumberField } from "@/components/p2plus-fields";
 import { PageHeading } from "@/components/page-heading";
@@ -34,10 +35,12 @@ import {
   type ReworkDraft,
 } from "@/lib/p2pluslogic";
 
-function Fact({ label, value }: { label: string; value: string }) {
+function Fact({ label, value, bt }: { label: string; value: string; bt?: string | string[] }) {
   return (
     <div className="editor-fact">
-      <span>{label}</span>
+      <span>
+        {label} <Bt term={bt} />
+      </span>
       <strong>{value || "-"}</strong>
     </div>
   );
@@ -95,6 +98,7 @@ function Editor() {
     }
   }, [no]);
 
+  const bt = useBtFields(`/p2plus/terms?no=${encodeURIComponent(no)}`, draft);
   const dirty = changed(draft, baseline);
   useEffect(() => {
     if (!dirty) return;
@@ -258,7 +262,11 @@ function Editor() {
             {draft.title} {p.numberPrinted} <span className="badge source-tag source-p2plus">{t("source.p2plus")}</span>
           </span>
         }
-        description={t("p2.of", { no: p.invoiceNo, date: germanDay(draft.date ?? p.date), buyer: p.buyerAddress?.name || p.recipient[0] || p.customerNo })}
+        description={t("p2.of", {
+          no: p.invoiceNo,
+          date: germanDay(draft.date ?? p.date),
+          buyer: p.buyerAddress?.name || p.recipient[0] || p.customerNo,
+        })}
         actions={
           <>
             {answer.company && canWrite && (
@@ -355,57 +363,77 @@ function Editor() {
           src={`/api/p2plus/reference?no=${encodeURIComponent(no)}&which=${encodeURIComponent(tab.slice(4))}`}
         />
       )}
+      {tab === "edit" && <BtBar bt={bt} />}
       {tab === "edit" && (
-        <>
+        <BtProvider bt={bt}>
           <section className="panel editor-panel">
             <h2>{t("own.header")}</h2>
             <div className="editor-grid">
               <label className="field">
-                <span>{t("own.title")}</span>
+                <span>
+                  {t("own.title")} <Bt />
+                </span>
                 <input value={draft.title} onChange={(e) => field("title", e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("own.date")}</span>
+                <span>
+                  {t("own.date")} <Bt term="BT-2" />
+                </span>
                 <DateField label={t("own.date")} value={draft.date} onCommit={(v) => field("date", v)} />
               </label>
               <label className="field">
-                <span>{t("own.initials")}</span>
+                <span>
+                  {t("own.initials")} <Bt />
+                </span>
                 <input value={draft.initials ?? ""} maxLength={12} onChange={(e) => field("initials", e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("own.acceptance")}</span>
+                <span>
+                  {t("own.acceptance")} <Bt />
+                </span>
                 <DateField label={t("own.acceptance")} value={draft.acceptanceDate} onCommit={(v) => field("acceptanceDate", v)} />
               </label>
               <label className="field">
-                <span>{t("own.yourOrder")}</span>
+                <span>
+                  {t("own.yourOrder")} <Bt term="BT-13" />
+                </span>
                 <input value={draft.yourOrder} onChange={(e) => field("yourOrder", e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("own.yourReference")}</span>
+                <span>
+                  {t("own.yourReference")} <Bt />
+                </span>
                 <input value={draft.yourReference} onChange={(e) => field("yourReference", e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("own.due")}</span>
+                <span>
+                  {t("own.due")} <Bt term="BT-9" />
+                </span>
                 <DateField label={t("own.due")} value={draft.dueDate} onCommit={(v) => field("dueDate", v)} />
               </label>
               <label className="field">
-                <span>{t("own.buyerReference")}</span>
+                <span>
+                  {t("own.buyerReference")} <Bt term="BT-10" />
+                </span>
                 <input value={draft.buyerReference} onChange={(e) => field("buyerReference", e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("own.buyerAddress")}</span>
+                <span>
+                  {t("own.buyerAddress")} <Bt term="BT-49" />
+                </span>
                 <input value={draft.buyerEInvoiceAddress} onChange={(e) => field("buyerEInvoiceAddress", e.target.value)} />
               </label>
             </div>
             <div className="editor-facts">
               <Fact label={t("p2.order")} value={p.orderNo} />
-              <Fact label={t("own.project")} value={p.projectNo} />
+              <Fact label={t("own.project")} value={p.projectNo} bt="BT-11" />
               <Fact label={t("list.colCustomer")} value={p.customerNo} />
               <Fact label={t("p2.debtor")} value={p.debtorNo} />
               <Fact label={t("p2.serials")} value={p.serialRange} />
               {p.correctedInvoiceNo && (
                 <Fact
                   label={t("own.corrects")}
+                  bt={["BT-25", "BT-26"]}
                   value={
                     p.correctedInvoiceDate
                       ? t("p2.correctsOf", { no: p.correctedInvoiceNo, date: germanDay(p.correctedInvoiceDate) })
@@ -421,15 +449,21 @@ function Editor() {
                 return (
                   <Fragment key={which}>
                     <label className="field">
-                      <span>{label}</span>
+                      <span>
+                        {label} <Bt term={which === "contact" ? "BT-41" : undefined} />
+                      </span>
                       <input value={c.name} onChange={(e) => update(setContact(draft, p, which, { name: e.target.value }))} />
                     </label>
                     <label className="field">
-                      <span>{t("own.phone", { label })}</span>
+                      <span>
+                        {t("own.phone", { label })} <Bt term={which === "contact" ? "BT-42" : undefined} />
+                      </span>
                       <input value={c.phone} onChange={(e) => update(setContact(draft, p, which, { phone: e.target.value }))} />
                     </label>
                     <label className="field">
-                      <span>{t("own.email", { label })}</span>
+                      <span>
+                        {t("own.email", { label })} <Bt term={which === "contact" ? "BT-43" : undefined} />
+                      </span>
                       <input value={c.email} onChange={(e) => update(setContact(draft, p, which, { email: e.target.value }))} />
                     </label>
                   </Fragment>
@@ -438,11 +472,15 @@ function Editor() {
             </div>
             <div className="editor-grid two">
               <label className="field">
-                <span>{t("own.recipient")}</span>
+                <span>
+                  {t("own.recipient")} <Bt term="BT-44" />
+                </span>
                 <Lines label={t("own.recipient")} value={draft.recipient} onChange={(v) => field("recipient", v)} rows={6} />
               </label>
               <label className="field">
-                <span>{t("own.subject")}</span>
+                <span>
+                  {t("own.subject")} <Bt term="BT-22" />
+                </span>
                 <Lines label={t("own.subject")} value={draft.subject} onChange={(v) => field("subject", v)} rows={6} />
               </label>
             </div>
@@ -455,93 +493,109 @@ function Editor() {
                 <thead>
                   <tr>
                     <th>{t("p2.colOn")}</th>
-                    <th>{t("own.colPos")}</th>
-                    <th>{t("own.colText")}</th>
-                    <th className="num">{t("own.colQuantity")}</th>
-                    <th>{t("own.colUnit")}</th>
-                    <th className="num">{t("own.colPrice")}</th>
-                    <th className="num">{t("own.colTotal")}</th>
-                    <th className="num">{t("own.colVat")}</th>
+                    <th>
+                      {t("own.colPos")} <Bt term="BT-126" />
+                    </th>
+                    <th>
+                      {t("own.colText")} <Bt term={["BT-153", "BT-154"]} />
+                    </th>
+                    <th className="num">
+                      {t("own.colQuantity")} <Bt term="BT-129" />
+                    </th>
+                    <th>
+                      {t("own.colUnit")} <Bt term="BT-130" />
+                    </th>
+                    <th className="num">
+                      {t("own.colPrice")} <Bt term="BT-146" />
+                    </th>
+                    <th className="num">
+                      {t("own.colTotal")} <Bt term="BT-131" />
+                    </th>
+                    <th className="num">
+                      {t("own.colVat")} <Bt term={["BT-152", "BT-151"]} />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {draft.positions.map((pos, i) => pos.rule === "R1" ? null : (
-                    <Fragment key={`${pos.position}-${i}`}>
-                      <tr className={pos.included ? "" : "excluded"}>
-                        <td className="static">
-                          <input
-                            type="checkbox"
-                            aria-label={t("p2.onInvoice", { pos: pos.position })}
-                            checked={pos.included}
-                            onChange={() => update(togglePosition(draft, i))}
-                          />
-                        </td>
-                        <td className="static">
-                          {pos.position}
-                          {pos.source !== "p2plus" && (
-                            <button
-                              className="icon-button"
-                              aria-label={t("own.removePosition", { pos: pos.position })}
-                              title={t("p2.removeAdded")}
-                              onClick={() => update(removePosition(draft, i))}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </td>
-                        <td className="text-cell">
-                          <textarea
-                            aria-label={t("own.textOf", { pos: pos.position })}
-                            rows={Math.min(6, Math.max(1, Math.ceil(pos.text.length / 70)))}
-                            value={pos.text}
-                            onChange={(e) => update(editPosition(draft, i, { text: e.target.value }))}
-                          />
-                          {pos.source === "order" && <small className="muted">{t("p2.fromOrder")}</small>}
-                          {pos.source === "manual" && <small className="muted">{t("p2.byHand")}</small>}
-                        </td>
-                        <td>
-                          <NumberField
-                            label={t("own.quantityOf", { pos: pos.position })}
-                            value={pos.quantity}
-                            onCommit={(v) => update(editPosition(draft, i, { quantity: v }))}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            className="cell-input unit"
-                            aria-label={t("own.unitOf", { pos: pos.position })}
-                            value={pos.unit}
-                            onChange={(e) => update(editPosition(draft, i, { unit: e.target.value }))}
-                          />
-                        </td>
-                        <td>
-                          <NumberField
-                            money
-                            label={t("own.priceOf", { pos: pos.position })}
-                            value={pos.unitPrice}
-                            onCommit={(v) => update(editPosition(draft, i, { unitPrice: v }))}
-                          />
-                        </td>
-                        <td className="num nowrap static">{money(pos.total)}</td>
-                        <td className="num static">{amount(pos.vatRate)}</td>
-                      </tr>
-                      {(pos.included || pos.description) && !pos.rule && (
-                        <tr className={`description-row ${pos.included ? "" : "excluded"}`}>
-                          <td />
-                          <td />
-                          <td colSpan={6}>
-                            <textarea
-                              aria-label={t("own.longTextOf", { pos: pos.position })}
-                              placeholder={t("p2.longTextPlaceholder")}
-                              rows={Math.min(14, Math.max(2, pos.description.split("\n").length + 1))}
-                              value={pos.description}
-                              onChange={(e) => update(describePosition(draft, i, e.target.value))}
+                  {draft.positions.map((pos, i) =>
+                    pos.rule === "R1" ? null : (
+                      <Fragment key={`${pos.position}-${i}`}>
+                        <tr className={pos.included ? "" : "excluded"}>
+                          <td className="static">
+                            <input
+                              type="checkbox"
+                              aria-label={t("p2.onInvoice", { pos: pos.position })}
+                              checked={pos.included}
+                              onChange={() => update(togglePosition(draft, i))}
                             />
                           </td>
+                          <td className="static">
+                            {pos.position}
+                            {pos.source !== "p2plus" && (
+                              <button
+                                className="icon-button"
+                                aria-label={t("own.removePosition", { pos: pos.position })}
+                                title={t("p2.removeAdded")}
+                                onClick={() => update(removePosition(draft, i))}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                          <td className="text-cell">
+                            <textarea
+                              aria-label={t("own.textOf", { pos: pos.position })}
+                              rows={Math.min(6, Math.max(1, Math.ceil(pos.text.length / 70)))}
+                              value={pos.text}
+                              onChange={(e) => update(editPosition(draft, i, { text: e.target.value }))}
+                            />
+                            {pos.source === "order" && <small className="muted">{t("p2.fromOrder")}</small>}
+                            {pos.source === "manual" && <small className="muted">{t("p2.byHand")}</small>}
+                          </td>
+                          <td>
+                            <NumberField
+                              label={t("own.quantityOf", { pos: pos.position })}
+                              value={pos.quantity}
+                              onCommit={(v) => update(editPosition(draft, i, { quantity: v }))}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              className="cell-input unit"
+                              aria-label={t("own.unitOf", { pos: pos.position })}
+                              value={pos.unit}
+                              onChange={(e) => update(editPosition(draft, i, { unit: e.target.value }))}
+                            />
+                          </td>
+                          <td>
+                            <NumberField
+                              money
+                              label={t("own.priceOf", { pos: pos.position })}
+                              value={pos.unitPrice}
+                              onCommit={(v) => update(editPosition(draft, i, { unitPrice: v }))}
+                            />
+                          </td>
+                          <td className="num nowrap static">{money(pos.total)}</td>
+                          <td className="num static">{amount(pos.vatRate)}</td>
                         </tr>
-                      )}
-                    </Fragment>
-                  ))}
+                        {(pos.included || pos.description) && !pos.rule && (
+                          <tr className={`description-row ${pos.included ? "" : "excluded"}`}>
+                            <td />
+                            <td />
+                            <td colSpan={6}>
+                              <textarea
+                                aria-label={t("own.longTextOf", { pos: pos.position })}
+                                placeholder={t("p2.longTextPlaceholder")}
+                                rows={Math.min(14, Math.max(2, pos.description.split("\n").length + 1))}
+                                value={pos.description}
+                                onChange={(e) => update(describePosition(draft, i, e.target.value))}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ),
+                  )}
                 </tbody>
               </table>
             </div>
@@ -610,7 +664,9 @@ function Editor() {
             <table className="totals-table">
               <tbody>
                 <tr>
-                  <td>{t("p2.positionsNet")}</td>
+                  <td>
+                    {t("p2.positionsNet")} <Bt term="BT-109" />
+                  </td>
                   <td className="num">{money(sums.positionsNet)}</td>
                 </tr>
                 <tr>
@@ -626,7 +682,9 @@ function Editor() {
                   <td className="num">{money(sums.remainingVat)}</td>
                 </tr>
                 <tr className="strong">
-                  <td>{t("p2.remainingGross")}</td>
+                  <td>
+                    {t("p2.remainingGross")} <Bt term="BT-115" />
+                  </td>
                   <td className="num">{money(sums.remainingGross)}</td>
                 </tr>
                 <tr className="muted">
@@ -637,7 +695,8 @@ function Editor() {
             </table>
             {sums.warning ? <Notice kind="warn">{sums.warning}</Notice> : <Notice kind="ok">{t("p2.matches")}</Notice>}
           </section>
-        </>
+          <BtPanel />
+        </BtProvider>
       )}
     </>
   );
