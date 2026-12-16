@@ -20,13 +20,13 @@ public sealed class P2PlusEditorTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { /* best effort */ }
     }
 
-    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null, bool noPosting = false) => P2PlusRow.Of(
+    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null, bool noPosting = false, DateTime? value = null) => P2PlusRow.Of(
         ("RECHNUNG", no + "   "), ("AOWERK", "12"), ("AOZIELGRP", "C"), ("AOPRODGRP", ""), ("ART", art),
         ("DATUM", date ?? new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", noPosting ? null : new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
         ("RECHNUNGADR", ""), ("ADRESSE", "K100"), ("AUFTRAG", "M-2025-AB-10001"), ("IHREBESTELLUNG", "PO 7"),
         ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", null), ("FIRMA", "F1"),
         ("NETTOERLOES", 100m), ("USTPREIS", 19m), ("BRUTTO", gross), ("AOBETREFF", "Line one\r\n  Line   two\r\n\r\n"),
-        ("VERTRETER", "V1"), ("PERSONAL", "S1"), ("AOURRECHNUNG", original));
+        ("VERTRETER", "V1"), ("PERSONAL", "S1"), ("AOURRECHNUNG", original), ("VALUTADATUM", value));
 
     private static P2PlusRow Position(int pos, decimal total, string article = "ART1", string reference = "", decimal rate = 19m) => P2PlusRow.Of(
         ("POSITION", pos), ("NAME", $" Item  {pos} "), ("MENGE", 1m), ("VKME", "Stück"), ("STKERLOES", total), ("ERLOES", total),
@@ -78,6 +78,19 @@ public sealed class P2PlusEditorTests : IDisposable
     [Fact]
     public void AcceptanceAfterTheInvoiceDateIsNotPrinted()
         => Assert.Null(P2PlusInvoiceMapper.Map(Record(accepted: new DateTime(2026, 3, 11))).AcceptanceDate);
+
+    [Theory]
+    [InlineData("R", "2026-04-09", "2026-04-09", "2026-04-09")]
+    [InlineData("R", "2026-03-10", "2026-03-10", "2026-03-10")]
+    [InlineData("R", "2026-03-09", "2026-03-09", null)]    // before the invoice date: shown, not proposed
+    [InlineData("A", null, null, null)]
+    [InlineData("G", "2026-04-09", null, null)]            // a credit note asks for no payment
+    public void TheDueDateIsProposedFromTheValueDate(string art, string? stored, string? shown, string? proposed)
+    {
+        var printed = P2PlusInvoiceMapper.Map(Record(Invoice(art: art, value: stored is null ? null : DateTime.Parse(stored, System.Globalization.CultureInfo.InvariantCulture))));
+        Assert.Equal(shown, printed.ValueDate?.ToString("yyyy-MM-dd"));
+        Assert.Equal(proposed, ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>()).DueDate?.ToString("yyyy-MM-dd"));
+    }
 
     [Theory]
     [InlineData("M-2026-AR-21007", "12C21007")]
@@ -973,6 +986,17 @@ public sealed class P2PlusEditorTests : IDisposable
         Assert.True(pdf.Ok, string.Join("\n", pdf.Problems));
         Assert.StartsWith("%PDF", Encoding.ASCII.GetString(pdf.File!, 0, 4));
         Assert.Contains(pdf.Warnings, w => w.Contains("plant 12"));
+    }
+
+    [Fact]
+    public async Task ASavedDraftKeepsItsDueDateWhenP2PlusChanges()
+    {
+        EditorApi Api(DateTime? value) => new(new FakeSource(Record(Invoice(value: value))), new DraftStore(Path.Combine(_dir, "due.db")), () => true);
+        var open = await Call(Api(new DateTime(2026, 4, 9)), "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        Assert.Equal("2026-04-09", open.Body!["draft"]!["dueDate"]!.GetValue<string>());
+        Assert.Equal(200, (await Call(Api(new DateTime(2026, 4, 9)), "PUT", "/p2plus/draft", "no=M-2026-AR-21001", open.Body["draft"]!.ToJsonString())).Status);
+        var later = await Call(Api(new DateTime(2026, 5, 20)), "GET", "/p2plus/invoice", "no=M-2026-AR-21001");
+        Assert.Equal(("2026-04-09", "2026-05-20"), (later.Body!["draft"]!["dueDate"]!.GetValue<string>(), later.Body["printed"]!["valueDate"]!.GetValue<string>()));
     }
 
     private EditorApi FileApi()

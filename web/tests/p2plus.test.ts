@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, openWarnings, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView, type OwnInvoice } from '../src/lib/p2pluslogic';
 import { btLook, btPanel, btValue, type BtTerm } from '../src/lib/p2pluslogic';
-import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
+import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleBold, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
 const draft = (): ReworkDraft => ({
   shape: 1, invoiceNo: 'M-2026-AR-21001', version: 0, title: 'Schlussrechnung', date: '2026-03-10', postingDate: null,
@@ -11,7 +11,7 @@ const draft = (): ReworkDraft => ({
   initials: '', onSite: null, contact: null, customerContact: null,
   positions: [{ position: 1, text: 'Item', quantity: 1, unit: 'Stück', unitPrice: 100, total: 100, vatRate: 19, vat: 19, articleNo: 'A', description: '', source: 'p2plus', included: true, rule: null, edited: false }],
   deductions: [{ invoiceNo: 'M-2025-AR-20001', numberPrinted: '12C20001', kind: 'prepayment', date: null, net: 50, vat: 9.5, gross: 59.5, included: true, payments: [{ date: '2025-12-01', amount: 30 }, { date: null, amount: 29.5 }], unresolved: false }],
-  totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
+  totals: { positionsNet: 100, positionsVat: 19, deductionsNet: 50, deductionsVat: 9.5, deductionsGross: 59.5, remainingNet: 50, remainingVat: 9.5, remainingGross: 59.5, bookedGross: 59.5, difference: 0, warning: null },
 });
 
 test('one typed date of the service period settles the import warning about the month', () => {
@@ -48,6 +48,17 @@ test('dates go both ways and impossible days are refused', () => {
   assert.equal(parseGermanDay('2026-08-28'), '2026-08-28');
   assert.equal(parseGermanDay('28/08/2026'), '2026-08-28');
   assert.equal(parseGermanDay('2026-02-31'), null);
+});
+
+test('bold marks go around the selected words and away again', () => {
+  const text = 'Davon war 5,00 EUR brutto fällig';
+  const marked = toggleBold(text, 9, 26);
+  assert.deepEqual(marked, { text: 'Davon war **5,00 EUR brutto** fällig', start: 12, end: 27 });
+  assert.deepEqual(toggleBold(marked.text, marked.start, marked.end), { text, start: 10, end: 25 });
+  assert.deepEqual(toggleBold(marked.text, 10, 29), { text, start: 10, end: 25 });
+  assert.equal(toggleBold(marked.text, 0, marked.text.length).text, `**${text}**`);
+  assert.equal(toggleBold(text, 5, 6).text, text);
+  assert.equal(toggleBold(text, 4, 4).text, text);
 });
 
 test('an edited position is marked so the service recalculates it', () => {
@@ -157,4 +168,14 @@ test('the BT panel lists what has no input, in the format of the user', () => {
   assert.deepEqual(btPanel(terms, true).map((t) => t.term), ['BT-27']);
   assert.equal(btValue(term({ term: 'BT-112', value: '1302736.74' })), '1.302.736,74');
   assert.equal(btValue(term({ term: 'BT-2', value: '2026-03-10' })), '10.03.2026');
+});
+
+test('the attachment limit and file types of the page are the ones of the service', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { ATTACHMENT_LIMIT, ATTACHMENT_TYPES } = await import('../src/lib/p2pluslogic');
+  const source = readFileSync(new URL('../../EInvoice/InvoiceMapper.Terms.cs', import.meta.url), 'utf8');
+  const [, ...factors] = /MaxAttachmentBytes = (\d+) \* (\d+) \* (\d+);/.exec(source)!;
+  assert.equal(factors.map(Number).reduce((a, b) => a * b), ATTACHMENT_LIMIT);
+  const types = [.../MimeByExtension = [^{]*\{([^}]*)\}/.exec(source)![1].matchAll(/\["(\.\w+)"\]/g)].map((m) => m[1]);
+  assert.deepEqual(types.sort(), ATTACHMENT_TYPES.split(',').sort());
 });

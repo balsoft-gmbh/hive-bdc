@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Copy, Download, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, Download, Plus, Trash2 } from "lucide-react";
 import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
+import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
-import { BackLink, DateField, Lines, NumberField } from "@/components/p2plus-fields";
+import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from "@/components/p2plus-fields";
 import { PageHeading } from "@/components/page-heading";
 import { useEditorMe } from "@/components/p2plus-company";
 import { useT } from "@/components/i18n";
@@ -437,12 +438,22 @@ function Editor() {
                 </span>
                 <DateField label={t("own.periodEnd")} value={draft.periodEnd ?? null} onCommit={(v) => field("periodEnd", v)} />
               </label>
-              <label className="field">
-                <span>
-                  {t("own.due")} <Bt term="BT-9" />
-                </span>
-                <DateField label={t("own.due")} value={draft.dueDate} onCommit={(v) => field("dueDate", v)} />
-              </label>
+              <div>
+                <label className="field">
+                  <span>
+                    {t("own.due")} <Bt term="BT-9" />
+                  </span>
+                  <DateField label={t("own.due")} value={draft.dueDate} onCommit={(v) => field("dueDate", v)} />
+                </label>
+                {p.valueDate && p.valueDate !== draft.dueDate && (
+                  <div className="field-hint">
+                    {t("p2.valueDate", { date: germanDay(p.valueDate) })}{" "}
+                    <button type="button" className="link-button" onClick={() => field("dueDate", p.valueDate ?? null)}>
+                      {t("p2.takeValueDate")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <label className="field">
                 <span>
                   {t("own.buyerReference")} <Bt term="BT-10" />
@@ -455,6 +466,7 @@ function Editor() {
                 </span>
                 <input value={draft.buyerEInvoiceAddress} onChange={(e) => field("buyerEInvoiceAddress", e.target.value)} />
               </label>
+              <EInvoiceFormat value={draft.eInvoiceFormat} onChange={(v) => field("eInvoiceFormat", v)} />
             </div>
             <div className="editor-facts">
               <Fact label={t("p2.order")} value={p.orderNo} />
@@ -659,36 +671,52 @@ function Editor() {
           {draft.deductions.length > 0 && (
             <section className="panel editor-panel">
               <h2>{t("p2.deducted")}</h2>
-              <div className="deduction-list">
-                {draft.deductions.map((d, i) => (
-                  <div key={d.invoiceNo} className={`deduction${d.included ? "" : " excluded"}`}>
-                    <div className="deduction-head">
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={d.included}
-                          onChange={() => update(toggleDeduction(draft, i))}
-                          aria-label={t("p2.deduct", { no: d.invoiceNo })}
-                        />
-                        <strong>
-                          {t(kindKey(d.kind))} {d.numberPrinted || d.invoiceNo}
-                        </strong>
-                        <span className="muted">
-                          {" "}
-                          {d.invoiceNo}
-                          {d.date ? ` · ${germanDay(d.date)}` : ""}
+              {/* One line as on the print; the single invoices open below it, at once when one was not found. */}
+              <details className="deductions" open={draft.deductions.some((d) => d.unresolved)}>
+                <summary className="deduction deduction-total">
+                  <ChevronRight size={16} aria-hidden />
+                  <strong>
+                    {t("p2.paidSum")} <Bt term="BT-113" />
+                  </strong>
+                  <span className="muted">
+                    {t("p2.deductedOf", { included: String(draft.deductions.filter((d) => d.included).length), all: String(draft.deductions.length) })}
+                  </span>
+                  <span className="deduction-sums">
+                    {t("p2.sums", { net: money(sums.deductionsNet), vat: money(sums.deductionsVat) })}{" "}
+                    <strong>{t("p2.grossSum", { gross: money(sums.deductionsGross) })}</strong>
+                  </span>
+                </summary>
+                <div className="deduction-list">
+                  {draft.deductions.map((d, i) => (
+                    <div key={d.invoiceNo} className={`deduction${d.included ? "" : " excluded"}`}>
+                      <div className="deduction-head">
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={d.included}
+                            onChange={() => update(toggleDeduction(draft, i))}
+                            aria-label={t("p2.deduct", { no: d.invoiceNo })}
+                          />
+                          <strong>
+                            {t(kindKey(d.kind))} {d.numberPrinted || d.invoiceNo}
+                          </strong>
+                          <span className="muted">
+                            {" "}
+                            {d.invoiceNo}
+                            {d.date ? ` · ${germanDay(d.date)}` : ""}
+                          </span>
+                        </label>
+                        {d.unresolved && <span className="badge rose">{t("p2.notFound")}</span>}
+                        <span className="deduction-sums">
+                          {t("p2.sums", { net: money(d.net), vat: money(d.vat) })} <strong>{t("p2.grossSum", { gross: money(d.net + d.vat) })}</strong>
                         </span>
-                      </label>
-                      {d.unresolved && <span className="badge rose">{t("p2.notFound")}</span>}
-                      <span className="deduction-sums">
-                        {t("p2.sums", { net: money(d.net), vat: money(d.vat) })} <strong>{t("p2.grossSum", { gross: money(d.net + d.vat) })}</strong>
-                      </span>
+                      </div>
+                      <Payments block={i} entries={d.payments} onChange={(v) => update(setPayments(draft, i, v))} />
+                      {d.payments.length > 0 && <div className="muted small">{t("p2.paymentsTyped", { sum: money(paid(d)) })}</div>}
                     </div>
-                    <Payments block={i} entries={d.payments} onChange={(v) => update(setPayments(draft, i, v))} />
-                    {d.payments.length > 0 && <div className="muted small">{t("p2.paymentsTyped", { sum: money(paid(d)) })}</div>}
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </details>
             </section>
           )}
 
@@ -728,6 +756,16 @@ function Editor() {
             </table>
             {sums.warning ? <Notice kind="warn">{sums.warning}</Notice> : <Notice kind="ok">{t("p2.matches")}</Notice>}
           </section>
+          <Remark value={draft.remark ?? ""} onChange={(v) => field("remark", v)} />
+          <InvoiceAttachments
+            owner={`no=${encodeURIComponent(no)}`}
+            files={draft.attachments ?? []}
+            canChange={canWrite}
+            onChange={(change) => {
+              setSavedNote("");
+              setDraft((current) => current && { ...current, attachments: change(current.attachments ?? []) });
+            }}
+          />
           <BtPanel />
         </BtProvider>
       )}

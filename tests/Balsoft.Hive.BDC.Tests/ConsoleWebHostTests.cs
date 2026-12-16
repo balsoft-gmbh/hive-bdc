@@ -148,6 +148,30 @@ public sealed class ConsoleWebHostTests : IDisposable
         Assert.Null(new SqliteUserSettingsStore(Path.Combine(_dir, "user-settings.db")).Get("entra:" + Environment.UserName.ToLowerInvariant()));
     }
 
+    [Fact] // design 2026-12-16 p2plus-print-total-attachments, failure case 5
+    public async Task OnlyTheAttachmentRouteTakesALargeBody()
+    {
+        using var host = new ConsoleWebHost(Invoices(), new ConsoleSite(Path.Combine(_dir, "console")), NullLogger.Instance, "9.9.9", 0);
+        await host.StartAsync(CancellationToken.None);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{await host.Started}/") };
+        async Task<(HttpStatusCode Status, string Body)> Post(string path, int size)
+        {
+            var bytes = new byte[size];
+            "%PDF-1.7"u8.CopyTo(bytes);
+            using var answer = await client.PostAsync(path, new ByteArrayContent(bytes));
+            return (answer.StatusCode, await answer.Content.ReadAsStringAsync());
+        }
+        const string upload = "api/invoices/attachments?no=M-1&name=a.pdf";
+        Assert.Equal(HttpStatusCode.OK, (await Post(upload, AttachmentStore.MaxBytes)).Status);
+        var over = await Post(upload, AttachmentStore.MaxBytes + 1);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, over.Status);
+        Assert.Contains("attachmentsTooLarge", over.Body);
+        client.DefaultRequestHeaders.ExpectContinue = true; // the server refuses these before the body is sent
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Post("api/invoices/own/recalculate", 6 * 1024 * 1024)).Status);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Post(upload, 3 * AttachmentStore.MaxBytes)).Status);
+        await host.StopAsync(CancellationToken.None);
+    }
+
     [Fact] // failure case 6
     public async Task APortInUseStopsOnlyTheConsole()
     {

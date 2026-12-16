@@ -132,6 +132,17 @@ public sealed class InvoiceTermsTests : IDisposable
     }
 
     [Fact]
+    public void TheAttachedFilesAreInTheList()
+    {
+        var invoice = Invoice();
+        var none = Terms(invoice, Seller());
+        Assert.All(new[] { "BT-122", "BT-123", "BT-125" }, t => Assert.False(none[t].Filled));
+        invoice.Draft.Attachments = [new DraftAttachment { Id = "1", Name = "Plan 1.pdf", Description = "Halle" }, new DraftAttachment { Id = "2", Name = "b.csv" }];
+        var terms = Terms(invoice, Seller());
+        Assert.Equal(("Plan 1, b", "Halle", "Plan 1.pdf, b.csv"), (terms["BT-122"].Value, terms["BT-123"].Value, terms["BT-125"].Value));
+    }
+
+    [Fact]
     public void WithoutADeliveryDateTheListAndTheXmlHaveTheInvoiceDate()
     {
         var invoice = Invoice();

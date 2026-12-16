@@ -173,6 +173,7 @@ public sealed class OwnInvoiceStore
             else
             {
                 var origin = invoice.Import;
+                invoice.Draft.Attachments = stored.Draft.Attachments;
                 Keep(invoice, stored);
                 invoice.Import = origin;
                 invoice.Version = stored.Version + 1;

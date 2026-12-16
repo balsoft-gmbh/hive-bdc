@@ -43,6 +43,9 @@ public sealed class InvoiceView
     public string Kind { get; init; } = "";
     public DateOnly? Date { get; init; }
     public DateOnly? PostingDate { get; init; }
+
+    /// <summary>When P2Plus says payment is due (VALUTADATUM); null on a credit note, which asks for no payment.</summary>
+    public DateOnly? ValueDate { get; init; }
     public string ProjectNo { get; init; } = "";
     public string CustomerNo { get; init; } = "";
     public string OrderNo { get; init; } = "";
@@ -107,6 +110,7 @@ public static partial class P2PlusInvoiceMapper
             Kind = KindOf(r.Text("ART")),
             Date = r.Date("DATUM"),
             PostingDate = r.Date("BUCHUNGSPERIODE"),
+            ValueDate = KindOf(r.Text("ART")) == "correction" ? null : r.Date("VALUTADATUM"),
             ProjectNo = r.Text("PROJEKT"),
             CustomerNo = BillToNo(r),
             OrderNo = record.Order is { } o

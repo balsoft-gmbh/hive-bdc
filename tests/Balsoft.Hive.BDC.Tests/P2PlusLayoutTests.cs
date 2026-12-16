@@ -296,6 +296,149 @@ public sealed class P2PlusLayoutTests : IDisposable
         Assert.Equal(["V-1", "T-2", "A-3", "01.01.2026", "31.03.2026", "Petra Kunde", "0789", "p@example.com"], names.Select(n => d.Fields[n]));
     }
 
+    [Fact]
+    public void TheSumOfTheDeductionsIsTheSameOnThePrintInTheTotalsAndInTheEInvoice()
+    {
+        var draft = Draft();
+        draft.Deductions.Add(new DeductionBlock { InvoiceNo = "M-2025-AR-00002", Kind = "prepayment", Net = 100.10m, Vat = 19.02m, Gross = 119.12m });
+        draft.Deductions.Add(new DeductionBlock { InvoiceNo = "M-2025-AR-00003", Kind = "prepayment", Net = 900m, Vat = 171m, Gross = 1071m, Included = false });
+        ReworkEngine.Recalculate(draft, 0m);
+        var d = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.Equal(["600,10", "114,02", "714,12", "19"], new[] { "PaidNet", "PaidVat", "PaidGross", "PaidVatRate" }.Select(n => d.Fields[n]));
+        Assert.Equal(714.12m, draft.Totals.DeductionsGross);
+        Assert.Equal("714,12", EInvoiceExport.Content(draft, Printed(), null, EInvoiceExport.XRechnung).Fields["BT-113"]);
+        Assert.Equal("1.665,88", d.Fields["RemainingGross"]);
+    }
+
+    [Fact]
+    public void TheSumOfDeductionsWithDifferentRatesNamesNoRateAndWithoutDeductionsIsEmpty()
+    {
+        var draft = Draft();
+        draft.Deductions.Add(new DeductionBlock { InvoiceNo = "M-2025-AR-00002", Net = 100m, Vat = 7m, Gross = 107m });
+        var mixed = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.Equal(("102,00", ""), (mixed.Fields["PaidVat"], mixed.Fields["PaidVatRate"]));
+        var none = InvoiceLayout.Data(Draft(deductions: false), Printed(), null);
+        Assert.All(new[] { "PaidNet", "PaidVat", "PaidGross", "PaidVatRate" }, n => Assert.Equal("", none.Fields[n]));
+    }
+
+    private static List<(string Text, bool Bold)> RunsOf(byte[] docx, string containing)
+    {
+        using var ms = new MemoryStream(docx);
+        using var doc = WordprocessingDocument.Open(ms, false);
+        var p = doc.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().Single(x => x.InnerText.Contains(containing, StringComparison.Ordinal));
+        return p.Elements<Run>().Select(r => (string.Concat(r.ChildElements.Select(e => e switch { Text t => t.Text, Break => "\n", _ => "" })), r.RunProperties?.Bold is not null))
+            .Where(r => r.Item1.Length > 0).ToList();
+    }
+
+    private static byte[] WithRemark() => Letterhead(b => b.Append(P("{{?Remark}}"),
+        new Paragraph(new Run(new RunProperties(new FontSize { Val = "22" }), new Text("{{Remark:rich}}"))), P("{{/Remark}}")));
+
+    [Fact]
+    public void ARemarkPrintsItsLinesAndTheMarkedWordsBold()
+    {
+        var draft = Draft();
+        draft.Remark = "Davon war **1.369,88 EUR brutto** gemäß Rechnung 1\r\nbis **21.10.2026** fällig.\n\nRest folgt.\n";
+        var filled = LayoutTemplate.Fill(WithRemark(), InvoiceLayout.Data(draft, Printed(), null));
+        Assert.Empty(filled.Problems);
+        Assert.Equal([("Davon war ", false), ("1.369,88 EUR brutto", true), (" gemäß Rechnung 1\nbis ", false), ("21.10.2026", true), (" fällig.\n\nRest folgt.", false)],
+            RunsOf(filled.Docx, "Davon war"));
+    }
+
+    [Theory]
+    [InlineData("2 ** 3 und **offen", "2 ** 3 und **offen", false)]      // no pair: as typed
+    [InlineData("**alles\nfett**", "alles\nfett", true)]
+    public void ASingleMarkPrintsAsTypedAndAPairMayRunOverALine(string remark, string printed, bool bold)
+    {
+        var draft = Draft();
+        draft.Remark = remark;
+        var filled = LayoutTemplate.Fill(WithRemark(), InvoiceLayout.Data(draft, Printed(), null));
+        Assert.Equal([(printed, bold)], RunsOf(filled.Docx, printed.Split('\n')[0]));
+        Assert.Equal(printed, LayoutTemplate.Plain(remark));
+    }
+
+    [Fact]
+    public void AnOpenMarkDoesNotSwallowTheNextPairAndLongTextStaysFast()
+    {
+        Assert.Equal("**offen und fett", LayoutTemplate.Plain("**offen und **fett**"));
+        string open = string.Concat(Enumerable.Repeat("**a ", 100_000));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(open, LayoutTemplate.Plain(open));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void AsterisksInAPositionTextPrintAsBefore()
+    {
+        var draft = Draft();
+        draft.Positions[0].Description = "**2 - geschossig**";
+        Assert.Contains("**2 - geschossig**", string.Join("\n", Texts(LayoutTemplate.Fill(WithRemark(), InvoiceLayout.Data(draft, Printed(), null)).Docx)));
+    }
+
+    [Theory]
+    [InlineData("", "15.05.2026")]
+    [InlineData("Der Rest ist bis zum 15.05.2026 fällig.", "")]
+    [InlineData("Der Rest ist bis zum **15.5.26** fällig.", "")]
+    [InlineData("Davon war ein Teil zum 15.04.2026 fällig.", "15.05.2026")]
+    [InlineData("Auftrag 115.05.2026", "15.05.2026")]
+    [InlineData("\u0661\u0665.05.2026", "15.05.2026")]    // digits of another script are no date here
+    public void ThePaymentLineGoesWhenTheRemarkNamesTheDueDate(string remark, string printed)
+    {
+        var draft = Draft();
+        draft.Remark = remark;
+        var d = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.Equal(printed, d.Fields["DueDateUnlessRemark"]);
+        Assert.Equal("15.05.2026", d.Fields["DueDate"]);
+        Assert.Equal("2026-05-15", EInvoiceExport.Content(draft, Printed(), null, EInvoiceExport.XRechnung).Fields["BT-9"]);
+    }
+
+    [Fact]
+    public void TheRemarkEndsTheNoteOfTheEInvoiceWithoutMarks()
+    {
+        var draft = Draft();
+        string before = EInvoiceExport.Content(draft, Printed(), null, EInvoiceExport.XRechnung).Fields["BT-22"];
+        draft.Remark = "  \n ";
+        Assert.Equal(before, EInvoiceExport.Content(draft, Printed(), null, EInvoiceExport.XRechnung).Fields["BT-22"]);
+        draft.Remark = "Der Rest ist bis zum **15.05.2026** fällig.\n";
+        Assert.Equal(before + "\n\nDer Rest ist bis zum 15.05.2026 fällig.", EInvoiceExport.Content(draft, Printed(), null, EInvoiceExport.XRechnung).Fields["BT-22"]);
+    }
+
+    [Fact]
+    public void ALetterheadWithoutTheRemarkSaysSo()
+    {
+        var company = new P2PlusCompany();
+        var draft = Draft();
+        Assert.DoesNotContain(InvoiceLayout.Pdf(Letterhead(), draft, Printed(), company).Warnings, w => w.Contains("Remark", StringComparison.Ordinal));
+        draft.Remark = "Hinweis";
+        Assert.Contains(InvoiceLayout.Pdf(Letterhead(), draft, Printed(), company).Warnings, w => w.Contains("{{Remark", StringComparison.Ordinal));
+        Assert.DoesNotContain(InvoiceLayout.Pdf(WithRemark(), draft, Printed(), company).Warnings, w => w.Contains("Remark", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("invoice@example.test", "p@example.com", "invoice@example.test")]
+    [InlineData(" ", "p@example.com", "p@example.com")]
+    [InlineData("", "", "")]
+    public void TheEInvoiceGoesToItsAddressOrElseToTheCustomersContact(string address, string contact, string printed)
+    {
+        var draft = Draft();
+        draft.BuyerEInvoiceAddress = address;
+        draft.CustomerContact = new DraftContact { Email = contact };
+        draft.BuyerReference = " 991-1 ";
+        var d = InvoiceLayout.Data(draft, Printed(), null);
+        Assert.Equal((printed, "991-1"), (d.Fields["EInvoiceTo"], d.Fields["BuyerReference"]));
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("xrechnung", "XRechnung")]
+    [InlineData("zugferd", "ZUGFeRD")]
+    [InlineData("other", "")]
+    public void TheChosenEInvoiceFormatIsALayoutField(string chosen, string printed)
+    {
+        var draft = Draft();
+        draft.EInvoiceFormat = chosen;
+        Assert.Equal(printed, InvoiceLayout.Data(draft, Printed(), null).Fields["EInvoiceFormat"]);
+    }
+
     // ── print ───────────────────────────────────────────────────────────────────────────────────
 
     private static P2PlusCompany Company(string layout = "", params string[] match) => new()
@@ -511,6 +654,46 @@ public sealed class P2PlusLayoutTests : IDisposable
         Assert.StartsWith("%PDF", Encoding.ASCII.GetString(call.Answer, 0, 4));
         var invoice = JsonNode.Parse((await Call(api, "GET", "/p2plus/invoice", "no=M-2026-AR-00042")).Answer)!;
         Assert.Equal("MB", invoice["company"]!["code"]!.GetValue<string>());
+    }
+
+    private static string PageContent(byte[] pdf)
+    {
+        using var ms = new MemoryStream(pdf);
+        using var document = PdfSharp.Pdf.IO.PdfReader.Open(ms, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        return Encoding.Latin1.GetString(document.Pages[0].Contents.CreateSingleContent().Stream.UnfilteredValue);
+    }
+
+    [Theory]
+    [InlineData("xrechnung")]
+    [InlineData("")]
+    public async Task AZugferdFileSaysZugferdWhateverTheDraftSays(string chosen)
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "layout"));
+        File.WriteAllBytes(Path.Combine(_dir, "layout", "mb.docx"), Letterhead(body => body.Append(P("E-Rechnung als {{EInvoiceFormat}}"))));
+        var company = Company("layout/mb.docx");
+        foreach (var (term, value) in new[] { ("BT-35", "Musterweg 1"), ("BT-38", "12345"), ("BT-37", "Musterstadt"), ("BT-40", "DE"),
+            ("BT-31", "DE123456789"), ("BT-84", "DE89370400440532013000") })
+            company.Seller[term] = value;
+        var api = Api([company]);
+        var draft = Draft(positions: 1, deductions: false);
+        draft.BuyerEInvoiceAddress = "invoice@example.test";
+        draft.Positions[0].Position = 1;
+        async Task<string> Preview(string format)
+        {
+            draft.EInvoiceFormat = format;
+            var call = await Call(api, "POST", "/p2plus/preview", "no=M-2026-AR-00042", JsonSerializer.Serialize(draft, DraftStore.Json));
+            Assert.Equal(200, call.Status);
+            return PageContent(call.Answer);
+        }
+        string zugferd = await Preview("zugferd"), asChosen = await Preview(chosen);
+        Assert.NotEqual(zugferd, asChosen);
+
+        var saved = await Call(api, "PUT", "/p2plus/draft", "no=M-2026-AR-00042", JsonSerializer.Serialize(draft, DraftStore.Json));
+        Assert.True(saved.Status == 200, Encoding.UTF8.GetString(saved.Answer));
+        var file = await Call(api, "GET", "/p2plus/einvoice", "no=M-2026-AR-00042&format=zugferd");
+        Assert.True(file.Status == 200, Encoding.UTF8.GetString(file.Answer));
+        Assert.Equal(zugferd, PageContent(file.Answer));
+        Assert.Equal(asChosen, PageContent((await Call(api, "GET", "/p2plus/pdf", "no=M-2026-AR-00042")).Answer));
     }
 
     [Fact]

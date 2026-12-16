@@ -26,7 +26,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { /* best effort */ }
     }
 
-    private static P2PlusCompany Company(string code = "MB", string pattern = "H-{yyyy}-{nnnn}", bool fullSeller = true, bool p2plus = true) => new()
+    internal static P2PlusCompany Company(string code = "MB", string pattern = "H-{yyyy}-{nnnn}", bool fullSeller = true, bool p2plus = true) => new()
     {
         Code = code, Name = code + " GmbH", Match = [], NumberPattern = pattern, Connectors = p2plus ? ["p2plus"] : [],
         Seller = fullSeller
@@ -49,7 +49,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
             new OwnInvoiceStore(Db, _clock));
     }
 
-    private static async Task<ApiCall> Call(EditorApi api, string method, string path, string query = "", object? body = null, string user = "clerk",
+    internal static async Task<ApiCall> Call(EditorApi api, string method, string path, string query = "", object? body = null, string user = "clerk",
         IReadOnlyCollection<string>? roles = null)
     {
         var q = query.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
@@ -60,10 +60,10 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         return call;
     }
 
-    private static JsonNode Json(ApiCall call) => JsonNode.Parse(Encoding.UTF8.GetString(call.Answer))!;
+    internal static JsonNode Json(ApiCall call) => JsonNode.Parse(Encoding.UTF8.GetString(call.Answer))!;
 
     /// <summary>A new invoice with buyer, date and one position, ready to issue; returns the invoice as the page sends it.</summary>
-    private static async Task<JsonObject> Ready(EditorApi api, string date = "2026-12-02", string company = "MB")
+    internal static async Task<JsonObject> Ready(EditorApi api, string date = "2026-12-02", string company = "MB")
     {
         var created = await Call(api, "POST", "/invoices/own", body: new { company, kind = "invoice" });
         Assert.Equal(200, created.Status);
@@ -81,7 +81,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         return invoice;
     }
 
-    private static string Id(JsonObject invoice) => invoice["id"]!.GetValue<string>();
+    internal static string Id(JsonObject invoice) => invoice["id"]!.GetValue<string>();
 
     private static Task<ApiCall> Issue(EditorApi api, JsonObject invoice, string user = "clerk")
         => Call(api, "POST", "/invoices/own/issue", "id=" + Id(invoice), invoice.ToJsonString(), user);
@@ -414,6 +414,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         draft["customerOrderNo"] = "A-3";
         draft["periodStart"] = "2026-01-01";
         draft["periodEnd"] = "2026-03-31";
+        draft["remark"] = "Davon war ein Teil fällig.";
         draft["customerContact"] = new JsonObject { ["name"] = "Petra Kunde", ["phone"] = "0789", ["email"] = "p@example.test" };
         Assert.Equal(200, (await Issue(api, invoice)).Status);
         var copy = Json(await Call(api, "POST", "/invoices/own", body: new { company = "MB", kind = "invoice", copyId = Id(invoice) }))["invoice"]!["draft"]!;
@@ -421,6 +422,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
         Assert.Equal("Petra Kunde", copy["customerContact"]!["name"]!.GetValue<string>());
         Assert.Null(copy["periodStart"]);
         Assert.Null(copy["periodEnd"]);
+        Assert.Equal("", copy["remark"]!.GetValue<string>());
     }
 
     [Fact]
@@ -484,7 +486,7 @@ public sealed class P2PlusOwnInvoiceTests : IDisposable
 
     // ── fakes ──────────────────────────────────────────────────────────────────────────────────
 
-    private sealed class FakeSource : IP2PlusSource
+    internal sealed class FakeSource : IP2PlusSource
     {
         public List<string> Known { get; set; } = [];
         public bool Down { get; set; }

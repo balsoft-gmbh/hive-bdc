@@ -144,8 +144,9 @@ public static partial class EInvoiceExport
 
     /// <summary>ZUGFeRD (PDF with the XML inside) or XRechnung (XML). Refused, with the reasons, when a check fails.</summary>
     /// <param name="carrier">The PDF the ZUGFeRD XML goes into (the company's letterhead); null: Hive BDC's own layout.</param>
+    /// <param name="files">The draft's attached files; without the content of each one nothing is made.</param>
     public static ExportResult EInvoice(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format,
-        bool produce = true, Func<ExportResult>? carrier = null)
+        bool produce = true, Func<ExportResult>? carrier = null, IReadOnlyList<AttachedFile>? files = null)
     {
         var problems = new List<string>();
         var warnings = new List<string>();
@@ -157,6 +158,9 @@ public static partial class EInvoiceExport
         foreach (var term in SellerTerms.Where(t => seller is not null && !seller.ContainsKey(t)))
             problems.Add($"Seller data of plant {printed.Plant}: {term} is missing in the settings.");
 
+        foreach (var missing in draft.Attachments.Where(a => files is null || files.All(f => f.File.Id != a.Id)))
+            problems.Add($"The attached file {missing.Name} is missing (BT-125).");
+
         byte[] docx = Docx(Content(draft, printed, seller, format));
         WordInvoice read;
         using (var ms = new MemoryStream(docx)) read = WordInvoiceReader.Read(ms);
@@ -165,6 +169,12 @@ public static partial class EInvoiceExport
 
         var data = AxDocument.Parse(read.Json.ToJsonString());
         var invoice = InvoiceMapper.Map(data, warnings.Add);
+        foreach (var (file, content) in files ?? [])
+            invoice.SupportingDocuments.Add(new SupportingDocument
+            {
+                Reference = Path.GetFileNameWithoutExtension(file.Name), Description = file.Description.Length > 0 ? file.Description : null,
+                Content = content, MimeCode = file.Type, FileName = file.Name,
+            });
         var profile = EInvoiceGenerator.ProfileFor(data);
         var check = EInvoiceGenerator.Preflight(invoice, profile, warnings.Add);
         if (!check.IsValid)
@@ -267,6 +277,12 @@ public static partial class EInvoiceExport
                 foreach (var pay in d.Payments.Where(x => (x.Amount ?? 0m) != 0m))
                     lines.Add($"   bezahlt{(pay.Date is { } pd ? " am " + pd.ToString("dd.MM.yyyy", German) : "")}: {Amount(pay.Amount ?? 0m)} EUR");
             }
+        }
+        string remark = LayoutTemplate.Plain(draft.Remark.Replace("\r\n", "\n")).Trim();
+        if (remark.Length > 0)
+        {
+            if (lines.Count > 0) lines.Add("");
+            lines.Add(remark);
         }
         return string.Join("\n", lines);
     }

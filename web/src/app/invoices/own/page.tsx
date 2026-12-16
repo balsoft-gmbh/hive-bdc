@@ -4,9 +4,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Download, FilePlus2, Plus, Search, Stamp, Trash2 } from "lucide-react";
 import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
+import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
-import { BackLink, DateField, Lines, NumberField } from "@/components/p2plus-fields";
+import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from "@/components/p2plus-fields";
 import { useT } from "@/components/i18n";
 import { apiMessage, kindKey, problemText as translateProblem, type Args } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
@@ -558,6 +559,7 @@ function OwnEditor() {
                   </span>
                   <input value={d.buyerEInvoiceAddress} onChange={(e) => draftField("buyerEInvoiceAddress", e.target.value)} />
                 </label>
+                <EInvoiceFormat value={d.eInvoiceFormat} onChange={(v) => draftField("eInvoiceFormat", v)} />
               </div>
               <div className="editor-grid">
                 <label className="field">
@@ -906,6 +908,16 @@ function OwnEditor() {
               </table>
               {zeroVat && !d.vatCategory && <p className="muted small">{t("own.zeroVat")}</p>}
             </section>
+            <Remark value={d.remark ?? ""} onChange={(v) => draftField("remark", v)} disabled={locked} />
+            <InvoiceAttachments
+              owner={`id=${encodeURIComponent(id)}`}
+              files={d.attachments ?? []}
+              canChange={!locked && canWrite}
+              onChange={(change) => {
+                setNote("");
+                setInvoice((current) => current && { ...current, draft: { ...current.draft, attachments: change(current.draft.attachments ?? []) } });
+              }}
+            />
           </fieldset>
           <BtPanel kindIsInput />
         </BtProvider>

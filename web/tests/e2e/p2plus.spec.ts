@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { calls, headerNamesItsTerms, mock, watchCsp } from "./helpers";
 
@@ -27,6 +27,7 @@ const totals = (deducted: number) => ({
   positionsVat: 285,
   deductionsNet: deducted,
   deductionsVat: deducted * 0.19,
+  deductionsGross: deducted * 1.19,
   remainingNet: 1500 - deducted,
   remainingVat: (1500 - deducted) * 0.19,
   remainingGross: (1500 - deducted) * 1.19,
@@ -215,6 +216,7 @@ test("a deduction left out is recalculated by the service and saved", async ({ p
   await expect(page.getByRole("heading", { name: "Schlussrechnung 12C21001" })).toBeVisible();
   await expect(page.getByText("The remaining amount matches the P2Plus booking.")).toBeVisible();
   await expect(page.getByRole("button", { name: "No changes" })).toBeDisabled();
+  await page.locator(".deductions > summary").click();
   await page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" }).uncheck();
   await expect(page.getByText("The remaining amount differs from the P2Plus booking.")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
@@ -230,6 +232,7 @@ test("an Anzahlung line shows only as its deduction block, not under the positio
   await expect(page.getByRole("textbox", { name: "Text of position 1", exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Text of position 2", exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Text of position 3", exact: true })).toHaveCount(0);
+  await page.locator(".deductions > summary").click();
   await expect(page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" })).toBeChecked();
 });
 
@@ -259,6 +262,141 @@ test("the references, the service period and the customer contact are sent with 
     customerContact: { name: "Petra Kunde", phone: "", email: "" },
   });
 });
+
+const attached = { id: "f1", name: "Aufmass.pdf", type: "application/pdf", size: 1536 * 1024, description: "" };
+const me = { user: "clerk", signedIn: false, read: true, write: true, issue: true, editIssued: false, manageCompanies: true, p2plus: true };
+const dropped = (page: Page, names: string[]) =>
+  page.evaluateHandle((list) => {
+    const transfer = new DataTransfer();
+    for (const name of list) transfer.items.add(new File(["%PDF-1.7"], name));
+    return transfer;
+  }, names);
+
+test("all deductions show as one line, the paid amount BT-113, that opens to the single ones", async ({ page, request }) => {
+  await mock(request, { "POST /p2plus/terms": { terms: [bt("BT-113", "optional", "1071.00", { source: "calculated" })] } });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await page.getByRole("button", { name: "Show BT fields" }).click();
+  const sum = page.locator(".deduction-total");
+  await expect(sum).toHaveCount(1);
+  await expect(sum).toHaveText("Paid amount BT-1131 of 1 invoicesnet 900,00 · VAT 171,00 · gross 1.071,00");
+  const single = page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" });
+  await expect(single).toBeHidden();
+  await sum.focus();
+  await page.keyboard.press("Enter");
+  await expect(single).toBeVisible();
+});
+
+test("a deducted invoice that was not found is open from the start", async ({ page, request }) => {
+  const missing = { ...draft, deductions: [{ ...draft.deductions[0], unresolved: true }] };
+  await mock(request, { "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], draft: missing } });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await expect(page.getByRole("checkbox", { name: "Deduct X-2025-AR-20001" })).toBeVisible();
+});
+
+test("a dropped file goes to the service, what is typed meanwhile stays, and the save names both", async ({ page, request }) => {
+  await mock(request, { "POST /invoices/attachments": attached, "POST /p2plus/recalculate": draft, "PUT /p2plus/draft": { ...draft, version: 1 } });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/invoices/attachments?**", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const area = page.getByRole("region", { name: "Attachments" });
+  const sent = page.waitForRequest("**/api/invoices/attachments?**");
+  await area.locator(".drop-zone").dispatchEvent("drop", { dataTransfer: await dropped(page, ["Aufmass.pdf"]) });
+  expect(new URL((await sent).url()).search).toBe("?no=X-2026-AR-21001&name=Aufmass.pdf&with=");
+  await expect(area.getByText("Uploading Aufmass.pdf...")).toBeVisible();
+  await page.getByLabel("Contract no.").fill("V-1");
+  release();
+  const link = area.getByRole("link", { name: "Aufmass.pdf" });
+  await expect(link).toHaveAttribute("href", "/api/invoices/attachments?no=X-2026-AR-21001&file=f1");
+  await expect(page.getByLabel("Contract no.")).toHaveValue("V-1");
+  await area.getByLabel("Description of Aufmass.pdf").fill("Hall 1");
+  await expect(area.getByText("1,5 MB of 10,0 MB used", { exact: false })).toBeVisible();
+  await page.getByLabel("E-invoice as").selectOption("xrechnung");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await calls(request)).filter((c) => c.method === "PUT").length).toBe(1);
+  const all = await calls(request);
+  expect(all.find((c) => c.path === "/invoices/attachments")!.body).toBe("%PDF-1.7");
+  expect(all.find((c) => c.method === "PUT")!.body).toMatchObject({
+    contractNo: "V-1",
+    eInvoiceFormat: "xrechnung",
+    attachments: [{ id: "f1", name: "Aufmass.pdf", description: "Hall 1" }],
+  });
+});
+
+test("of several files each refused one says why, the others are attached and can go again", async ({ page, request }) => {
+  await page.route("**/api/invoices/attachments?**", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const name = query.get("name")!;
+    if (name.endsWith(".docx"))
+      await route.fulfill({ status: 400, json: { error: "x", code: "attachmentType", args: { name } } });
+    else await route.fulfill({ json: { ...attached, id: name, name, description: query.get("with") } });
+  });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const area = page.getByRole("region", { name: "Attachments" });
+  await area.getByLabel("Files to attach").setInputFiles([
+    { name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") },
+    { name: "plan.docx", mimeType: "application/octet-stream", buffer: Buffer.from("PK") },
+    { name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(9 * 1024 * 1024) },
+    { name: "b.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") },
+  ]);
+  await expect(area.getByRole("link")).toHaveText(["a.pdf", "b.pdf"]);
+  await expect(area.getByLabel("Description of b.pdf")).toHaveValue("a.pdf"); // sent beside a.pdf
+  await expect(area.getByText("plan.docx cannot be attached: an e-invoice takes PDF, PNG, JPEG, CSV, XLSX and ODS files.")).toBeVisible();
+  await expect(area.getByText("big.pdf does not fit: all attachments of an invoice may have 10,0 MB together.")).toBeVisible();
+  await area.getByRole("button", { name: "Remove a.pdf" }).click();
+  await expect(area.getByRole("link")).toHaveText(["b.pdf"]);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect((await calls(request)).filter((c) => c.method === "PUT")).toEqual([]);
+});
+
+test("a file dropped beside the area does not replace the page", async ({ page }) => {
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  await expect(page.getByRole("region", { name: "Attachments" })).toBeVisible();
+  const prevented = await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["x"], "a.pdf"));
+    const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer });
+    return !document.querySelector("h1")!.dispatchEvent(drop);
+  });
+  expect(prevented).toBe(true);
+});
+
+test("a reader sees and downloads the files but gets no drop area", async ({ page, request }) => {
+  await mock(request, {
+    "GET /invoices/me": { ...me, write: false },
+    "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], draft: { ...draft, attachments: [attached] } },
+  });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const area = page.getByRole("region", { name: "Attachments" });
+  await expect(area.getByRole("link", { name: "Aufmass.pdf" })).toBeVisible();
+  await expect(area.locator(".drop-zone")).toHaveCount(0);
+  await expect(area.getByRole("button")).toHaveCount(0);
+  await expect(area.getByLabel("Description of Aufmass.pdf")).toBeDisabled();
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`deductions and attachments pass the accessibility check in the ${theme} theme`, async ({ page, request }) => {
+    await page.addInitScript((shown) => localStorage.setItem("hivebdc.settings", JSON.stringify({ format: "de", theme: shown })), theme);
+    await mock(request, {
+      "GET /p2plus/invoice": {
+        ...open["GET /p2plus/invoice"],
+        draft: { ...draft, attachments: [attached, { ...attached, id: "f2", name: "Ein sehr langer Dateiname ".repeat(4) + ".xlsx" }] },
+      },
+    });
+    await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+    await page.locator(".deductions > summary").click();
+    const area = page.getByRole("region", { name: "Attachments" });
+    await area.locator(".drop-zone").dispatchEvent("drop", { dataTransfer: await dropped(page, ["c.pdf"]) });
+    await expect(area.getByRole("alert")).toBeVisible();
+    const result = await new AxeBuilder({ page }).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+    const cut = await area.locator(".table-scroll").evaluate((n) => n.scrollWidth - n.clientWidth);
+    expect(cut).toBeLessThanOrEqual(1);
+  });
+}
 
 test("a save another window made first is reported, not overwritten", async ({ page, request }) => {
   await mock(request, {
@@ -554,6 +692,29 @@ test("the BT fields are shown on demand, mandatory ones by level, and follow the
   await page.getByRole("button", { name: "Hide BT fields" }).click();
   await expect(page.locator(".bt-tag")).toHaveCount(0);
   expect(violations).toEqual([]);
+});
+
+test("the remark is saved with its bold words and the P2Plus value date goes into the payment due field", async ({ page, request }) => {
+  const opened = { printed: { ...printed, valueDate: "2026-04-09" }, draft: { ...draft, dueDate: "2026-04-01" } };
+  await mock(request, { "GET /p2plus/invoice": { ...open["GET /p2plus/invoice"], ...opened }, "POST /p2plus/recalculate": draft });
+  await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
+  const hint = page.getByText("Value date in P2Plus: 09.04.2026");
+  await expect(page.getByLabel(/^Payment due/)).toHaveValue("01.04.2026");
+  await expect(hint).toBeVisible();
+  await page.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByLabel(/^Payment due/)).toHaveValue("09.04.2026");
+  await expect(hint).toHaveCount(0);
+
+  const area = page.getByRole("region", { name: "Remark" });
+  const text = area.getByRole("textbox");
+  await text.fill("The rest of 5,00 EUR is due");
+  await text.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(12, 20));
+  await area.getByRole("button", { name: "Bold" }).click();
+  await expect(text).toHaveValue("The rest of **5,00 EUR** is due");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expect.poll(async () => (await calls(request)).filter((c) => c.method === "PUT").length).toBeGreaterThan(0);
+  const saved = (await calls(request)).filter((c) => c.method === "PUT").at(-1)!;
+  expect([saved.body.remark, saved.body.dueDate]).toEqual(["The rest of **5,00 EUR** is due", "2026-04-09"]);
 });
 
 test("the references, the period and the customer contact name their BT fields", async ({ page, request }) => {

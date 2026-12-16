@@ -23,6 +23,8 @@ namespace Balsoft.Hive.BDC.P2Plus;
 ///   POST   /invoices/own/issue?id=   saves and issues: takes the number, keeps the PDF and the e-invoices
 ///   PUT    /invoices/own/issued?id=  changes an issued invoice (role Invoices.EditIssued, with a reason): a new kept version
 ///   GET    /invoices/own/version?id=&amp;v=   a kept version;  GET /invoices/own/file?id=&amp;v=&amp;format=pdf|zugferd|xrechnung its file
+///   POST   /invoices/attachments?no=|id=&amp;name=&amp;with=   a file for an invoice (the request body), beside the files named in with
+///   GET    /invoices/attachments?no=|id=&amp;file=   its content
 ///   GET    /p2plus/status            licence and database state ("unused" when no company has the connector)
 ///   GET    /p2plus/invoice?no=       printed invoice and the saved draft (or the proposed rework)
 ///   POST   /p2plus/recalculate?no=   totals for an edited draft, nothing saved
@@ -53,6 +55,10 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         => _options.Roles = new Dictionary<string, List<string>>(roles.ToDictionary(kv => kv.Key, kv => kv.Value.ToList()), StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly OwnInvoiceStore _own = own ?? new OwnInvoiceStore(drafts.DbPath, clock);
+    private readonly AttachmentStore _files = new(drafts.DbPath, clock);
+
+    /// <summary>The one route that takes a body above the host's usual limit.</summary>
+    internal const string AttachmentsPath = "/invoices/attachments";
 
     /// <summary>
     /// Previews kept for the PDF frame, newest last. A frame loads a server URL, not a blob: a blob document inherits the
@@ -113,6 +119,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
                 case ("PUT", "/invoices/own/issued"): ChangeIssued(call); break;
                 case ("GET", "/invoices/own/version"): OwnVersion(call); break;
                 case ("GET", "/invoices/own/file"): OwnFile(call); break;
+                case ("POST", AttachmentsPath): Attach(call); break;
+                case ("GET", AttachmentsPath): Attached(call); break;
                 case ("GET", "/p2plus/invoice"): await Invoice(call, ct); break;
                 case ("POST", "/p2plus/recalculate"): await Recalculate(call, ct); break;
                 case ("POST", "/p2plus/terms"): await Terms(call, ct); break;
@@ -266,19 +274,61 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         if (Body(call) is not { } draft) return;
         draft.InvoiceNo = loaded.Printed.InvoiceNo;
         draft.OrderNo = loaded.Printed.OrderKey;
-        if (ReworkEngine.CheckPositions(draft, loaded.Printed) is { Count: > 0 } problems)
+        string owner = AttachmentStore.OwnerOfP2Plus(draft.InvoiceNo);
+        var problems = ReworkEngine.CheckPositions(draft, loaded.Printed);
+        problems.AddRange(_files.Check(owner, draft));
+        if (problems.Count > 0)
         {
             RespondProblems(call, 400, problems);
             return;
         }
         ReworkEngine.Recalculate(draft, loaded.Printed.Gross);
+        _files.Keep(owner, draft);
         var result = drafts.Save(draft, draft.Version);
         if (!result.Saved)
         {
             Respond(call, 409, new { error = "This invoice was saved in another window. Reload it to see that version.", code = "conflict", version = result.Version });
             return;
         }
+        _files.Release(owner, draft);
         Respond(call, 200, draft);
+    }
+
+    /// <summary>
+    /// The invoice a file belongs to: ?no= for a P2Plus invoice, ?id= for one made here. Answers the refusal itself and
+    /// returns null then; a file for an issued invoice needs the role that changes it.
+    /// </summary>
+    private string? FileOwner(ApiCall call, bool write)
+    {
+        string id = (call.Query("id") ?? "").Trim(), no = (call.Query("no") ?? "").Trim();
+        if (id.Length > 0)
+        {
+            if (_own.Load(id) is not { } invoice)
+            {
+                Fail(call, 404, "missing", $"There is no Hive BDC invoice {id}.");
+                return null;
+            }
+            return write && invoice.IsIssued && !Allowed(call, EditorRoles.EditIssued) ? null : AttachmentStore.OwnerOfOwn(invoice.Id);
+        }
+        if (no.Length is > 0 and <= 60) return AttachmentStore.OwnerOfP2Plus(no);
+        Respond(call, 400, new { error = "Name the invoice with ?no= or ?id=." });
+        return null;
+    }
+
+    private void Attach(ApiCall call)
+    {
+        if (FileOwner(call, write: true) is not { } owner) return;
+        var with = (call.Query("with") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var (file, problem) = _files.Add(owner, call.Query("name") ?? "", call.RawBody, with, call.User ?? "");
+        if (file is not null) Respond(call, 200, file);
+        else Fail(call, problem!.Code == AttachmentStore.TooLarge().Code ? 413 : 400, problem.Code, problem.Text, problem.Args.Select(a => (a.Key, a.Value)).ToArray());
+    }
+
+    private void Attached(ApiCall call)
+    {
+        if (FileOwner(call, write: false) is not { } owner) return;
+        if (_files.Read(owner, call.Query("file") ?? "") is { } found) call.RespondFile(found.Content, found.File.Type, found.File.Name, inline: false);
+        else Fail(call, 404, "attachmentMissing", "This file is no longer there.");
     }
 
     private async Task Pdf(ApiCall call, CancellationToken ct)
@@ -367,16 +417,17 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
     private Func<ExportResult>? Carrier(ReworkDraft draft, InvoiceView printed)
     {
         var match = P2PlusCompanies.For(Companies(), printed.NumberPrinted, printed.Plant);
-        return match.Company is { Layout.Length: > 0 } ? () => Print(draft, printed) : null;
+        return match.Company is { Layout.Length: > 0 } ? () => Print(draft.PrintedAs(EInvoiceExport.Zugferd), printed) : null;
     }
 
     private async Task Check(ApiCall call, CancellationToken ct)
     {
         if (await Saved(call, ct) is not { } s) return;
         var seller = SellerOf(s.Printed);
+        var files = _files.Load(AttachmentStore.OwnerOfP2Plus(s.Draft.InvoiceNo), s.Draft);
         object Of(string format)
         {
-            var r = EInvoiceExport.EInvoice(s.Draft, s.Printed, seller, format, produce: false);
+            var r = EInvoiceExport.EInvoice(s.Draft, s.Printed, seller, format, produce: false, files: files);
             return new { ok = r.Ok && r.Problems.Count == 0, r.Problems, r.Warnings };
         }
         Respond(call, 200, new { zugferd = Of(EInvoiceExport.Zugferd), xrechnung = Of(EInvoiceExport.XRechnung) });
@@ -391,7 +442,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             return;
         }
         if (await Saved(call, ct) is not { } s) return;
-        var result = EInvoiceExport.EInvoice(s.Draft, s.Printed, SellerOf(s.Printed), format, carrier: Carrier(s.Draft, s.Printed));
+        var result = EInvoiceExport.EInvoice(s.Draft, s.Printed, SellerOf(s.Printed), format, carrier: Carrier(s.Draft, s.Printed),
+            files: _files.Load(AttachmentStore.OwnerOfP2Plus(s.Draft.InvoiceNo), s.Draft));
         if (result.File is { Length: > 0 } file) call.RespondFile(file, result.ContentType, result.FileName, inline: false);
         else Respond(call, 422, new { error = string.Join(" ", result.Problems), result.Problems, result.Warnings });
     }
@@ -630,7 +682,9 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Respond(call, 400, new { error = "Name the invoice with ?no=." });
             return;
         }
-        Respond(call, 200, new { deleted = drafts.Delete(no) });
+        bool deleted = drafts.Delete(no);
+        _files.Drop(AttachmentStore.OwnerOfP2Plus(no));
+        Respond(call, 200, new { deleted });
     }
 
     /// <summary>The printed invoice and its proposed rework; answers 400 or 404 itself and returns null then.</summary>
@@ -928,6 +982,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             TenderNo = copy.TenderNo,
             BuyerReference = copy.BuyerReference,
             BuyerEInvoiceAddress = copy.BuyerEInvoiceAddress,
+            EInvoiceFormat = copy.EInvoiceFormat,
             VatCategory = copy.VatCategory,
             BuyerVatId = copy.BuyerVatId,
             VatNote = copy.VatNote,
@@ -1013,13 +1068,17 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var problems = OwnInvoice.PositionProblems(invoice.Draft);
         if (!OwnInvoice.Kinds.Contains(invoice.Kind))
             problems.Add(new("kindUnknown", $"Unknown kind '{invoice.Kind}': invoice, prepayment or correction.", ("kind", invoice.Kind)));
+        string owner = AttachmentStore.OwnerOfOwn(invoice.Id);
+        problems.AddRange(_files.Check(owner, invoice.Draft));
         if (problems.Count > 0)
         {
             RespondProblems(call, 400, problems);
             return;
         }
+        _files.Keep(owner, invoice.Draft);
         var (outcome, _) = _own.Save(invoice, invoice.Version);
         if (OwnRefused(call, outcome)) return;
+        _files.Release(owner, invoice.Draft);
         OwnAnswer(call, invoice.Id);
     }
 
@@ -1028,7 +1087,10 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         string id = (call.Query("id") ?? "").Trim();
         switch (_own.Delete(id))
         {
-            case OwnOutcome.Done: Respond(call, 200, new { deleted = true }); break;
+            case OwnOutcome.Done:
+                _files.Drop(AttachmentStore.OwnerOfOwn(id));
+                Respond(call, 200, new { deleted = true });
+                break;
             case OwnOutcome.Issued: Fail(call, 405, "issuedNoDelete", "An issued invoice cannot be deleted; correct it with a correction invoice."); break;
             default: Fail(call, 404, "missing", $"There is no Hive BDC invoice {id}."); break;
         }
@@ -1112,11 +1174,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         var warnings = pdf.Warnings.ToList();
         if (pdf.File is not { } printedPdf) return (null, pdf.Problems.Select(p => new EditorMessage("print", p, ("text", p))).ToList(), warnings);
         var seller = company.Seller.Count > 0 ? new Dictionary<string, string>(company.Seller, StringComparer.OrdinalIgnoreCase) : null;
-        var zugferd = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.Zugferd, carrier: () => pdf);
+        var attached = _files.Load(AttachmentStore.OwnerOfOwn(invoice.Id), invoice.Draft);
+        var zugferd = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.Zugferd, files: attached,
+            carrier: () => invoice.Draft.EInvoiceFormat == EInvoiceExport.Zugferd ? pdf
+                : Print(invoice.Draft.PrintedAs(EInvoiceExport.Zugferd), view, new CompanyMatch(company, null)));
         if (zugferd.File is not { Length: > 0 } zugferdPdf)
             return (null, [new("eInvoiceFailed", "The e-invoice check failed, so nothing was issued."),
                 .. zugferd.Problems.Concat(zugferd.Warnings).Select(p => new EditorMessage("eInvoice", p, ("text", p)))], warnings);
-        var xrechnung = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.XRechnung);
+        var xrechnung = EInvoiceExport.EInvoice(invoice.Draft, view, seller, EInvoiceExport.XRechnung, files: attached);
         string notes = xrechnung.File is { Length: > 0 } ? "" : "XRechnung was not made: " + string.Join(" ", xrechnung.Problems.Concat(xrechnung.Warnings));
         return (new IssuedFiles(printedPdf, zugferdPdf, xrechnung.File is { Length: > 0 } x ? x : null, notes), [], warnings);
     }
@@ -1149,11 +1214,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         before.AddRange(P2PlusCompanies.PrintProblems(company, list, SettingsFolder));
         before.AddRange(invoice.IssueProblems());
         if (invoice.Draft.Date is null) before.Add(new("dateMissing", "The invoice date is missing."));
+        string owner = AttachmentStore.OwnerOfOwn(invoice.Id);
+        before.AddRange(_files.Check(owner, invoice.Draft));
         if (before.Count > 0)
         {
             RespondProblems(call, 400, before);
             return;
         }
+        _files.Keep(owner, invoice.Draft);
         var (outcome, ticket, _) = _own.BeginIssue(invoice.Id, invoice.Version, company.Code, company.NumberPattern, invoice.Draft.Date!.Value);
         if (OwnRefused(call, outcome)) return;
         using (ticket)
@@ -1187,6 +1255,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             }
             ticket.Complete(invoice, files, call.User ?? "");
         }
+        _files.Release(owner, invoice.Draft);
         OwnAnswer(call, invoice.Id);
     }
 
@@ -1252,6 +1321,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             return;
         }
         invoice.Number = stored.Number;
+        string owner = AttachmentStore.OwnerOfOwn(invoice.Id);
+        if (_files.Check(owner, invoice.Draft) is { Count: > 0 } attached)
+        {
+            RespondProblems(call, 400, attached);
+            return;
+        }
+        // No Release here: an earlier version of the issued invoice still names the files this change drops.
+        _files.Keep(owner, invoice.Draft);
         var (files, problems, warnings) = Render(invoice, company);
         if (files is null)
         {

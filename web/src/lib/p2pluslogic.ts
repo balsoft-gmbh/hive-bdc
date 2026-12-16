@@ -25,6 +25,7 @@ export type InvoiceView = {
   kind: "prepayment" | "invoice" | "correction";
   date: string | null;
   postingDate: string | null;
+  valueDate?: string | null;
   projectNo: string;
   customerNo: string;
   orderNo: string;
@@ -88,6 +89,8 @@ export type DraftTotals = {
   positionsVat: number;
   deductionsNet: number;
   deductionsVat: number;
+  /** BT-113, the sum of the amounts already paid. */
+  deductionsGross: number;
   remainingNet: number;
   remainingVat: number;
   remainingGross: number;
@@ -95,6 +98,13 @@ export type DraftTotals = {
   difference: number;
   warning: string | null;
 };
+
+/** A file the e-invoice carries (BG-24); the service keeps its content and sets id, name, type and size. */
+export type DraftAttachment = { id: string; name: string; type: string; size: number; description: string };
+
+/** What the service takes (P2Plus/Attachments.cs): all files of an invoice together, and their types. */
+export const ATTACHMENT_LIMIT = 10 * 1024 * 1024;
+export const ATTACHMENT_TYPES = ".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.ods";
 
 export type ReworkDraft = {
   shape: number;
@@ -115,7 +125,11 @@ export type ReworkDraft = {
   periodEnd: string | null;
   buyerReference: string;
   buyerEInvoiceAddress: string;
+  /** The e-invoice format the print names; empty: none. */
+  eInvoiceFormat?: "" | "xrechnung" | "zugferd";
+  attachments?: DraftAttachment[];
   dueDate: string | null;
+  remark?: string;
   subject: string[];
   recipient: string[];
   /** The clerk's initials after the invoice date ("14.04.2026/sci"). */
@@ -667,4 +681,18 @@ export function btPanel(terms: Record<string, BtTerm>, kindIsInput: boolean) {
   const order = ["BT-1", ...(kindIsInput ? [] : ["BT-3"]), "BT-5", ...BT_AMOUNTS];
   const seller = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-32", "BT-30", "BT-33", "BT-84", "BT-86"];
   return [...order, ...seller].map((term) => terms[term]).filter((one) => one && (one.term !== "BT-113" || one.filled));
+}
+
+/** Sets ** around the selected words, or takes them away; spaces at the ends of the selection stay outside. */
+export function toggleBold(text: string, start: number, end: number): { text: string; start: number; end: number } {
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  if (start === end) return { text, start, end };
+  const before = text.slice(0, start);
+  const chosen = text.slice(start, end);
+  const after = text.slice(end);
+  if (before.endsWith("**") && after.startsWith("**")) return { text: before.slice(0, -2) + chosen + after.slice(2), start: start - 2, end: end - 2 };
+  if (chosen.length > 4 && chosen.startsWith("**") && chosen.endsWith("**")) return { text: before + chosen.slice(2, -2) + after, start, end: end - 4 };
+  const plain = chosen.replaceAll("**", "");
+  return { text: `${before}**${plain}**${after}`, start: start + 2, end: start + 2 + plain.length };
 }

@@ -93,6 +93,10 @@ public static class InvoiceTerms
         Add("BT-113", Optional, "", "calculated");
         Add("BT-115", Always, "BR-15", "calculated", Invariant(Value(content.Fields.ContainsKey("BT-115") ? "BT-115" : "BT-112")));
 
+        Add("BT-122", Optional, "", value: Joined(draft.Attachments.Select(f => Path.GetFileNameWithoutExtension(f.Name))));
+        Add("BT-123", Optional, "", value: Joined(draft.Attachments.Select(f => f.Description)));
+        Add("BT-125", Optional, "", value: Joined(draft.Attachments.Select(f => f.Name)));
+
         // Without a note the mapper writes the standard reason of the category.
         Add("BT-120", zeroRate ? Always : Optional, "BR-E-10", value: zeroRate && Value("BT-120").Length == 0 ? "standard" : null);
         foreach (var term in Lines)
@@ -105,6 +109,8 @@ public static class InvoiceTerms
             value: mustChoose || content.Lines.Count == 0 ? "" : category.Length > 0 ? category : zeroRate ? "E" : "S");
         return terms;
     }
+
+    private static string Joined(IEnumerable<string> values) => string.Join(", ", values.Where(v => v.Length > 0));
 
     private static decimal Number(string german) => german.Length == 0 ? 0m : decimal.Parse(german, NumberStyles.Number, German);
 

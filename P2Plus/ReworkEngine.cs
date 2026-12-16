@@ -73,6 +73,9 @@ public sealed class DraftTotals
     public decimal PositionsVat { get; set; }
     public decimal DeductionsNet { get; set; }
     public decimal DeductionsVat { get; set; }
+
+    /// <summary>BT-113, the sum of the amounts already paid.</summary>
+    public decimal DeductionsGross { get; set; }
     public decimal RemainingNet { get; set; }
     public decimal RemainingVat { get; set; }
     public decimal RemainingGross { get; set; }
@@ -124,6 +127,12 @@ public sealed class ReworkDraft
     /// <summary>BT-49: the buyer's electronic address for e-invoices. Not in P2Plus; typed by the clerk.</summary>
     public string BuyerEInvoiceAddress { get; set; } = "";
 
+    /// <summary>The e-invoice the buyer gets, only printed: xrechnung, zugferd or empty for no print.</summary>
+    public string EInvoiceFormat { get; set; } = "";
+
+    /// <summary>BG-24: the files the e-invoice carries.</summary>
+    public List<DraftAttachment> Attachments { get; set; } = [];
+
     /// <summary>BT-151 for the positions at 0 %: AE reverse charge, E exempt, K intra-community supply, G export, O outside VAT; empty: not said.</summary>
     public string VatCategory { get; set; } = "";
 
@@ -138,7 +147,10 @@ public sealed class ReworkDraft
     /// <summary>BT-20 as the letterhead prints it; empty: the e-invoice writes the due date as text.</summary>
     public string PaymentTerms { get; set; } = "";
 
-    /// <summary>BT-9: when payment is due. Not in P2Plus; typed by the clerk.</summary>
+    /// <summary>A text below the remaining amount, with bold words between ** and **; the e-invoice has it in the note (BT-22).</summary>
+    public string Remark { get; set; } = "";
+
+    /// <summary>BT-9: when payment is due. Proposed from P2Plus (VALUTADATUM), which often has none.</summary>
     public DateOnly? DueDate { get; set; }
     public List<string> Subject { get; set; } = [];
     public List<string> Recipient { get; set; } = [];
@@ -155,6 +167,14 @@ public sealed class ReworkDraft
     public List<DraftPosition> Positions { get; set; } = [];
     public List<DeductionBlock> Deductions { get; set; } = [];
     public DraftTotals Totals { get; set; } = new();
+
+    /// <summary>The same draft for a print that names another e-invoice format: the PDF inside a ZUGFeRD file is one.</summary>
+    internal ReworkDraft PrintedAs(string format)
+    {
+        var copy = (ReworkDraft)MemberwiseClone();
+        copy.EInvoiceFormat = format;
+        return copy;
+    }
 }
 
 /// <summary>
@@ -181,6 +201,7 @@ public static class ReworkEngine
             Date = printed.Date,
             PostingDate = printed.PostingDate,
             AcceptanceDate = printed.AcceptanceDate,
+            DueDate = printed.ValueDate < printed.Date ? null : printed.ValueDate,
             YourOrder = printed.YourOrder,
             YourReference = printed.YourReference,
             Subject = printed.Subject.ToList(),
@@ -260,6 +281,7 @@ public static class ReworkEngine
             t.DeductionsNet += d.Net;
             t.DeductionsVat += d.Vat;
         }
+        t.DeductionsGross = t.DeductionsNet + t.DeductionsVat;
         t.RemainingNet = t.PositionsNet - t.DeductionsNet;
         t.RemainingVat = t.PositionsVat - t.DeductionsVat;
         t.RemainingGross = Round(t.RemainingNet + t.RemainingVat);

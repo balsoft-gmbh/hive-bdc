@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Balsoft.Hive.BDC.Documents.Word;
 
 namespace Balsoft.Hive.BDC.P2Plus;
@@ -7,16 +8,19 @@ namespace Balsoft.Hive.BDC.P2Plus;
 /// The values a customer's letterhead is filled with, from the reworked invoice. Field names (all optional in a
 /// layout): ArchiveNo, Number, Title, DebtorNo, PostingDate, InvoiceDate, Initials, InvoiceDateInitials, ProjectNo,
 /// CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
-/// CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email,
-/// SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName, PaymentTerms,
-/// VatNote, BuyerVatNote, SellerVatNote; lists
+/// CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email, BuyerReference,
+/// EInvoiceTo (the e-invoice address, else the customer contact's e-mail), EInvoiceFormat (XRechnung, ZUGFeRD or empty),
+/// SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, PaidNet, PaidVat, PaidVatRate (empty when
+/// the deductions have different rates), PaidGross (the sum of the deductions, BT-113), RemainingGross, SellerName,
+/// PaymentTerms, VatNote, BuyerVatNote, SellerVatNote, Remark (its bold words with {{Remark:rich}}), DueDateUnlessRemark (the
+/// due date, empty when the remark names it); lists
 /// Positions (Position.No, Position.Number, Position.Title, Position.Description, Position.Quantity, Position.Unit,
 /// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.Net, VatRate.Vat) and
 /// Deductions (Deduction.Ordinal, Deduction.Kind, Deduction.Number, Deduction.Date, Deduction.PaymentDate,
 /// Deduction.Net, Deduction.VatRate, Deduction.Vat, Deduction.Gross). Amounts and dates are set as German invoices
 /// print them.
 /// </summary>
-public static class InvoiceLayout
+public static partial class InvoiceLayout
 {
     private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
 
@@ -53,11 +57,17 @@ public static class InvoiceLayout
         d["CustomerContactName"] = draft.CustomerContact?.Name.Trim() ?? "";
         d["CustomerContactPhone"] = draft.CustomerContact?.Phone.Trim() ?? "";
         d["CustomerContactEmail"] = draft.CustomerContact?.Email.Trim() ?? "";
+        d["BuyerReference"] = draft.BuyerReference.Trim();
+        string address = draft.BuyerEInvoiceAddress.Trim();
+        d["EInvoiceTo"] = address.Length > 0 ? address : draft.CustomerContact?.Email.Trim() ?? "";
+        d["EInvoiceFormat"] = draft.EInvoiceFormat switch { EInvoiceExport.XRechnung => "XRechnung", EInvoiceExport.Zugferd => "ZUGFeRD", _ => "" };
         d["SerialRange"] = printed.SerialRange;
         d["DeliveryDate"] = Date(printed.DeliveryDate);
         d["AcceptanceDate"] = Date(draft.AcceptanceDate);
         d["Subject"] = string.Join("\n", draft.Subject.Select(l => l.TrimEnd()));
         d["DueDate"] = Date(draft.DueDate);
+        d["Remark"] = draft.Remark.Replace("\r\n", "\n").Trim();
+        d["DueDateUnlessRemark"] = draft.DueDate is { } due && Names(draft.Remark, due) ? "" : Date(draft.DueDate);
         d["PaymentTerms"] = draft.PaymentTerms.Trim();
         (d["VatNote"], d["BuyerVatNote"], d["SellerVatNote"]) = InvoiceImport.PrintedVatNotes(draft, company?.Seller.GetValueOrDefault("BT-31") ?? "");
         d["SellerName"] = company?.Seller.GetValueOrDefault("BT-27") ?? "";
@@ -99,7 +109,8 @@ public static class InvoiceLayout
         d["Gross"] = Amount(net + vat);
 
         var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-        decimal deducted = 0;
+        decimal paidNet = 0, paidVat = 0;
+        var paidRates = new HashSet<string>();
         d.Lists["Deductions"] = [];
         foreach (var block in draft.Deductions.Where(b => b.Included))
         {
@@ -115,9 +126,16 @@ public static class InvoiceLayout
             item["Deduction.VatRate"] = block.Net == 0 ? "" : WholeRate(block.Vat / block.Net * 100m);
             item["Deduction.Vat"] = Amount(block.Vat);
             item["Deduction.Gross"] = Amount(block.Net + block.Vat);
-            deducted += block.Net + block.Vat;
+            paidNet += block.Net;
+            paidVat += block.Vat;
+            if (block.Net != 0 || block.Vat != 0) paidRates.Add(item.Fields["Deduction.VatRate"]);
         }
-        d["RemainingGross"] = Amount(net + vat - deducted);
+        bool paid = d.Lists["Deductions"].Count > 0;
+        d["PaidNet"] = paid ? Amount(paidNet) : "";
+        d["PaidVat"] = paid ? Amount(paidVat) : "";
+        d["PaidGross"] = paid ? Amount(paidNet + paidVat) : "";
+        d["PaidVatRate"] = paidRates.Count == 1 ? paidRates.Single() : "";
+        d["RemainingGross"] = Amount(net + vat - paidNet - paidVat);
         return d;
     }
 
@@ -170,6 +188,8 @@ public static class InvoiceLayout
         if (problems.Count > 0) return new ExportResult(null, "", "", problems.Select(p => p.Text).ToList(), []);
         var filled = LayoutTemplate.Fill(layout, Data(draft, printed, company));
         var warnings = filled.Warnings.ToList();
+        if (draft.Remark.Trim().Length > 0 && !LayoutTemplate.Names(layout).Contains("Remark"))
+            warnings.Add("The layout has no field {{Remark:rich}}; the remark is in the e-invoice but not on the PDF.");
         if (filled.Problems.Count > 0) return new ExportResult(null, "", "", filled.Problems, warnings);
         WordRenderResult rendered;
         using (var ms = new MemoryStream(filled.Docx)) rendered = DocxPdfRenderer.Render(ms, printed.NumberPrinted);
@@ -188,6 +208,13 @@ public static class InvoiceLayout
         if (draft.Recipient.All(l => l.Trim().Length == 0)) problems.Add(new("printNoRecipient", "The recipient is missing."));
         return problems;
     }
+
+    [GeneratedRegex(@"(?<!\d)([0-9]{1,2})\.\s?([0-9]{1,2})\.\s?([0-9]{4}|[0-9]{2})(?!\d)")]
+    private static partial Regex TypedDate();
+
+    private static bool Names(string text, DateOnly date) => TypedDate().Matches(text).Any(m =>
+        int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) == date.Day && int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) == date.Month
+        && int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) % 100 == date.Year % 100);
 
     private static string Date(DateOnly? date) => date?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) ?? "";
 

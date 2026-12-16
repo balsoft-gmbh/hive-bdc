@@ -63,7 +63,7 @@ public sealed record LayoutFillResult(byte[] Docx, IReadOnlyList<string> Problem
 /// Fills a customer's Word letterhead (.docx) with an invoice. Placeholders in body, header and footer:
 /// <c>{{Name}}</c> a value (line breaks become Word line breaks, tabs Word tabs), <c>{{Name:paragraphs}}</c> one
 /// paragraph per line with the line's own format, <c>{{Name:spaced}}</c> letters set apart ("S C H L U S S"),
-/// <c>{{Name:upper}}</c>. Blocks are marked by a paragraph or a table row holding only the marker:
+/// <c>{{Name:upper}}</c>, <c>{{Name:rich}}</c> the text between two ** in bold. Blocks are marked by a paragraph or a table row holding only the marker:
 /// <c>{{#List}}</c> ... <c>{{/List}}</c> repeats per item (inside it <c>List.Index</c>, <c>List.First</c>,
 /// <c>List.Last</c> and <c>List.NotLast</c> are set, e.g. for a separator row), <c>{{?Name}}</c> ... <c>{{/Name}}</c> keeps its content
 /// when the value or list is not empty, <c>{{^Name}}</c> ... <c>{{/Name}}</c> when it is. Everything else in the
@@ -74,7 +74,13 @@ public static partial class LayoutTemplate
     [GeneratedRegex(@"\{\{\s*([#?^/]?)\s*([A-Za-z][A-Za-z0-9_.]*)\s*(?::\s*([a-z]+))?\s*\}\}")]
     private static partial Regex Placeholder();
 
-    private static readonly string[] Modifiers = ["paragraphs", "spaced", "upper"];
+    private static readonly string[] Modifiers = ["paragraphs", "spaced", "upper", "rich"];
+
+    [GeneratedRegex(@"\*\*(?=\S)((?:(?!\*\*).)+)(?<=\S)\*\*", RegexOptions.Singleline)]
+    private static partial Regex Bold();
+
+    /// <summary>A text for <c>{{Name:rich}}</c> without its marks, as a place without formats has it.</summary>
+    public static string Plain(string rich) => Bold().Replace(rich, "$1");
 
     public static LayoutFillResult Fill(byte[] template, LayoutScope data)
     {
@@ -252,8 +258,49 @@ public static partial class LayoutTemplate
             foreach (var text in p.Descendants<Text>().ToList())
             {
                 if (!text.Text.Contains("{{", StringComparison.Ordinal)) continue;
+                bool rich = Placeholder().Matches(text.Text).Any(m => m.Groups[3].Value == "rich");
                 string filled = Placeholder().Replace(text.Text, m => Value(m, scope));
-                Put(text, filled);
+                if (rich && text.Parent is Run run) PutRich(run, text, filled);
+                else Put(text, filled);
+            }
+        }
+
+        /// <summary>Writes the text as runs of its own behind the placeholder's run, in its format, the marked parts bold.</summary>
+        private static void PutRich(Run run, Text text, string value)
+        {
+            var parts = new List<(string Text, bool Bold)>();
+            int pos = 0;
+            foreach (Match m in Bold().Matches(value))
+            {
+                if (m.Index > pos) parts.Add((value[pos..m.Index], false));
+                parts.Add((m.Groups[1].Value, true));
+                pos = m.Index + m.Length;
+            }
+            if (pos < value.Length) parts.Add((value[pos..], false));
+
+            var after = text.ElementsAfter().ToList();
+            var last = run;
+            foreach (var (part, bold) in parts)
+            {
+                var next = Behind(last);
+                if (bold) (next.RunProperties ??= new RunProperties()).Bold = new Bold();
+                Put(next.AppendChild(new Text()), part);
+                last = next;
+            }
+            text.Remove();
+            if (after.Count == 0) return;
+            var rest = Behind(last);
+            foreach (var e in after)
+            {
+                e.Remove();
+                rest.AppendChild(e);
+            }
+
+            Run Behind(Run previous)
+            {
+                var r = new Run();
+                if (run.RunProperties is { } format) r.RunProperties = (RunProperties)format.CloneNode(true);
+                return previous.InsertAfterSelf(r);
             }
         }
 

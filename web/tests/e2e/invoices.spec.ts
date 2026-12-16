@@ -39,6 +39,7 @@ const totals = {
   positionsVat: 19,
   deductionsNet: 0,
   deductionsVat: 0,
+  deductionsGross: 0,
   remainingNet: 100,
   remainingVat: 19,
   remainingGross: 119,
@@ -424,6 +425,9 @@ test("an issued invoice is read only and offers its kept files, XRechnung only w
   await expect(page.getByRole("region", { name: "Issued versions" }).getByRole("link", { name: "ZUGFeRD" })).toBeVisible();
   await expect(page.getByLabel("Text of position 1", { exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Issue" })).toHaveCount(0);
+  const remark = page.getByRole("region", { name: "Remark" });
+  await expect(remark.getByRole("textbox")).toBeDisabled();
+  await expect(remark.getByRole("button", { name: "Bold" })).toBeDisabled();
 
   await mock(request, {
     "GET /invoices/own": {
@@ -435,6 +439,28 @@ test("an issued invoice is read only and offers its kept files, XRechnung only w
   await page.reload();
   await expect(page.getByText("XRechnung was not made: BT-10 is empty.")).toBeVisible();
   await expect(page.getByRole("link", { name: "XRechnung" })).toHaveCount(0);
+});
+
+test("an issued invoice offers its attachments without a drop area; a draft takes new ones", async ({ page, request }) => {
+  const attachments = [{ id: "f1", name: "Plan.pdf", type: "application/pdf", size: 2048, description: "Hall 1" }];
+  const issued = { ...own, number: "B2612/01", status: "issued", issue: 1, issuedBy: "clerk", issuedAt: "2026-12-06T15:00:00Z", draft: { ...own.draft, attachments } };
+  await mock(request, { "GET /invoices/own": { ...answer, invoice: issued } });
+  await page.goto("/invoices/own/?id=NEW-1");
+  const area = page.getByRole("region", { name: "Attachments" });
+  await expect(area.getByRole("link", { name: "Plan.pdf" })).toHaveAttribute("href", "/api/invoices/attachments?id=NEW-1&file=f1");
+  await expect(area.locator(".drop-zone")).toHaveCount(0);
+
+  const added = { id: "f2", name: "Neu.pdf", type: "application/pdf", size: 4096, description: "" };
+  await mock(request, { "GET /invoices/own": answer, "POST /invoices/attachments": added, "PUT /invoices/own": answer });
+  await page.addInitScript(() => localStorage.setItem("hivebdc.language", "de"));
+  await page.reload();
+  const anlagen = page.getByRole("region", { name: "Anlagen" });
+  await anlagen.getByLabel("Dateien für die Anlagen").setInputFiles({ name: "Neu.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") });
+  await expect(anlagen.getByRole("link", { name: "Neu.pdf" })).toBeVisible();
+  await page.getByLabel("E-Rechnung als").selectOption("zugferd");
+  await page.getByRole("button", { name: "Entwurf speichern", exact: true }).click();
+  await expect.poll(async () => (await calls(request)).filter((c) => c.method === "PUT").length).toBe(1);
+  expect((await calls(request)).find((c) => c.method === "PUT")!.body.draft).toMatchObject({ eInvoiceFormat: "zugferd", attachments: [added] });
 });
 
 test("problems from the service read in German: a refused save and a company's setup (L3)", async ({ page, request }) => {

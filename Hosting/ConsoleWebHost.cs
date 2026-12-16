@@ -5,6 +5,7 @@ using Balsoft.Hive.BDC.P2Plus;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -181,13 +182,16 @@ public sealed class ConsoleWebHost : BackgroundService
         }
 
         string apiPath = raw.Length <= 4 ? "/" : raw[4..];
+        bool upload = _api is not null && HttpMethods.IsPost(http.Request.Method) && apiPath.TrimEnd('/').Equals(EditorApi.AttachmentsPath, StringComparison.OrdinalIgnoreCase);
+        // Read beyond the allowed size: a refusal before the body is read cuts the connection and the browser never sees the reason.
+        if (upload && http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = 2L * AttachmentStore.MaxBytes;
         byte[] bytes;
         using (var buffer = new MemoryStream())
         {
             await http.Request.Body.CopyToAsync(buffer, http.RequestAborted);
             bytes = buffer.ToArray();
         }
-        string body = Encoding.UTF8.GetString(bytes);
+        string body = upload ? "" : Encoding.UTF8.GetString(bytes);
         var query = http.Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
         var call = new ApiCall(http.Request.Method, apiPath, query, body)
         {

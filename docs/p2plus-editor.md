@@ -299,7 +299,7 @@ print fills it and draws it with Hive BDC's own renderer; without a `Layout` the
 company has a letterhead, a company without one cannot print.
 
 - Fields `{{Name}}` in body, header and footer; `{{Title:spaced}}` prints "S C H L U S S R E C H N U N G",
-  `{{Name:upper}}` upper case, `{{Position.Description:paragraphs}}` one paragraph per line in its P2Plus format.
+  `{{Name:upper}}` upper case, `{{Name:rich}}` the words between two `**` in bold, `{{Position.Description:paragraphs}}` one paragraph per line in its P2Plus format.
 - Blocks are a paragraph or table row that holds only the marker: `{{#Positions}}...{{/Positions}}` repeats per item,
   `{{?Name}}...{{/Name}}` prints when the value or list is not empty, `{{^Name}}...{{/Name}}` when it is. Inside a
   repeat, `Positions.First`, `Positions.Last` and `Positions.NotLast` are set, so a separator row can sit between
@@ -311,6 +311,14 @@ company has a letterhead, a company without one cannot print.
   Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
   (VatRate.Rate "19,0", .RateExact "19,00", .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
   .Vat, .Gross). Amounts and dates print the German way.
+- BuyerReference (BT-10), EInvoiceTo (BT-49, else the customer contact's e-mail BT-58) and EInvoiceFormat ("XRechnung" or
+  "ZUGFeRD", as chosen on the draft; the PDF inside a ZUGFeRD file always says ZUGFeRD). These and the other references
+  are empty unless typed, so a letterhead puts label and value inside `{{?Name}}...{{/Name}}`.
+- PaidNet, PaidVat, PaidVatRate and PaidGross are the sum of the deductions that count, the "Summe bereits gezahlter
+  Beträge" (BT-113). PaidVatRate is empty when the deductions have different rates.
+- Remark is the clerk's text for below the remaining amount, `{{Remark:rich}}` with its bold words. A letterhead without it
+  gives a warning above the PDF. DueDateUnlessRemark is the due date, empty when the remark names that date, for a payment
+  line that would say it twice.
 - A field the editor does not know prints empty and shows as a warning above the PDF; a block without its end, an
   element the renderer cannot draw (floating shapes, text boxes), a missing file or a missing invoice number, date or
   recipient stop the print with the reason.
@@ -329,7 +337,9 @@ editor applies exactly the checks the service applies to a Word file, and an inv
 the reasons are listed above the tabs.
 
 - Lines are the included positions. Deducted earlier invoices are the paid amount (BT-113), listed in the note
-  with number, date, net, VAT, gross and the payments typed; the amount due is BT-115 = BT-112 minus BT-113.
+  with number, date, net, VAT, gross and the payments typed; the amount due is BT-115 = BT-112 minus BT-113. The page
+  shows them as one line with net, VAT and gross, which opens to the single ones to leave one out or type its payments.
+  A letterhead prints every deducted invoice (`{{#Deductions}}`), only their sum (PaidNet to PaidGross), or both.
 - VAT is computed per rate from the line amounts, as EN 16931 requires; it can differ by a cent from the VAT P2Plus
   stored line by line.
 - Type code: correction 384, an invoice that deducts earlier ones 877, prepayment 875, otherwise 380.
@@ -344,6 +354,11 @@ the reasons are listed above the tabs.
   issue and the e-invoice.
 - The customer's order no. is a second number next to the purchase order. EN 16931 has no term for it (BT-14 is the
   seller's own order), so it is a line in the note (BT-22).
+- The remark is the last part of the note (BT-22), without its `**`. A copy or a correction starts without it, because it
+  names amounts and dates of one invoice.
+- The due date (BT-9) of a new draft is the value date in P2Plus (VALUTADATUM), unless that is before the invoice date. A
+  saved draft keeps its date; when P2Plus has another one, the page shows it under the field with a button to use it. A credit
+  note asks for no payment, so its value date is not read. P2Plus is never written.
 - The delivery or acceptance date is BT-72; without one BT-72 is the invoice date.
 - Units: Stück H87, none LS (lump sum), others mapped where known, else C62.
 - Buyer name (BT-44): the recipient lines that hold the P2Plus name (FIRMA1 and FIRMA2, so one or two), joined with
@@ -351,8 +366,8 @@ the reasons are listed above the tabs.
   follows the name; FIRMA3 is not part of it. The address (BT-50, BT-52, BT-53, BT-55) comes from P2Plus.
 - Contact (BT-41 to BT-43): the one on the draft, as the PDF prints it, unless the company's seller data sets one. An empty
   contact stays empty; nothing is filled in from the template's sample data.
-- Buyer reference (Leitweg-ID, BT-10), the buyer's e-invoice address (BT-49) and the payment due date (BT-9) are not
-  in P2Plus; the clerk types them. XRechnung needs the first two.
+- Buyer reference (Leitweg-ID, BT-10) and the buyer's e-invoice address (BT-49) are not in P2Plus; the clerk types them.
+  XRechnung needs both.
 - The seller is not in P2Plus either. It comes from the invoice's company (above); the terms:
 
 ```json
@@ -368,6 +383,20 @@ the reasons are listed above the tabs.
 
   Without seller data no e-invoice is made, and a company without a seller name cannot print. Contact (BT-41 to BT-43) is the
   clerk P2Plus names on the invoice unless the entry sets it.
+
+### Attachments
+
+Every invoice has an area for files: drop them or choose them. Both e-invoices carry them as supporting documents
+(BG-24: the file BT-125, its name as reference BT-122, the typed description BT-123); the plain PDF does not.
+
+- Types: PDF, PNG, JPEG, CSV, XLSX and ODS, the ones EN 16931 allows. The content has to match the name.
+- All files of an invoice have 10 MB together, because portals refuse larger mails. A second file of the same name is
+  stored as "name (2).pdf": XRechnung wants every name once.
+- A file belongs to the invoice once the draft is saved. An upload that is never saved is deleted after a day; a file
+  removed from the draft goes with the save, a deleted draft takes its files along.
+- An issued invoice keeps its files; `Invoices.EditIssued` can change them with the new version. A copy starts without.
+- The files are in the ledger database (table `attachments`). When one is missing there, save, issue and e-invoice stop
+  and name it.
 
 The e-invoice files are always made from the saved version; the buttons save first. The PDF tab shows the print of
 the draft as it is on screen, saved or not, from the same renderer.
@@ -413,6 +442,8 @@ SQL the way the list builds it, so the database filters before the row limit.
 | `POST /invoices/own/issue?id=` | Issue | saves and issues; 400 or 422 with `messages` (code, text, args) when a check fails |
 | `PUT /invoices/own/issued?id=` | EditIssued | `{ invoice, reason }`: a new version of an issued invoice |
 | `GET /invoices/own/file?id=&v=&format=pdf\|zugferd\|xrechnung` | Read | a kept file of an issued version |
+| `POST /invoices/attachments?no=\|id=&name=&with=` | Write | the file as the body; `no` is a P2Plus invoice, `id` one made in Hive BDC (an issued one needs EditIssued), `with` the ids already on the draft; answers `{ id, name, type, size, description }` for the draft's `attachments`, 413 when the files are too large together |
+| `GET /invoices/attachments?no=\|id=&file=` | Read | one attached file (download) |
 | `GET /p2plus/status` | Read | licence and database state; `unused` when no company has the connector |
 | `GET /p2plus/invoice?no=` | Read | printed invoice and the saved draft, or the proposed rework |
 | `POST /p2plus/recalculate?no=` | Read | totals for an edited draft, nothing saved |

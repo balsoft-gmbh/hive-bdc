@@ -29,6 +29,9 @@ public static partial class InvoiceMapper
         [".ods"] = "application/vnd.oasis.opendocument.spreadsheet",
     };
 
+    /// <summary>The MIME type EN 16931 allows for a file of this name (BT-125-1); null for any other file.</summary>
+    public static string? AttachmentType(string fileName) => MimeByExtension.GetValueOrDefault(Path.GetExtension(fileName));
+
     private static void AddNotes(Invoice inv, AxDocument data, Func<Term, string?> pick, Action<string>? warn, List<string> unusedHeader)
     {
         var extra = data.Extra;
