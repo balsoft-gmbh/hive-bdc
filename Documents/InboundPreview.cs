@@ -16,6 +16,7 @@ public sealed record InboundPreview(IReadOnlyList<string> Lines, string FileName
         }
         var csv = ImportProcessor.MakeCsv(d, record, produce, dataAreaId, filePath);
         var lines = csv.Text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        return new InboundPreview(lines, csv.FileName, produce.Columns.Count, Math.Max(0, lines.Length - 1), csv.Problems);
+        var problems = CsvFile.TemplateProblems(produce.Columns).Concat(csv.Problems).ToList();
+        return new InboundPreview(lines, csv.FileName, produce.Columns.Count, Math.Max(0, lines.Length - 1), problems);
     }
 }

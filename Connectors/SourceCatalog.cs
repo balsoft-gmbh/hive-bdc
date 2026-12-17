@@ -44,6 +44,9 @@ public static class InboundChecks
                              $" read the same documents from {source.Descriptor.Name}. Switch one off or change which documents it picks up.");
         }
         foreach (var flow in flows)
+            problems.AddRange(CsvFile.TemplateProblems(flow.Produce.Columns).Select(p =>
+                $"Inbound flow \"{flow.DisplayName}\"" + (flow.DataAreaId.Length > 0 ? $" ({flow.DataAreaId})" : "") + ": " + p));
+        foreach (var flow in flows)
             foreach (var target in flow.Targets.Where(t => t.Enabled))
                 if (registry.Inbound(target.Kind, runtime.Options) is { } destination)
                     problems.AddRange(destination.SettingsProblems(target).Select(p =>

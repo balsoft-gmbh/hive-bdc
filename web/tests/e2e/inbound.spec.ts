@@ -127,6 +127,23 @@ test("Comes from fills its dropdowns from the document system and keeps the chos
   expect(choices.every((c) => c.body.kind === "sharepoint")).toBe(true);
 });
 
+test("a chosen value reads no list again; a new site reads the lists that depend on it (design 2026-12-17, item 3)", async ({ page, request }) => {
+  const lists = async () => (await calls(request)).filter((c) => c.path === "/sources/choices");
+  await page.goto(type(`${invoice}&company=DEMF&tab=from`));
+  await opened(page);
+  await expect(page.getByLabel("Library")).toHaveValue("lib-1");
+  await page.waitForLoadState("networkidle");
+  const first = (await lists()).length;
+  expect(first).toBeGreaterThan(0);
+  await page.getByLabel("Afterwards set the column to").selectOption("Ready for ERP");
+  await expect(saveBar(page)).toContainText("when Status is Ready for ERP");
+  await page.waitForLoadState("networkidle");
+  expect((await lists()).length).toBe(first);
+  await page.getByLabel("Site address").fill("https://contoso.sharepoint.com/sites/Purchasing");
+  await page.getByLabel("Site address").press("Enter");
+  await expect.poll(async () => (await lists()).slice(first).map((c) => c.body.lookup).sort()).toContain("libraries");
+});
+
 test("a dropdown the document system leaves empty becomes a text box, so a value no document carries yet can be typed", async ({ page, request }) => {
   await mock(request, { "POST /sources/choices": { ok: true, message: "", choices: [] } });
   await page.goto(type(`${invoice}&company=DEMF&tab=from`));

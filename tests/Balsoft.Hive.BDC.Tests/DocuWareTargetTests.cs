@@ -286,7 +286,7 @@ public sealed class DocuWareTargetTests : IDisposable
         Assert.Equal(1, Processor().ScanOnce(Options(route, withConnection: false), License, null, null).Held);
 
         Assert.Empty(_server.Calls);
-        Assert.Contains("Add it in Settings > Connections", _ledger.Events("order", 50).Single(e => e.Step == "waiting").Message);
+        Assert.Contains("Add it in Connections.", _ledger.Events("order", 50).Single(e => e.Step == "waiting").Message);
     }
 
     [Fact]

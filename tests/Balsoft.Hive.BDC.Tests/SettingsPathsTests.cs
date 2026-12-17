@@ -13,7 +13,10 @@ namespace Balsoft.Hive.BDC.Tests;
 [CollectionDefinition("global run mode", DisableParallelization = true)]
 public sealed class GlobalRunModeCollection;
 
-/// <summary>Design part 19: messages name the page the user sees, Settings in the Windows app, the console page in Azure.</summary>
+/// <summary>
+/// Design part 19: messages name the page the user sees. Both apps have the same pages since 1.10.0, so only the way back
+/// for a document differs (input folder on Windows, Retry on Azure).
+/// </summary>
 [Collection("global run mode")]
 public sealed class SettingsPathsTests : IDisposable
 {
@@ -43,16 +46,41 @@ public sealed class SettingsPathsTests : IDisposable
     public void WindowsKeepsItsWordsAndAzureNamesTheConsolePage()
     {
         Assert.False(SettingsPaths.Azure);
-        Assert.Equal("Settings > Outbound", SettingsPaths.Pick("Settings > Outbound", "Outbound"));
+        Assert.Equal("drop the pair back into the input folder", SettingsPaths.Pick("drop the pair back into the input folder", "press Retry"));
         SettingsPaths.Azure = true;
-        Assert.Equal("Outbound", SettingsPaths.Pick("Settings > Outbound", "Outbound"));
+        Assert.Equal("press Retry", SettingsPaths.Pick("drop the pair back into the input folder", "press Retry"));
+    }
+
+    [Fact]
+    public void NoTextSendsTheUserToASettingsWindowAndEveryPickDiffers()
+    {
+        string root = RepoRoot();
+        var settingsWindow = new Regex(@"""[^""]*(Settings >|Settings ›|in Settings[ .,])[^""]*""");
+        var pick = new Regex(@"SettingsPaths\.Pick\(\s*(""(?:[^""\\]|\\.)*"")\s*,\s*(""(?:[^""\\]|\\.)*"")\s*\)");
+        var found = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (rel.StartsWith("tests/") || rel.Contains("/obj/") || rel.Contains("/bin/") || rel.StartsWith("obj/") || rel.StartsWith("bin/")) continue;
+            int no = 0;
+            foreach (var raw in File.ReadLines(file))
+            {
+                no++;
+                string line = raw.TrimStart();
+                if (line.StartsWith("//")) continue;
+                if (settingsWindow.IsMatch(line)) found.Add($"{rel}:{no}: names a Settings window: {line}");
+                foreach (Match m in pick.Matches(line))
+                    if (m.Groups[1].Value == m.Groups[2].Value) found.Add($"{rel}:{no}: Pick with the same text twice: {line}");
+            }
+        }
+        Assert.True(found.Count == 0, string.Join("\n", found));
     }
 
     [Fact]
     public void EveryServiceTextThatSendsTheUserToSettingsHasItsAzureWording()
     {
         string root = RepoRoot();
-        var phrases = new[] { "Settings >", "back into the input folder", "in Settings." };
+        var phrases = new[] { "back into the input folder" };
         var pinned = new Regex(@"SettingsPaths\.Pick\(\s*""(?:[^""\\]|\\.)*""\s*,\s*""(?:[^""\\]|\\.)*""\s*\)");
         var missing = new List<string>();
         foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))

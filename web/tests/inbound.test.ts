@@ -181,3 +181,47 @@ test("ids are made from the name as the Windows app makes them", () => {
   assert.equal(I.uniqueFlowId([{ Id: "bestellung" }], "Bestellung"), "bestellung-2");
   assert.equal(I.uniqueFlowId([], "  "), "inbound");
 });
+
+const sharePointSettings = [
+  { key: "SiteUrl", step: "which" },
+  { key: "Library", step: "which", lookup: "libraries", dependsOn: "SiteUrl" },
+  { key: "ReadyColumn", step: "which", lookup: "columns", dependsOn: "Library" },
+  { key: "ReadyValue", step: "which", lookup: "values", dependsOn: "ReadyColumn" },
+  { key: "DoneValue", step: "after", lookup: "values", dependsOn: "ReadyColumn" },
+];
+const docuWareSettings = [
+  { key: "FileCabinet", step: "which", lookup: "cabinets" },
+  { key: "ReadyField", step: "which", lookup: "readyfields", dependsOn: "FileCabinet" },
+  { key: "ReadyValue", step: "which" },
+  { key: "DoneValue", step: "after" },
+];
+const sourceFlow = (kind: string, settings: Record<string, string>, connection = "c1") => ({ Source: { Kind: kind, Connection: connection, Settings: settings } });
+const sameKey = (a: any, b: any, lookup: string, specs: any) => I.choicesKey(a, lookup, specs) === I.choicesKey(b, lookup, specs);
+
+test("a dropdown's list depends on its dependsOn chain, the field list on every parent setting (design 2026-12-17, item 3)", () => {
+  assert.deepEqual(I.choicesDependOn("libraries", sharePointSettings), ["SiteUrl"]);
+  assert.deepEqual(I.choicesDependOn("columns", sharePointSettings), ["Library", "SiteUrl"]);
+  assert.deepEqual(I.choicesDependOn("values", sharePointSettings), ["Library", "ReadyColumn", "SiteUrl"]);
+  assert.deepEqual(I.choicesDependOn("fields", sharePointSettings), ["Library", "ReadyColumn", "SiteUrl"]);
+  assert.deepEqual(I.choicesDependOn("cabinets", docuWareSettings), []);
+  assert.deepEqual(I.choicesDependOn("readyfields", docuWareSettings), ["FileCabinet"]);
+  assert.deepEqual(I.choicesDependOn("fields", docuWareSettings), ["FileCabinet"]);
+  assert.equal(I.choicesDependOn("fields", []), null);
+});
+
+test("typing a value no list depends on reads no list again; a parent setting or the connection does", () => {
+  const base = { SiteUrl: "https://x.sharepoint.com/sites/F", Library: "Invoices", ReadyColumn: "Status", ReadyValue: "Approved", DoneValue: "In" };
+  const typed = sourceFlow("sharepoint", { ...base, DoneValue: "In ERP", ReadyValue: "Approved!" });
+  const otherLibrary = sourceFlow("sharepoint", { ...base, Library: "Credit notes" });
+  for (const lookup of ["libraries", "columns", "values", "fields"]) assert.ok(sameKey(typed, sourceFlow("sharepoint", base), lookup, sharePointSettings), lookup);
+  assert.ok(sameKey(otherLibrary, sourceFlow("sharepoint", base), "libraries", sharePointSettings));
+  for (const lookup of ["columns", "values", "fields"]) assert.ok(!sameKey(otherLibrary, sourceFlow("sharepoint", base), lookup, sharePointSettings), lookup);
+  const dw = { FileCabinet: "fc1", ReadyField: "STATUS", ReadyValue: "Ready", DoneValue: "Done" };
+  assert.ok(sameKey(sourceFlow("docuware", { ...dw, DoneValue: "Imported" }), sourceFlow("docuware", dw), "readyfields", docuWareSettings));
+  assert.ok(!sameKey(sourceFlow("docuware", { ...dw, FileCabinet: "fc2" }), sourceFlow("docuware", dw), "readyfields", docuWareSettings));
+  assert.ok(!sameKey(sourceFlow("docuware", dw, "c2"), sourceFlow("docuware", dw), "cabinets", docuWareSettings));
+});
+
+test("without the source's settings every setting still reads the list again", () => {
+  assert.ok(!sameKey(sourceFlow("fake", { Box: "b1", Done: "y" }), sourceFlow("fake", { Box: "b1", Done: "x" }), "fields", null));
+});

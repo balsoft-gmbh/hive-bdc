@@ -25,7 +25,7 @@ import {
   viewer,
   yesNo,
 } from "./fixtures-setup";
-import { calls, mock, noSideScroll, onePrimaryAtMost, opened, watchCsp } from "./helpers";
+import { calls, escapeRegExp, mock, noSideScroll, onePrimaryAtMost, opened, watchCsp } from "./helpers";
 
 // The set-up assistant (design 2026-11-19-web-console-nextjs.md, decision 7 and version 2; failure cases 1, 7, 9, 11, 13,
 // V1, V2, V5).
@@ -802,7 +802,7 @@ test("on the Windows service no page is sent into the assistant and no update vi
   for (const path of ["/account/", "/", "/setup/"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
-    await expect(page).toHaveURL(new RegExp(path.replace(/\//g, "\\/") + "$"));
+    await expect(page).toHaveURL(new RegExp(escapeRegExp(path) + "$"));
   }
   await expect(page.getByRole("heading", { level: 1, name: TITLE, exact: true })).toBeVisible();
   expect(updates).toEqual([]);

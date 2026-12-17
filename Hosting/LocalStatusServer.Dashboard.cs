@@ -111,7 +111,7 @@ public sealed partial class LocalStatusServer
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            _log.LogError(ex, "Dashboard {Method} {Path} failed.", call.Method, ForLog(call.Path));
+            _log.LogError(ex, "Dashboard {Method} {Path} failed.", ForLog(call.Method), ForLog(call.Path));
             Respond(call, 500, new { ok = false, code = "settingsWrite", message = $"The settings could not be written ({_settings.Where}): {ex.Message}" });
         }
         return true;

@@ -129,7 +129,7 @@ public sealed class SharePointUploader
             await SetFieldsAsync(driveId, itemId, fields);
         else
             _log.LogWarning("SharePoint: {File} uploaded without any column values (no column templates resolved). Set them under {Place}.",
-                fileName, SettingsPaths.Pick("Settings > Outbound > company > Column templates", "Outbound > the document type > the company > SharePoint"));
+                fileName, "Outbound > the document type > the company > SharePoint");
     }
 
     // ── Graph plumbing ──────────────────────────────────────────────────────
@@ -329,7 +329,7 @@ public sealed class SharePointUploader
         _log.LogError(
             "SharePoint: the file was uploaded but its columns were NOT set ({Status}): {Error}. " +
             "The document itself is fine and processing continues; fix the column names {Place}.",
-            (int)resp.StatusCode, summary, SettingsPaths.Pick("in Settings", "on its SharePoint destination under Outbound"));
+            (int)resp.StatusCode, summary, "on its SharePoint destination under Outbound");
 
         await LogAvailableColumnsAsync(driveId, fields.Keys);
     }

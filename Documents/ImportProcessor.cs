@@ -113,7 +113,7 @@ public sealed class ImportProcessor
                 string? fileName = file is null ? null : FileNameFor(d, id, file.Name);
                 var csv = MakeCsv(d, record, flow.Produce, flow.DataAreaId, fileName is null ? "" : destination.FileLocation(target, fileName));
                 if (csv.Problems.Count > 0)
-                    throw new InvalidOperationException(string.Join(" ", csv.Problems) + $" Correct the columns of the flow in {SettingsPaths.Pick("Settings > Inbound", "Inbound")}.");
+                    throw new InvalidOperationException(string.Join(" ", csv.Problems) + " Correct the columns of the flow in Inbound.");
                 string csvName = csv.FileName;
                 string text = csv.Text;
 

@@ -95,7 +95,7 @@ function SourceSetting({ flow, setting, all, ro }: { flow: any; setting: any; al
   const settings = flow.Source.Settings || {};
   const depends = setting.dependsOn ? all.find((s: any) => s.key === setting.dependsOn) : null;
   const ready = !setting.dependsOn || String(settings[setting.dependsOn] || "").trim().length > 0;
-  const { choices, note, loading } = useChoices(flow, setting.lookup, ready);
+  const { choices, note, loading } = useChoices(flow, setting.lookup, ready, all);
   const id = `inbound-source-${setting.key}`;
   const value = String(settings[setting.key] || "");
   const set = (v: string, label?: string) => change((d) => I.setSourceSetting(d, flow.Id, setting.key, v, label));
@@ -172,7 +172,7 @@ export function DestinationTab({ flow, source, destinations, ro }: { flow: any; 
   const saveFile = String(s.SaveFile).toLowerCase() === "true";
   const set = (changes: { connection?: string; settings?: Record<string, any> }) => change((dr) => I.setDestination(dr, flow.Id, changes));
   const overlap = target ? I.filePrefixProblem(target) : "";
-  const fields = useChoices(flow, source?.fieldsLookup || "fields", Boolean(source));
+  const fields = useChoices(flow, source?.fieldsLookup || "fields", Boolean(source), source?.settings);
   const tables = fields.choices.filter((c) => c.detail === "table");
   const produce = flow.Produce.Settings || {};
   const culture = produce.Culture || "de-DE";
@@ -318,7 +318,7 @@ type Preview = "busy" | { ok: boolean; message: string; lines?: string[]; values
 
 export function ColumnsTab({ flow, source, ro }: { flow: any; source: any; ro: boolean }) {
   const columns: { Name: string; Value: string }[] = flow.Produce.Columns || [];
-  const fields = useChoices(flow, source?.fieldsLookup || "fields", Boolean(source));
+  const fields = useChoices(flow, source?.fieldsLookup || "fields", Boolean(source), source?.settings);
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [preview, setPreview] = useState<Preview>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -446,8 +446,8 @@ export function ColumnsTab({ flow, source, ro }: { flow: any; source: any; ro: b
           </div>
         )}
         <p className="field-hint">
-          {"{FIELD}"} takes a field of the document, {"{TABLE.COLUMN}"} a column of the table the rows come from, {"{FIELD:date}"} writes a date in the
-          format chosen under Goes to, {"{DataAreaId}"} the company and {"{FilePath}"} where the file was saved.
+          {"{FIELD}"} takes a field of the document, {"{TABLE.COLUMN}"} a column of the table the rows come from, {"{DataAreaId}"} the company and{" "}
+          {"{FilePath}"} where the file was saved. Dates and numbers are written as chosen under Numbers and dates.
         </p>
         {status && <Result ok={status.ok}>{status.message}</Result>}
         {preview === "busy" && <p className="muted">Reading one ready {source?.recordNoun || "document"} from {source?.name || "the document system"}.</p>}

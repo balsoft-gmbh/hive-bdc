@@ -20,6 +20,18 @@ public static partial class CsvFile
     [GeneratedRegex(@"\{([A-Za-z0-9_]+)(?:\.([A-Za-z0-9_]+))?\}")]
     private static partial Regex Placeholder();
 
+    [GeneratedRegex(@"\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?):[^{}]*\}")]
+    private static partial Regex FormattedPlaceholder();
+
+    /// <summary>
+    /// Columns whose template holds a {NAME:format} form. The CSV knows no format part (dates and numbers follow the
+    /// flow's culture), so such a template would land in the CSV as literal text. Checked on Save and Preview only, so a
+    /// flow that runs keeps running.
+    /// </summary>
+    public static IEnumerable<string> TemplateProblems(IEnumerable<ColumnOptions> columns)
+        => columns.SelectMany(c => FormattedPlaceholder().Matches(c.Value ?? "").Select(m =>
+            $"Column {c.Name}: {m.Value} is not a placeholder here. Write {{{m.Groups[1].Value}}}; dates and numbers are written as chosen under Numbers and dates."));
+
     public static string Build(SourceRecord record, IReadOnlyList<ColumnOptions> columns, string? rowsFrom, string delimiter,
         CultureInfo culture, IReadOnlyDictionary<string, string> extra, List<string> problems)
     {

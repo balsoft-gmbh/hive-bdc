@@ -1263,12 +1263,12 @@ read the same container, queue or subscription share one staging folder. Calls u
 completed; without access it answers the role command), and
 `GET /export/sample?type=&company=` gives the top-level fields of the newest document of
 that type and company that went through. A document that waits because its company has
-no entry names its type and company in the history. On an Azure instance the service's
-messages name the console's pages ("Outbound > Sales invoice > Companies", "Connections")
-and, after a switch is turned on again, Retry in the document history, which also works for
+no entry names its type and company in the history. The service's messages name the pages
+both apps share ("Outbound > Sales invoice > Companies", "Connections"); until 1.17.0 the
+Windows ones said "Settings > ...", a window the app no longer has. After a switch is turned
+on again, an Azure instance names Retry in the document history, which also works for
 documents from Blob Storage and Service Bus because their staged copy stays on the instance
-(the blob stays under error/, the message dead-lettered); the Windows app keeps its
-"Settings > ..." wording.
+(the blob stays under error/, the message dead-lettered); Windows names the input folder.
 
 **Connections** (`/connections/`) lists every connection with its kind, how it signs in, how
 many use it and its state; the name opens it (`?open={id}`) with Test, Remove (refused while a
@@ -1411,7 +1411,10 @@ from a template: `{FIELD}` (a field by its internal name), `{TABLE.COLUMN}` (a c
 the current table row when the rows come from a DocuWare table field), `{DWDOCID}` or
 `{ID}` (the document's id), `{DataAreaId}` (the company) and `{FilePath}`. With a table
 chosen, every table row becomes a CSV row with the other columns repeated. Two switched-on
-flows that would pick up the same documents are refused on Save.
+flows that would pick up the same documents are refused on Save. A template has no format
+part: dates and numbers follow **Numbers and dates**, so `{FIELD:date}` (the form of the
+outbound SharePoint templates) is refused on Save and named by the preview; a flow saved
+with one before 1.17.0 keeps running and writes it as text.
 
 The CSV is UTF-8, with a byte order mark in a folder (as AX reads it) and without one in
 Blob Storage and Service Bus (an F&O receive flow would read the mark as part of the first
@@ -1460,6 +1463,45 @@ its own name:
 A Service Bus destination is `{ "Kind": "servicebus", "Connection": "fo-bus", "Settings": { "Queue":
 "bdc-inbound", "SaveFile": "true", "FileConnection": "fo-storage", "FileContainer": "erp-files",
 "FilePrefix": "vendor/" } }`.
+
+#### Vendor invoices into Dynamics 365 F&O
+
+The vendor invoice import of the Hive BDC model in F&O (its Blob Storage, Service Bus or
+HTTPS receive flow) reads the CSV by column name. Every column below must be in the header
+row, empty where it does not apply: a missing column stops the import of that CSV. The
+order does not matter and other columns are ignored. The model splits on `;`, reads numbers
+in German (`1234,5`) and dates as day, month, year (`31.12.2026`), so this flow keeps the
+separator `;` and **Numbers and dates** on German. Each row is one invoice line; rows with
+the same `DOCID` are one invoice and must carry the same header values, or the CSV is
+refused. A row without `DOCID` is skipped, and a `DOCID` imported before is refused.
+
+| Column | Level | Content |
+| --- | --- | --- |
+| `DOCID` | header | the document's id in the document system (`{ID}` or `{DWDOCID}`), required |
+| `InvoiceType` | header | `InvoiceJournal`, `PendingInvoice` or `PurchaseOrderInvoice`; any other value is refused |
+| `InvoiceId` | header | the vendor's invoice number |
+| `PurchId` | header | the purchase order of a purchase order invoice |
+| `InvoiceDate` | header | the invoice (document) date |
+| `Date` | header | the posting date; empty means the invoice date |
+| `DueDate` | header | the due date |
+| `CurrencyCode` | header | for example `EUR` |
+| `PdfLink` | header | the invoice file, usually `{FilePath}` |
+| `ResponseLink` | header | stored with the invoice |
+| `DocuwareUser` | header | stored with the invoice |
+| `AccountType` | line | the account type of the line (`Ledger`, `Vend`, `Cust`, ...) |
+| `AccountNumber` | line | the account of that type |
+| `ItemId` | line | the item of a purchase order line |
+| `PurchQty` | line | the quantity |
+| `PurchPrice` | line | the unit price |
+| `PaymentTerm` | line | the terms of payment |
+| `PaymentMode` | line | the method of payment |
+| `PostingText` | line | the line text (quotes are removed) |
+| `DebitAmount`, `CreditAmount` | line | the amounts of an invoice journal line |
+| `Department`, `CostCenter`, `CostUnit` | line | the first three financial dimensions |
+| `TaxGroup`, `TaxItemGroup` | line | the sales tax group and the item sales tax group |
+
+For an invoice journal, F&O takes the net, VAT and total amounts of the invoice from its
+`Ledger` lines (debit minus credit).
 
 ### Document history
 

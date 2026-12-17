@@ -204,7 +204,7 @@ public sealed partial class DocumentProcessor
         var type = _registry.Resolve(opts, typeId, data.Party, seed, out _);
         if (!type.Discovered && !opts.DocumentTypes.Contains(type))
             throw new InvalidOperationException(
-                $"Document type '{type.Id}' was removed in {SettingsPaths.Pick("Settings > Outbound", "Outbound")}. Add it again (New document type, ID {type.Id}), then {SettingsPaths.Pick("drop the pair back into the input folder", "press Retry in the document history")}.");
+                $"Document type '{type.Id}' was removed in Outbound. Add it again (New document type, ID {type.Id}), then {SettingsPaths.Pick("drop the pair back into the input folder", "press Retry in the document history")}.");
         // Known before the route, so a document that waits for its company's entry names both in the history.
         var known = HistoryOf(input);
         known.DocumentType = type.Id;
@@ -214,7 +214,7 @@ public sealed partial class DocumentProcessor
                     ?? (type.Discovered && seed is not null ? _registry.AddCompany(type, seed) : null)
                     ?? throw new PendingDocumentException(
                         $"Document type '{type.Id}' has no route for company '{company ?? "(not in the JSON, folder serves several)"}' " +
-                        $"({SettingsPaths.Pick("Settings > Outbound", "Outbound")} > {type.EffectiveDisplayName} > Companies). Add that company; {SettingsPaths.Pick("the pair remains pending", "the document waits until then")}.");
+                        $"(Outbound > {type.EffectiveDisplayName} > Companies). Add that company; {SettingsPaths.Pick("the pair remains pending", "the document waits until then")}.");
         var documentNumber = data.ResolveNumber(documentId);
         string area = company ?? route.DataAreaId;
         // The history names the company as it is set up (F&O sends dataAreaId in lower case); the delivery key and the
@@ -237,10 +237,10 @@ public sealed partial class DocumentProcessor
         // ── 2. may it be processed? ───────────────────────────────────────
         if (!type.Enabled)
             throw new InvalidOperationException(
-                $"Document type '{type.Id}' is switched off in {SettingsPaths.Pick("Settings > Outbound", "Outbound")}. Switch it on, then {SettingsPaths.Pick("drop the pair back into the input folder", "press Retry in the document history")}.");
+                $"Document type '{type.Id}' is switched off in Outbound. Switch it on, then {SettingsPaths.Pick("drop the pair back into the input folder", "press Retry in the document history")}.");
         if (!route.IsOn)
             throw new InvalidOperationException(
-                $"Company '{route.DataAreaId}' of document type '{type.Id}' is switched off in {SettingsPaths.Pick("Settings > Outbound", "Outbound")} > {type.EffectiveDisplayName}. " +
+                $"Company '{route.DataAreaId}' of document type '{type.Id}' is switched off in Outbound > {type.EffectiveDisplayName}. " +
                 $"Switch it on, then {SettingsPaths.Pick("drop the pair back into the input folder", "press Retry in the document history")}.");
 
         var handler = DocumentHandlers.For(type.Handler);
@@ -290,7 +290,7 @@ public sealed partial class DocumentProcessor
         // delivery from the ledger and updates that document.
         if (!route.SharePoint.Enabled)
             _log.LogInformation("[{Tag}] {Id}: SharePoint upload skipped: SharePoint is off for {Type} / company {Area} ({Place}).",
-                tag, documentId, type.Id, route.DataAreaId, SettingsPaths.Pick("Settings > Outbound", "Outbound"));
+                tag, documentId, type.Id, route.DataAreaId, "Outbound");
 
         string? targetSite = null;
         string deliveryKey = $"{area}|{type.Id}|{documentId}|{Path.GetFileName(output.File)}";

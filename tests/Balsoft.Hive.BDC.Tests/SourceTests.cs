@@ -165,6 +165,35 @@ public sealed class SourceTests : IDisposable
         Assert.Empty(InboundChecks.Problems(new[] { a, b }, registry, runtime));
     }
 
+    [Theory]
+    [InlineData("{Vendor:date}", true)]
+    [InlineData("{ITEMS.DATE:yyyy}", true)]
+    [InlineData("{Vendor}", false)]
+    [InlineData("{ITEMS.DATE}", false)]
+    [InlineData("Paid: {Vendor}", false)]
+    [InlineData("{FilePath}", false)]
+    public void OnlyATemplateWithAFormatPartIsNamed(string template, bool named)
+        => Assert.Equal(named, CsvFile.TemplateProblems(new[] { new ColumnOptions { Name = "C", Value = template } }).Any());
+
+    [Fact]
+    public void ATemplateWithAFormatPartIsRefusedOnSaveAndNamedInThePreviewWhileARunGoesOn()
+    {
+        var source = new FakeSource();
+        var registry = ConnectorRegistry.BuiltIn();
+        registry.RegisterSource("fake", _ => source);
+        var options = Options(change: f => f.Produce.Columns.Add(new ColumnOptions { Name = "Date", Value = "{Vendor:date}" }));
+
+        var problems = InboundChecks.Problems(options.Flows, registry, new SourceRuntime(new BDCOptions(), NullLogger.Instance));
+        Assert.Contains("Inbound flow \"Vendor invoices\" (DEMF): Column Date: {Vendor:date} is not a placeholder here. Write {Vendor}; " +
+                        "dates and numbers are written as chosen under Numbers and dates.", problems);
+
+        var record = source.ReadAsync(options.Flows[0].Source, "a1").GetAwaiter().GetResult();
+        var preview = InboundPreview.Build(source.Descriptor, record, options.Flows[0].Produce, "DEMF", null, options);
+        Assert.Contains(preview.Problems, p => p.StartsWith("Column Date: {Vendor:date} is not a placeholder here."));
+
+        Assert.Equal(1, Processor(source).RunOnce(options, License).Processed);
+    }
+
     [Fact]
     public void AnOlderInboundEntryWithoutTypeOrCompanyStillLoads()
     {

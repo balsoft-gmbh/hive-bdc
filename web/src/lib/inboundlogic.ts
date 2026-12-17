@@ -345,6 +345,35 @@ export function flowConnectionUses(flows: any, id: any) {
   return uses;
 }
 
+type SettingSpec = { key: string; lookup?: string | null; dependsOn?: string | null };
+
+/**
+ * The source settings a dropdown's list is read from: the dependsOn chain of the settings that use the lookup, and for
+ * a lookup no setting uses (the field list) every setting another one depends on. Null without the source's settings.
+ */
+export function choicesDependOn(lookup: string, specs: SettingSpec[] | null | undefined): string[] | null {
+  if (!specs || specs.length === 0) return null;
+  const parentOf = new Map(specs.map((s) => [s.key, s.dependsOn || '']));
+  const owners = specs.filter((s) => s.lookup === lookup);
+  const pending = (owners.length > 0 ? owners : specs).map((s) => s.dependsOn || '').filter(Boolean);
+  const keys = new Set<string>();
+  while (pending.length > 0) {
+    const key = pending.pop()!;
+    if (keys.has(key)) continue;
+    keys.add(key);
+    const parent = parentOf.get(key);
+    if (parent) pending.push(parent);
+  }
+  return [...keys].sort();
+}
+
+/** What a dropdown's list is read again for: the source, its connection, the lookup and the settings it depends on. */
+export function choicesKey(f: any, lookup: string, specs: SettingSpec[] | null | undefined) {
+  const settings = f.Source.Settings || {};
+  const keys = choicesDependOn(lookup, specs) ?? Object.keys(settings).sort();
+  return JSON.stringify([f.Source.Kind, f.Source.Connection, lookup, keys.map((k) => [k, String(settings[k] ?? '')])]);
+}
+
 /** The request body of POST /sources/choices, /sources/sample and /sources/preview for a flow. */
 export function sourceRequest(f: any, lookup = '') {
   return {

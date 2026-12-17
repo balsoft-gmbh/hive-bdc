@@ -27,7 +27,7 @@ public sealed class MailDocumentTarget(MailOptions mail, MailSender? mailer) : I
         if (mailer is null)
         {
             log.LogInformation("[{Tag}] {Id}: mail skipped: document mail is not enabled.", tag, documentId);
-            return new DeliveryResult(Summary: $"Not mailed: document mail is not switched on {SettingsPaths.Pick("in Settings", "under Connections")}.", Skipped: true);
+            return new DeliveryResult(Summary: "Not mailed: document mail is not switched on under Connections.", Skipped: true);
         }
 
         var plan = mailer.PlanRecipients(data.Environment, data.RecipientEmail, data.RecipientEmailCc, ctx.Route.MailCc,
@@ -44,7 +44,7 @@ public sealed class MailDocumentTarget(MailOptions mail, MailSender? mailer) : I
             if (plan.Redirected)
                 throw new InvalidOperationException(
                     $"Mail is enabled and this document came from a '{plan.Environment}' system, but no redirect " +
-                    $"recipients are configured. Add them {SettingsPaths.Pick("in Settings > Connections > Document mail > Test recipients", "under Connections > Document mail")}.");
+                    "recipients are configured. Add them under Connections > Document mail > Test recipients.");
 
             log.LogWarning("[{Tag}] {Id}: no recipient e-mail in the document — mail skipped.", tag, documentId);
             return new DeliveryResult(Summary: "Not mailed: the document names no recipient.", Skipped: true);

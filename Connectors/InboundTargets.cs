@@ -148,7 +148,7 @@ public sealed class BlobInboundTarget(BDCOptions options, Func<ConnectionOptions
         var problems = new List<string>();
         var connection = options.Connection(target.Connection);
         if (connection is null)
-            problems.Add($"Choose the storage connection the ERP reads from (it is set up under {SettingsPaths.Pick("Settings > Connections", "Connections")}).");
+            problems.Add("Choose the storage connection the ERP reads from (it is set up under Connections).");
         else
             problems.AddRange(connection.Problems());
         if (target.Setting("Container").Length == 0) problems.Add("Set the container the ERP reads.");
@@ -211,15 +211,14 @@ public sealed class ServiceBusInboundTarget(BDCOptions options, Func<ConnectionO
     public IReadOnlyList<string> Problems(TargetOptions target)
     {
         var problems = new List<string>();
-        string connections = SettingsPaths.Pick("Settings > Connections", "Connections");
         var connection = options.Connection(target.Connection);
-        if (connection is null) problems.Add($"Choose the Service Bus connection the ERP reads from (it is set up under {connections}).");
+        if (connection is null) problems.Add("Choose the Service Bus connection the ERP reads from (it is set up under Connections).");
         else problems.AddRange(connection.Problems());
         if (Entity(target).Length == 0) problems.Add("Set the queue or topic the ERP reads.");
         if (InboundSettings.SavesFile(target))
         {
             var files = options.Connection(target.Setting("FileConnection"));
-            if (files is null) problems.Add($"Choose the storage the files go to (it is set up under {connections}).");
+            if (files is null) problems.Add("Choose the storage the files go to (it is set up under Connections).");
             else problems.AddRange(files.Problems());
             if (target.Setting("FileContainer").Length == 0) problems.Add("Set the container the files go to.");
         }

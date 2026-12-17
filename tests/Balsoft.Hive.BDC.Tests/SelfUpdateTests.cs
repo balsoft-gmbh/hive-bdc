@@ -52,6 +52,11 @@ public sealed class SelfUpdateTests : IDisposable
         public int Asked { get; private set; }
         public int Opened { get; private set; }
 
+        private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes once a download waits on the hold, so a test asserts while the update is really running.</summary>
+        public Task Waiting => _waiting.Task;
+
         public void Hold() => _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Release() => _held?.TrySetResult();
 
@@ -65,7 +70,11 @@ public sealed class SelfUpdateTests : IDisposable
         public async Task<Stream> Open(string url, CancellationToken ct)
         {
             Opened++;
-            if (_held is not null) await _held.Task;
+            if (_held is not null)
+            {
+                _waiting.TrySetResult();
+                await _held.Task;
+            }
             if (OpenError is not null) throw OpenError;
             return Body ?? (BreakDownload ? new BreakingStream(Zip) : new MemoryStream(Zip));
         }
@@ -239,9 +248,40 @@ public sealed class SelfUpdateTests : IDisposable
         Assert.Equal("", view.Available.Signature);
         Assert.Equal("", view.Available.EntrySignature);
         Assert.Equal("", view.LastCheck!.Available!.Url);
-        Assert.Equal(10, view.Available.Notes.Count);
-        Assert.All(view.Available.Notes, n => Assert.True(n.Length <= 300));
+        Assert.Equal(50, view.Available.Notes.Count);
+        Assert.All(view.Available.Notes, n => Assert.True(n.Length <= 600));
         Assert.DoesNotContain("sig=secret", JsonSerializer.Serialize(view));
+    }
+
+    [Fact]
+    public void EveryReleaseNoteOfTheNewestVersionFitsTheUpdatePage()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "HiveBDC.sln"))) dir = dir.Parent;
+        using var changelog = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "app", "HiveBDC.App", "Assets", "changelog.json")));
+        var newest = changelog.RootElement.GetProperty("releases")[0];
+        var notes = newest.GetProperty("changes").EnumerateArray().Select(n => n.GetString()!).ToList();
+        string version = newest.GetProperty("version").GetString()!;
+
+        Assert.True(notes.Count <= SelfUpdate.MaxNotes, $"{version} has {notes.Count} notes; the update page shows {SelfUpdate.MaxNotes}.");
+        Assert.All(notes, n => Assert.True(n.Length <= SelfUpdate.MaxNoteLength, $"{version}: {n.Length} characters: {n[..Math.Min(60, n.Length)]}"));
+    }
+
+    [Fact]
+    public async Task ALongNoteEndsAtAWholeWord()
+    {
+        string words = string.Join(" ", Enumerable.Repeat("Rechnungsausgangsbuch", 40));
+        string fits = new string('y', 600);
+        _feed.Manifest = Signed(Offer("1.8.1") with { Notes = [words, fits, new string('z', 700), .. Enumerable.Repeat("short", 60)] });
+        var update = Make();
+        await update.Check(CancellationToken.None);
+
+        var notes = update.Describe().Available!.Notes;
+        Assert.Equal(50, notes.Count);
+        Assert.EndsWith("Rechnungsausgangsbuch…", notes[0]);
+        Assert.True(notes[0].Length <= 600);
+        Assert.Equal(fits, notes[1]);
+        Assert.Equal(new string('z', 599) + "…", notes[2]);
     }
 
     [Fact]
@@ -381,6 +421,7 @@ public sealed class SelfUpdateTests : IDisposable
         var running = update.Run("Anna", CancellationToken.None);
         try
         {
+            await _feed.Waiting.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Contains("running", Make().Return("Ben").Message);
             Assert.Contains("running", Make().Schedule("Ben", tonight.AddHours(1)).Message);
             Assert.Contains("running", Make().Cancel("Ben").Message);

@@ -8,6 +8,11 @@ export async function mock(request: APIRequestContext, answers: Record<string, u
   expect(response.ok()).toBe(true);
 }
 
+/** The text as a regular expression that matches it literally. */
+export function escapeRegExp(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
 /** The non-GET calls the console made since the last reset. */
 export async function calls(request: APIRequestContext): Promise<{ method: string; path: string; body: any }[]> {
   return (await request.get("/__mock/calls")).json();
@@ -50,7 +55,7 @@ export async function headerNamesItsTerms(page: Page) {
     "Contact e-mail": "BT-43",
   };
   for (const [label, tag] of Object.entries(tags)) {
-    const named = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${tag}( \\*| XR)?$`);
+    const named = new RegExp(`^${escapeRegExp(label)} ${tag}( \\*| XR)?$`);
     await expect(page.locator("label.field", { hasText: named }), `${label}: ${tag}`).toHaveCount(1);
   }
 }

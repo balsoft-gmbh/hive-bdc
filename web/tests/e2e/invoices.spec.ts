@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { calls, headerNamesItsTerms, mock, watchCsp } from "./helpers";
+import { calls, escapeRegExp, headerNamesItsTerms, mock, watchCsp } from "./helpers";
 
 // Invoices made in Hive BDC next to the P2Plus ones (design 2026-12-06-p2plus-new-invoices.md): the source tag, the
 // P2Plus connector per company (C1, C4), the languages (L1, L3) and the roles. Synthetic data only.
@@ -477,7 +477,7 @@ for (const [from, to] of [
 ] as const) {
   test(`an old bookmark ${from} opens ${to} (C4)`, async ({ page }) => {
     await page.goto(from);
-    await expect(page).toHaveURL(new RegExp(to.replace(/[?/]/g, "\\$&") + "$"));
+    await expect(page).toHaveURL(new RegExp(escapeRegExp(to) + "$"));
   });
 }
 

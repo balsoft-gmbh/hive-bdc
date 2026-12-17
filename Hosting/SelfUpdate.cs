@@ -129,8 +129,8 @@ public sealed class SelfUpdate(
     private const string Busy = "An update is running already.";
     private const int MaxStarts = 3;
     private const long MaxPackageBytes = 1L << 30;
-    private const int MaxNotes = 10;
-    private const int MaxNoteLength = 300;
+    internal const int MaxNotes = 50;
+    internal const int MaxNoteLength = 600;
     private static readonly Regex PlainVersion = new(@"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}\z");
     private static readonly TimeSpan HealthyWithin = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan HealthRetry = TimeSpan.FromSeconds(30);
@@ -480,7 +480,7 @@ public sealed class SelfUpdate(
                 problem = "The feed entry is not signed by Balsoft, so Hive BDC ignores it.";
             }
         }
-        if (manifest is not null) manifest = manifest with { Notes = manifest.Notes.Take(MaxNotes).Select(n => n.Length > MaxNoteLength ? n[..MaxNoteLength] : n).ToList() };
+        if (manifest is not null) manifest = manifest with { Notes = manifest.Notes.Take(MaxNotes).Select(ShortNote).ToList() };
 
         state.LastCheck = new LastCheck
         {
@@ -563,6 +563,15 @@ public sealed class SelfUpdate(
     }
 
     private static UpdateManifest Public(UpdateManifest manifest) => manifest with { Url = "", Signature = "", EntrySignature = "" };
+
+    /// <summary>A note longer than <see cref="MaxNoteLength"/> ends at the last whole word with "…", at most MaxNoteLength characters.</summary>
+    internal static string ShortNote(string note)
+    {
+        if (note.Length <= MaxNoteLength) return note;
+        int cut = note.LastIndexOf(' ', MaxNoteLength - 1);
+        if (cut <= 0) cut = MaxNoteLength - 1;
+        return note[..cut].TrimEnd() + "…";
+    }
 
     public static bool IsNewer(string offered, string installed)
         => System.Version.TryParse(Core(offered), out var a) && System.Version.TryParse(Core(installed), out var b) && a > b;

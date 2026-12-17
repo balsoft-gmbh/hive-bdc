@@ -263,7 +263,7 @@ public static class SharePointFieldImport
             Format = SharePointFieldImportFile.FormatName,
             Version = SharePointFieldImportFile.CurrentVersion,
             Description = "Sample for " + id + " / " + area + ". Edit siteUrl, library, folder and fields, then use "
-                          + "\"Import columns…\" on this company entry in Settings. Field keys are the internal SharePoint "
+                          + "\"Import columns…\" on this company under Outbound. Field keys are the internal SharePoint "
                           + "column names; {property} takes a top-level field of the ERP JSON, {property:date} writes yyyy-MM-dd. "
                           + "One file can hold several document types and companies.",
             DocumentTypes =

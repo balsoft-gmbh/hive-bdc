@@ -405,7 +405,7 @@
                                     <Button Content="Add row" Command="{Binding AddColumnCommand}" Margin="0,0,6,6"/>
                                     <Button Content="Remove" Command="{Binding RemoveColumnCommand}" Margin="0,0,6,6" AutomationProperties.Name="Remove the selected column"/>
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource Hint}" Text="{}{FIELD} takes a field of the document, {TABLE.COLUMN} a column of the table the rows come from, {FIELD:date} writes a date."/>
+                                <TextBlock Style="{StaticResource Hint}" Text="{}{FIELD} takes a field of the document, {TABLE.COLUMN} a column of the table the rows come from, {DataAreaId} the company and {FilePath} where the file was saved. Dates and numbers are written as chosen under Numbers and dates."/>
                                 <TextBlock Text="{Binding StatusMessage}" Tag="{Binding StatusIsError}" Style="{StaticResource ResultText}" Margin="0,10,0,0"/>
                                 <Border Background="{StaticResource Hover}" CornerRadius="{StaticResource Radius}" Padding="10,8" Margin="0,8,0,0"
                                         Visibility="{Binding Preview.Count, Converter={StaticResource CountToVis}}">

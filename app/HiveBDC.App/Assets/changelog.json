@@ -3,7 +3,7 @@
   "releases": [
     {
       "version": "1.17.0",
-      "date": "2026-12-15",
+      "date": "2026-12-17",
       "changes": [
         "ZUGFeRD 2.6 / Factur-X 1.10, valid from 4 January 2027 (e-invoice library 1.4.0): ZUGFeRD invoices are checked against the new code lists. XRechnung stays at 3.0.2.",
         "An e-invoice whose total differs from the ERP's grossAmount is stopped: the files go to the error folder, the log and the document history name both totals and the lines that differ, and nothing is sent. Exports without grossAmount are not compared.",
@@ -34,7 +34,11 @@
         "The invoice editor asks only for what XRechnung or ZUGFeRD need. The seller's street is optional; city, postcode and IBAN only for XRechnung; the tax number or register number can stand in for the VAT ID where the rules allow it. An invoice made in the editor needs the buyer's name and country, postcode and city only for XRechnung; a correction no longer has to name the corrected invoice.",
         "An invoice made in the editor without a delivery or acceptance date no longer states the invoice date as delivery date (BT-72); the buyer is named as deliver-to party instead, which keeps XRechnung and ZUGFeRD valid. Invoices from ERP exports keep the invoice date when the export sends no delivery date.",
         "A P2Plus invoice without an acceptance date takes the Liefertermin as delivery or acceptance date in the editor, when it is not after the invoice date.",
-        "The invoice list, the document history, companies, inbound flows, outbound types and connections keep their search, sort and filters when you open an entry and go back. All invoices and the return after deleting a draft show the list with its search; an emptied search box shows all invoices again."
+        "The invoice list, the document history, companies, inbound flows, outbound types and connections keep their search, sort and filters when you open an entry and go back. All invoices and the return after deleting a draft show the list with its search; an emptied search box shows all invoices again.",
+        "Service messages on Windows name the pages of the app (Outbound, Inbound, Connections) instead of a Settings window the app no longer has.",
+        "Inbound CSV columns: the hint no longer offers {FIELD:date}, which the CSV never knew; dates and numbers follow Numbers and dates. Save refuses a column with such a form and the preview names it. A flow saved with one keeps running.",
+        "Inbound in the web console: the lists under Comes from (libraries, columns, values, file cabinets) are read again only when a setting they depend on changes, not on every change of the flow.",
+        "The update page of an Azure instance shows up to 50 release notes and ends a long note at a whole word. Until now it showed 10 and cut a note after 300 characters, also in the middle of a word."
       ]
     },
     {

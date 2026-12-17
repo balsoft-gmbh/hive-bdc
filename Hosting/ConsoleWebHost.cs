@@ -276,8 +276,8 @@ public sealed class ConsoleWebHost : BackgroundService
                 string needed = ApiRoles.Needed(call);
                 if (session is null ? needed != ApiRoles.Viewer : !ApiRoles.Allows(roles, needed))
                 {
-                    _log.LogWarning("Console: {User} has no role for {Method} {Path} (needs {Role}).", LocalStatusServer.ForLog(call.User ?? ""), call.Method,
-                        LocalStatusServer.ForLog(call.Path), needed);
+                    _log.LogWarning("Console: {User} has no role for {Method} {Path} (needs {Role}).", LocalStatusServer.ForLog(call.User ?? ""),
+                        LocalStatusServer.ForLog(call.Method), LocalStatusServer.ForLog(call.Path), needed);
                     await Write(http, 403, session is null
                         ? new { error = "Changes here need an Entra sign-in or the Hive BDC dashboard.", code = "instanceSignIn", args = new Dictionary<string, string>() }
                         : new { error = $"This needs the role {needed}.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = needed } });
@@ -290,12 +290,12 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         catch (Exception ex)
         {
-            _log.LogError(ex, "Console {Method} {Path} failed.", call.Method, LocalStatusServer.ForLog(call.Path));
+            _log.LogError(ex, "Console {Method} {Path} failed.", LocalStatusServer.ForLog(call.Method), LocalStatusServer.ForLog(call.Path));
             await Write(http, 500, new { error = "internal error" });
             return;
         }
         if (call.Method != "GET")
-            _log.LogInformation("Console {Method} {Path} answered {Status}.", call.Method, LocalStatusServer.ForLog(call.Path), call.Status);
+            _log.LogInformation("Console {Method} {Path} answered {Status}.", LocalStatusServer.ForLog(call.Method), LocalStatusServer.ForLog(call.Path), call.Status);
         http.Response.StatusCode = call.Status;
         foreach (var (name, value) in call.ResponseHeaders) http.Response.Headers[name] = value;
         if (call.ContentType is { } type)

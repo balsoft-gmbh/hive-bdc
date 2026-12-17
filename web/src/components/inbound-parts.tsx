@@ -40,13 +40,13 @@ export function SourceTiles({ sources, value, onChange, disabled }: { sources: a
 }
 
 /**
- * The values of one dropdown of a flow's source, read again when what it depends on changes. Without the setting it
- * depends on, or when the list cannot be read, it answers with a note, and the page lets the user type the value.
+ * The values of one dropdown of a flow's source, read again only when a setting it depends on changes (specs: the
+ * source's settings from GET /sources). Without the setting it depends on, or when the list cannot be read, it answers
+ * with a note, and the page lets the user type the value.
  */
-export function useChoices(flow: any, lookup: string | null | undefined, ready: boolean) {
+export function useChoices(flow: any, lookup: string | null | undefined, ready: boolean, specs: any[] | null | undefined) {
   const [answer, setAnswer] = useState<{ key: string; choices: Choice[]; note: string } | null>(null);
-  const settings = flow.Source.Settings || {};
-  const key = JSON.stringify([flow.Source.Kind, flow.Source.Connection, lookup, settings]);
+  const key = I.choicesKey(flow, lookup || "", specs);
   useEffect(() => {
     if (!lookup || !ready) return;
     let current = true;
@@ -56,7 +56,7 @@ export function useChoices(flow: any, lookup: string | null | undefined, ready: 
     return () => {
       current = false;
     };
-    // The key holds everything the request is made of.
+    // The key holds everything the list depends on; the request carries the other settings as they are at that moment.
   }, [key, ready]);
   const fresh = answer && answer.key === key ? answer : null;
   return { choices: fresh?.choices || [], note: fresh?.note || "", loading: Boolean(lookup && ready && !fresh) };

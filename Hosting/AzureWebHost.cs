@@ -247,7 +247,8 @@ public sealed class AzureWebHost : BackgroundService
         string needed = ApiRoles.Needed(call);
         if (!ApiRoles.Allows(user.Roles, needed))
         {
-            _log.LogWarning("Web host: {User} has no role for {Method} {Path} (needs {Role}).", LocalStatusServer.ForLog(user.Name), call.Method, LocalStatusServer.ForLog(call.Path), needed);
+            _log.LogWarning("Web host: {User} has no role for {Method} {Path} (needs {Role}).", LocalStatusServer.ForLog(user.Name), LocalStatusServer.ForLog(call.Method),
+                LocalStatusServer.ForLog(call.Path), needed);
             await Write(http, 403, new { error = $"This needs the role {needed}." });
             return;
         }
@@ -273,7 +274,8 @@ public sealed class AzureWebHost : BackgroundService
 
         await _api.Route(call);
         if (call.Method != "GET")
-            _log.LogInformation("Web host: {User} {Method} {Path} answered {Status}.", LocalStatusServer.ForLog(user.Name), call.Method, LocalStatusServer.ForLog(call.Path), call.Status);
+            _log.LogInformation("Web host: {User} {Method} {Path} answered {Status}.", LocalStatusServer.ForLog(user.Name), LocalStatusServer.ForLog(call.Method),
+                LocalStatusServer.ForLog(call.Path), call.Status);
         http.Response.StatusCode = call.Status;
         http.Response.ContentType = "application/json";
         http.Response.ContentLength = call.Answer.Length;
