@@ -24,7 +24,8 @@
         "Four business roles (Administrator, Finance manager, Finance user, Viewer) and a Users and roles page to assign them.",
         "The company name shows in the header of every page, and each company can have its own color.",
         "P2Plus: the debtor number is available as letterhead placeholder, and the invoice date is always the P2Plus invoice date.",
-        "A Word invoice no longer prints an empty last page."
+        "A Word invoice no longer prints an empty last page.",
+        "Only administrators and the service can read the file with the dashboard's access key. Until now every user who could sign in to the server could read it and change the settings with it."
       ]
     },
     {

@@ -78,7 +78,7 @@ public sealed partial class LocalStatusServer : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        WebApplication app;
+        WebApplication? app = null;
         int port;
         try
         {
@@ -95,6 +95,11 @@ public sealed partial class LocalStatusServer : BackgroundService
         catch (Exception ex)
         {
             _log.LogError(ex, "Local status API could not start; the desktop app will not see this service.");
+            if (app is not null)
+            {
+                await app.StopAsync(CancellationToken.None);
+                await app.DisposeAsync();
+            }
             return;
         }
 
@@ -367,8 +372,7 @@ public sealed partial class LocalStatusServer : BackgroundService
         // Publish the resolved log directory too, so the dashboard app can co-log into
         // the SAME rolling file the service writes (one unified, app-visible log).
         string json = JsonSerializer.Serialize(new { port, token = _token, logDir = _logDir });
-        // Written under a temporary name and moved, so the dashboard (and a test) never reads half a file.
-        Documents.CsvFile.WriteAtomic(Path.Combine(dir, EndpointFileName), System.Text.Encoding.UTF8.GetBytes(json));
+        EndpointFile.Write(Path.Combine(dir, EndpointFileName), Encoding.UTF8.GetBytes(json));
     }
 
     /// <summary>A caller-supplied value for the log, without line breaks that could fake further log entries.</summary>

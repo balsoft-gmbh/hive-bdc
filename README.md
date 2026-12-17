@@ -29,7 +29,9 @@ leaves it except to the recipients you configure. The dashboard talks to the
 service only over a loopback (`127.0.0.1`) API: a minimal ASP.NET Core (Kestrel)
 server on a port the system picks, with a bearer token; port and token are in
 `%ProgramData%\HiveBDC\app-endpoint.json`, and a request from any other address
-is refused.
+is refused. Only administrators and the service's account can read that file (its
+own ACL, nothing inherited from the folder), so the dashboard needs an elevated start
+and a standard user cannot call the API.
 
 ## Dashboard
 
