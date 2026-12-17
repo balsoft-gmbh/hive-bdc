@@ -5,6 +5,7 @@ import { ArrowLeft, Bold } from "lucide-react";
 import { amount, germanDay, money, parseAmount, parseGermanDay, toggleBold } from "@/lib/p2pluslogic";
 import type { ReworkDraft } from "@/lib/p2pluslogic";
 import { formatting } from "@/lib/format";
+import { useListHref } from "@/lib/list-state";
 import { Bt } from "./bt-fields";
 import { useT } from "./i18n";
 
@@ -152,10 +153,12 @@ export function EInvoiceFormat({
   );
 }
 
+/** Back to the invoice list as it was last shown in this tab (its search), else the plain list. */
 export function BackLink() {
   const { t } = useT();
+  const href = useListHref("invoices", "/invoices/");
   return (
-    <Link href="/invoices/" className="back-link">
+    <Link href={href} className="back-link">
       <ArrowLeft size={15} /> {t("common.back")}
     </Link>
   );

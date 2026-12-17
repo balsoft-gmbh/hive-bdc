@@ -64,11 +64,13 @@ public static class InvoiceTerms
         Add("BT-17", Optional, "");
         Add("BT-20", owed && payBy && !due ? Always : Optional, "BR-CO-25");
         Add("BT-22", Optional, "");
-        Add("BT-25", printed.Kind == "correction" ? Always : Optional, own is null ? "BR-55" : "HIVE");
+        Add("BT-25", Optional, "");
         Add("BT-26", Optional, "");
 
+        var categories = EInvoiceExport.Categories(draft);
+        var needs = EInvoiceExport.SellerNeeds(seller, categories).ToDictionary(n => n.Term);
         foreach (var term in SellerTerms)
-            Add(term, EInvoiceExport.SellerTerms.Contains(term) ? Always : Optional, term switch { "BT-27" => "BR-06", "BT-40" => "BR-09", _ => "HIVE" },
+            Add(term, needs.TryGetValue(term, out var need) ? need.XRechnungOnly ? XRechnung : Always : Optional, need?.Rule ?? "",
                 "companies", seller is null ? "" : null);
         // The mapper names the company where the contact has no name.
         Add("BT-41", XRechnung, "BR-DE-5", value: Value("BT-41").Length > 0 || seller is null ? null : Value("BT-27"));
@@ -78,18 +80,20 @@ public static class InvoiceTerms
         Add("BT-44", Always, "BR-07");
         Add("BT-48", category is "AE" or "K" ? Always : Optional, category == "K" ? "BR-IC-02" : "BR-AE-02");
         Add("BT-49", XRechnung, "PEPPOL-EN16931-R010");
-        Add("BT-50", own is null ? Optional : Always, "HIVE");
-        Add("BT-52", own is null ? XRechnung : Always, own is null ? "BR-DE-8" : "HIVE");
-        Add("BT-53", own is null ? XRechnung : Always, own is null ? "BR-DE-9" : "HIVE");
+        Add("BT-50", Optional, "");
+        Add("BT-52", XRechnung, "BR-DE-8");
+        Add("BT-53", XRechnung, "BR-DE-9");
         // The mapper writes DE for an empty country; an invoice made here is not issued without one.
-        Add("BT-55", Always, own is null ? "BR-11" : "HIVE", value: own is null && Value("BT-55").Length == 0 ? "DE" : null);
+        Add("BT-55", Always, "BR-11", value: own is null && Value("BT-55").Length == 0 ? "DE" : null);
         Add("BT-56", Optional, "");
         Add("BT-57", Optional, "");
         Add("BT-58", Optional, "");
-        // Without a delivery date the mapper writes the invoice date.
-        Add("BT-72", Always, "PEPPOL-EN16931-R008", value: Value("BT-72").Length == 0 ? Value("BT-2") : null);
+        bool period = Value("BT-73").Length > 0 || Value("BT-74").Length > 0;
+        Add("BT-72", categories.Contains("K") && !period ? Always : Optional, "BR-IC-11");
         Add("BT-73", Optional, "");
         Add("BT-74", Optional, "");
+        // Without a delivery date the mapper names the buyer as deliver-to party, so the CII delivery element is not empty.
+        Add("BT-70", Optional, "", "calculated", Value("BT-72").Length == 0 ? Value("BT-44") : "");
 
         Add("BT-109", Always, "BR-13", "calculated");
         Add("BT-110", Always, "BR-CO-14", "calculated");

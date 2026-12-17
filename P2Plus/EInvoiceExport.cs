@@ -30,8 +30,38 @@ public static partial class EInvoiceExport
 
     private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
 
-    /// <summary>The seller terms one plant needs; BT-41 to BT-43 fall back to the contact on the draft, else the clerk P2Plus names.</summary>
-    public static readonly string[] SellerTerms = ["BT-27", "BT-35", "BT-38", "BT-37", "BT-40", "BT-31", "BT-84"];
+    /// <summary>A seller term the e-invoice needs, the rule that asks for it and the term that may stand in for it.</summary>
+    public sealed record SellerNeed(string Term, string Rule, bool XRechnungOnly, string? Instead = null);
+
+    /// <summary>
+    /// The seller terms a plant needs: name (BR-06), country (BR-09), the VAT ID where the VAT categories ask for it (BR-IC-02,
+    /// BR-G-02; BR-S-02 and its kin take the tax number too) or where no register number names the seller (BR-CO-26);
+    /// XRechnung adds city (BR-DE-3), post code (BR-DE-4) and the IBAN its payment instructions are written from (BR-DE-1).
+    /// BT-41 to BT-43 fall back to the contact on the draft, else the clerk P2Plus names.
+    /// </summary>
+    public static List<SellerNeed> SellerNeeds(IReadOnlyDictionary<string, string>? seller, IReadOnlySet<string> categories)
+    {
+        bool Has(string term) => seller is not null && seller.TryGetValue(term, out var v) && v.Trim().Length > 0;
+        var needs = new List<SellerNeed> { new("BT-27", "BR-06", false), new("BT-40", "BR-09", false) };
+        string? vatOrTax = categories.FirstOrDefault(c => c is "S" or "Z" or "E" or "AE");
+        if (categories.Contains("K") || categories.Contains("G")) needs.Add(new("BT-31", categories.Contains("K") ? "BR-IC-02" : "BR-G-02", false));
+        else if (vatOrTax is not null && !Has("BT-32")) needs.Add(new("BT-31", $"BR-{vatOrTax}-02", false, "BT-32"));
+        else if (!Has("BT-30")) needs.Add(new("BT-31", "BR-CO-26", false, "BT-30"));
+        needs.Add(new("BT-37", "BR-DE-3", true));
+        needs.Add(new("BT-38", "BR-DE-4", true));
+        needs.Add(new("BT-84", "BR-DE-1", true));
+        return needs;
+    }
+
+    /// <summary>The VAT categories the lines get (BT-151): S above 0 %, the draft's category at 0 % (E without one).</summary>
+    public static HashSet<string> Categories(ReworkDraft draft)
+    {
+        var included = draft.Positions.Where(p => p.Included).ToList();
+        var categories = new HashSet<string>();
+        if (included.Any(p => p.VatRate != 0m)) categories.Add("S");
+        if (included.Any(p => p.VatRate == 0m)) categories.Add(draft.VatCategory.Trim().ToUpperInvariant() is { Length: > 0 } c ? c : "E");
+        return categories;
+    }
 
     public static WordInvoiceContent Content(ReworkDraft draft, InvoiceView printed, IReadOnlyDictionary<string, string>? seller, string format)
     {
@@ -157,8 +187,9 @@ public static partial class EInvoiceExport
         if (seller is null) problems.Add(MissingSeller(printed));
         if (draft.PeriodStart is { } start && draft.PeriodEnd is { } end && end < start)
             problems.Add($"The service period ends on {end.ToString("dd.MM.yyyy", German)} (BT-74), before it starts on {start.ToString("dd.MM.yyyy", German)} (BT-73).");
-        foreach (var term in SellerTerms.Where(t => seller is not null && !seller.ContainsKey(t)))
-            problems.Add($"Seller data of plant {printed.Plant}: {term} is missing in the settings.");
+        foreach (var need in SellerNeeds(seller, Categories(draft)).Where(n => seller is not null && (!n.XRechnungOnly || format == XRechnung)
+            && (!seller.TryGetValue(n.Term, out var v) || v.Trim().Length == 0)))
+            problems.Add($"Seller data of plant {printed.Plant}: {need.Term}{(need.Instead is { } i ? " or " + i : "")} is missing in the settings ({need.Rule}).");
 
         foreach (var missing in draft.Attachments.Where(a => files is null || files.All(f => f.File.Id != a.Id)))
             problems.Add($"The attached file {missing.Name} is missing (BT-125).");
@@ -170,7 +201,7 @@ public static partial class EInvoiceExport
         if (problems.Count > 0) return new ExportResult(null, "", "", problems, warnings);
 
         var data = AxDocument.Parse(read.Json.ToJsonString());
-        var invoice = InvoiceMapper.Map(data, warnings.Add);
+        var invoice = InvoiceMapper.Map(data, warnings.Add, issueDateAsDeliveryDate: false);
         foreach (var (file, content) in files ?? [])
             invoice.SupportingDocuments.Add(new SupportingDocument
             {

@@ -12,6 +12,7 @@ import { editPath, listed, today, type CompanyList } from "@/components/companie
 import { problemText } from "@/i18n";
 import { api } from "@/lib/api";
 import { hasP2Plus, numberExample } from "@/lib/p2pluslogic";
+import { isRecord, isText, useSessionState } from "@/lib/list-state";
 
 // The companies that issue invoices, as a list (design 2026-12-07-companies-list-and-one-card.md): a click on a company
 // opens its edit page, "New company" an empty one. The service refuses a list in which two companies claim the same
@@ -25,10 +26,10 @@ export default function CompaniesPage() {
   const me = useEditorMe();
   const [list, setList] = useState<CompanyList | null>(null);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<string>();
-  const [direction, setDirection] = useState<string>();
-  const [filters, setFilters] = useState<ColumnFilters>({});
+  const [search, setSearch] = useSessionState("companies.search", "", isText);
+  const [sort, setSort] = useSessionState<string | undefined>("companies.sort", undefined, isText);
+  const [direction, setDirection] = useSessionState<string | undefined>("companies.direction", undefined, isText);
+  const [filters, setFilters] = useSessionState<ColumnFilters>("companies.filters", {}, isRecord<ColumnFilters>);
 
   useEffect(() => {
     api<CompanyList>("/invoices/companies")

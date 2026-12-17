@@ -12,6 +12,7 @@ import { InvoiceImport } from "@/components/invoice-import";
 import { InvoiceTable } from "@/components/invoice-table";
 import { kindKey } from "@/i18n";
 import { api } from "@/lib/api";
+import { useRememberList } from "@/lib/list-state";
 import { hasP2Plus, listUsesP2Plus, OWN_KINDS, type CompanyState, type InvoiceHit, type OwnAnswer } from "@/lib/p2pluslogic";
 
 type Status = { licensed: boolean; database: string; problem: string | null };
@@ -89,6 +90,7 @@ function InvoiceList() {
   const [making, setMaking] = useState(false);
   const [changes, setChanges] = useState(0);
   const { list, code, error: companyError } = useCompany();
+  useRememberList("invoices", "/invoices/", search ? `q=${encodeURIComponent(search)}` : "");
   const me = useEditorMe();
   const company = list?.companies.find((c) => c.code === code);
   const p2plus = list ? listUsesP2Plus(list) : false;
@@ -190,7 +192,11 @@ function InvoiceList() {
           aria-label={t("list.search")}
           placeholder={companyP2Plus || (!company && p2plus) ? t("list.searchPlaceholder") : t("list.searchPlaceholderPlain")}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            // An emptied box shows all invoices again without pressing Search.
+            if (e.target.value.trim() === "" && search !== "") router.replace("/invoices/");
+          }}
         />
         <button className="button primary" type="submit">
           {t("list.searchButton")}

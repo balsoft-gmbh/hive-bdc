@@ -72,7 +72,7 @@ Without these keys the receiver's validator rejects the invoice, and the Hive BD
 | `recipientEmail` (or `buyerElectronicAddress`) | BT-49 | required, PEPPOL-EN16931-R010 | optional |
 | `paymentTermsText` or `dueDate` | BT-20 / BT-9 | required when an amount is due, BR-CO-25 | the same |
 | `bankIban` or `bankAccounts` | BT-84 | payment instructions are required (BR-DE-1), the account for a bank transfer (BR-61) | the account for a bank transfer (BR-61) |
-| `deliveryDate` | BT-72 | the issue date is used without it | the same |
+| `deliveryDate` | BT-72 | the issue date is used without it (invoices made in the editor write none) | the same |
 | `deliveryCity`, `deliveryPostcode` | BT-77, BT-78 | only when a deliver-to address is sent, BR-DE-10, BR-DE-11 | optional |
 | `vatNote` | BT-120 | the exemption reason for VAT category E, AE, K, G or O; without it Hive BDC writes the category's default ("Exempt from VAT", "Reverse charge", "Intra-community supply", "Export outside the EU", "Not subject to VAT") | the same |
 

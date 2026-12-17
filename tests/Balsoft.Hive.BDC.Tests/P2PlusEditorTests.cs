@@ -20,11 +20,12 @@ public sealed class P2PlusEditorTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { /* best effort */ }
     }
 
-    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null, bool noPosting = false, DateTime? value = null) => P2PlusRow.Of(
+    private static P2PlusRow Invoice(string no = "M-2026-AR-21001", string art = "A", decimal gross = 119m, string original = "", DateTime? date = null, bool noPosting = false, DateTime? value = null,
+        DateTime? termin = null) => P2PlusRow.Of(
         ("RECHNUNG", no + "   "), ("AOWERK", "12"), ("AOZIELGRP", "C"), ("AOPRODGRP", ""), ("ART", art),
         ("DATUM", date ?? new DateTime(2026, 3, 10)), ("BUCHUNGSPERIODE", noPosting ? null : new DateTime(2026, 3, 31)), ("PROJEKT", "P-1"),
         ("RECHNUNGADR", ""), ("ADRESSE", "K100"), ("AUFTRAG", "M-2025-AB-10001"), ("IHREBESTELLUNG", "PO 7"),
-        ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", null), ("FIRMA", "F1"),
+        ("BESTELLDATUM", new DateTime(2025, 11, 2)), ("IHRTEXT", "ref"), ("TERMIN", termin), ("FIRMA", "F1"),
         ("NETTOERLOES", 100m), ("USTPREIS", 19m), ("BRUTTO", gross), ("AOBETREFF", "Line one\r\n  Line   two\r\n\r\n"),
         ("VERTRETER", "V1"), ("PERSONAL", "S1"), ("AOURRECHNUNG", original), ("VALUTADATUM", value));
 
@@ -78,6 +79,22 @@ public sealed class P2PlusEditorTests : IDisposable
     [Fact]
     public void AcceptanceAfterTheInvoiceDateIsNotPrinted()
         => Assert.Null(P2PlusInvoiceMapper.Map(Record(accepted: new DateTime(2026, 3, 11))).AcceptanceDate);
+
+    /// <summary>Without an acceptance date the Liefertermin (TERMIN) fills the field, by the same rule: not after the invoice date.</summary>
+    [Theory]
+    [InlineData("2026-03-01", "2026-03-05", "2026-03-01")]
+    [InlineData(null, "2026-03-05", "2026-03-05")]
+    [InlineData(null, "2026-03-10", "2026-03-10")]
+    [InlineData(null, "2026-03-11", null)]
+    [InlineData("2026-03-11", "2026-03-05", "2026-03-05")]
+    [InlineData(null, null, null)]
+    public void WithoutAnAcceptanceDateTheLieferterminFillsTheField(string? accepted, string? termin, string? expected)
+    {
+        static DateTime? Day(string? text) => text is null ? null : DateTime.ParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var printed = P2PlusInvoiceMapper.Map(Record(Invoice(termin: Day(termin)), accepted: Day(accepted)));
+        Assert.Equal(expected, printed.AcceptanceDate?.ToString("yyyy-MM-dd"));
+        Assert.Equal(expected, ReworkEngine.Propose(printed, new Dictionary<string, InvoiceView?>()).AcceptanceDate?.ToString("yyyy-MM-dd"));
+    }
 
     [Theory]
     [InlineData("R", "2026-04-09", "2026-04-09", "2026-04-09")]
@@ -819,7 +836,8 @@ public sealed class P2PlusEditorTests : IDisposable
         foreach (var name in new[] { "ContractReferencedDocument", "AdditionalReferencedDocument", "BillingSpecifiedPeriod" }) Assert.Empty(xml.Descendants(Ram + name));
         Assert.Null(xml.Descendants(Ram + "BuyerTradeParty").Single().Element(Ram + "DefinedTradeContact"));
         Assert.DoesNotContain("Auftragsnummer", xml.ToString());
-        Assert.Equal("20260310", Day(xml, "ActualDeliverySupplyChainEvent"));
+        Assert.Empty(xml.Descendants(Ram + "ActualDeliverySupplyChainEvent"));
+        Assert.Equal("Example GmbH", xml.Descendants(Ram + "ShipToTradeParty").Single().Element(Ram + "Name")?.Value);
     }
 
     [Theory] // H2

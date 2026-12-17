@@ -161,6 +161,20 @@ test("a line opens the invoices of the file, the P2Plus invoice or the steps of 
   await expect(page.locator("tbody tr")).toHaveCount(6);
 });
 
+test("the steps of a document go back to the list with its search", async ({ page, request }) => {
+  await mock(request, {
+    ...lists,
+    "GET /history": { events: [{ id: 42, at: "2026-12-16 09:30:00", documentId: "SI-0042", documentNumber: "RE-42", step: "done", state: "ok", message: "Delivered." }] },
+  });
+  await page.goto("/history/?search=SI");
+  await page.getByRole("link", { name: "SI-0042" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Steps of RE-42");
+  await expect(page.locator(".back-link")).toHaveAttribute("href", "/history/?search=SI");
+  await page.locator(".back-link").click();
+  await expect(page).toHaveURL(/\/history\/\?search=SI$/);
+  await expect(page.getByLabel("Search", { exact: true })).toHaveValue("SI");
+});
+
 test("source, company, result and user filter the list, and the address can ask for a filter", async ({ page, request }) => {
   await mock(request, lists);
   await page.goto("/history/?source=excel&company=HO");

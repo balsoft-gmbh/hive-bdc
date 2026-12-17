@@ -30,7 +30,11 @@
         "Only administrators and the service can read the file with the dashboard's access key. Until now every user who could sign in to the server could read it and change the settings with it.",
         "The service runs under any Windows account, also one changed later under services.msc: Setup gives the service its own SID (NT SERVICE\\HiveBDC) and grants it %ProgramData%\\HiveBDC and appsettings.json. Until now an account other than LocalSystem could not write the database or save the settings.",
         "A settings save no longer fails now and then with \"Access to the path is denied\" when the console reads the companies at the same moment.",
-        "The dashboard no longer loses the service until its next restart when it reads the service's connection file just as the service starts."
+        "The dashboard no longer loses the service until its next restart when it reads the service's connection file just as the service starts.",
+        "The invoice editor asks only for what XRechnung or ZUGFeRD need. The seller's street is optional; city, postcode and IBAN only for XRechnung; the tax number or register number can stand in for the VAT ID where the rules allow it. An invoice made in the editor needs the buyer's name and country, postcode and city only for XRechnung; a correction no longer has to name the corrected invoice.",
+        "An invoice made in the editor without a delivery or acceptance date no longer states the invoice date as delivery date (BT-72); the buyer is named as deliver-to party instead, which keeps XRechnung and ZUGFeRD valid. Invoices from ERP exports keep the invoice date when the export sends no delivery date.",
+        "A P2Plus invoice without an acceptance date takes the Liefertermin as delivery or acceptance date in the editor, when it is not after the invoice date.",
+        "The invoice list, the document history, companies, inbound flows, outbound types and connections keep their search, sort and filters when you open an entry and go back. All invoices and the return after deleting a draft show the list with its search; an emptied search box shows all invoices again."
       ]
     },
     {

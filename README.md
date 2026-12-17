@@ -1187,7 +1187,10 @@ Policy with the hashes of its own inline scripts (`csp.json`, written by
 `web/scripts/csp-hashes.ts` at build time), so no other inline script runs; styles may be
 inline because Fluent UI writes them at run time. The page loads nothing from outside; logo
 and fonts come with it, the fonts with their licence texts. The logo and the name Hive BDC
-lead back to the overview from every page.
+lead back to the overview from every page. Every list keeps its search, sort and filters
+for the browser tab (`web/src/lib/list-state.ts`, sessionStorage), so going back from an
+entry shows the list as it was; the back links of the invoice editor and the document steps
+return to the list's last address.
 
 Developing: `cd web && npm ci`, then `npm run dev` (forwards `/api` to a running instance,
 `HIVEBDC_API_URL`, default `http://127.0.0.1:5080`). Tests: `npm run check` (type check,

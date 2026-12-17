@@ -144,10 +144,7 @@ public sealed class OwnInvoice
     {
         var problems = new List<EditorMessage>();
         if (!Kinds.Contains(Kind)) problems.Add(new("kindUnknown", $"Unknown kind '{Kind}': invoice, prepayment or correction.", ("kind", Kind)));
-        if (Kind == "correction" && CorrectedNumber.Trim().Length == 0) problems.Add(new("correctionNeedsNumber", "A correction names the invoice it corrects."));
         if (Buyer.Name.Trim().Length == 0) problems.Add(new("buyerName", "The buyer's name is missing."));
-        if (Buyer.Street.Trim().Length == 0 || Buyer.Postcode.Trim().Length == 0 || Buyer.City.Trim().Length == 0)
-            problems.Add(new("buyerAddress", "The buyer's address (street, postcode, city) is missing."));
         if (Buyer.Country.Trim().Length != 2) problems.Add(new("buyerCountry", "The buyer's country is missing (two letters, such as DE)."));
         if (!Draft.Positions.Any(p => p.Included)) problems.Add(new("noPosition", "The invoice has no position."));
         if (Draft.Positions.Any(p => p.Included && p.VatRate == 0m))

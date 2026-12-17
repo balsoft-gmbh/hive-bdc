@@ -271,7 +271,7 @@ public sealed class MapperReviewTests
         Assert.Null(inv.PurchaseOrderReference);
     }
 
-    // The delivery element must not be empty in CII (PEPPOL-EN16931-R008): the issue date stays BT-72 also next to a period.
+    // ERP JSON keeps the documented fallback (docs/erp-json-fields.md): the issue date is BT-72, also next to a period.
     [Theory]
     [InlineData("")]
     [InlineData(", \"servicePeriodFrom\": \"2026-09-01\", \"servicePeriodTo\": \"2026-09-30\"")]
@@ -280,6 +280,33 @@ public sealed class MapperReviewTests
         var (inv, _) = Map(Doc(extra));
         Assert.Equal(new DateTime(2026, 9, 22), inv.Delivery?.ActualDeliveryDate);
         Assert.Contains("<ram:ActualDeliverySupplyChainEvent>", System.Text.Encoding.UTF8.GetString(EInvoiceGenerator.BuildCiiXml(inv, InvoiceProfile.XRechnung)));
+    }
+
+    // Without the fallback no date is invented; the buyer as deliver-to party (BT-70) keeps the CII delivery element from being
+    // empty (R008), because XRechnung refuses a deliver-to address without city and post code (BR-DE-10, BR-DE-11).
+    [Theory]
+    [InlineData("", "XX", null)]
+    [InlineData(", \"servicePeriodFrom\": \"2026-09-01\", \"servicePeriodTo\": \"2026-09-30\"", "XX", null)]
+    [InlineData(", \"deliveryDate\": \"2026-09-15\"", null, "2026-09-15")]
+    [InlineData(", \"shipToName\": \"Baustelle\", \"shipToCity\": \"Bonn\", \"shipToPostcode\": \"53111\"", "Bonn", null)]
+    public void WithoutTheFallbackNoDateIsInvented(string extra, string? deliverTo, string? date)
+    {
+        var inv = InvoiceMapper.Map(Doc(extra, buyerCountry: "AT"), issueDateAsDeliveryDate: false);
+        var xml = System.Text.Encoding.UTF8.GetString(EInvoiceGenerator.BuildCiiXml(inv, InvoiceProfile.XRechnung));
+        Assert.Equal(date, inv.Delivery?.ActualDeliveryDate?.ToString("yyyy-MM-dd"));
+        Assert.Equal(date is not null, xml.Contains("<ram:ActualDeliverySupplyChainEvent>"));
+        switch (deliverTo)
+        {
+            case "XX":
+                Assert.Equal(("Kunde", null), (inv.Delivery!.PartyName, inv.Delivery.Address));
+                Assert.Matches(@"(?s)<ram:ShipToTradeParty>\s*<ram:Name>Kunde</ram:Name>\s*</ram:ShipToTradeParty>", xml);
+                break;
+            case null: Assert.Equal((null, null), (inv.Delivery!.Address, inv.Delivery.PartyName)); break;
+            default: Assert.Equal((deliverTo, "AT"), (inv.Delivery!.Address!.City, inv.Delivery.Address.CountryCode)); break;
+        }
+        Assert.DoesNotContain("PEPPOL-EN16931-R008", XRechnungIssues(inv));
+        Assert.Empty(EInvoiceGenerator.Preflight(inv, InvoiceProfile.XRechnung, _ => { }).Errors.Select(e => e.ToString()));
+        Assert.Empty(EInvoiceGenerator.Preflight(inv, InvoiceProfile.EN16931, _ => { }).Errors.Select(e => e.ToString()));
     }
 
     [Fact]

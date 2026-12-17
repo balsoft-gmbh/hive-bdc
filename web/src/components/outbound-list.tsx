@@ -10,6 +10,7 @@ import { useConsole } from "./console-context";
 import { SaveBar, change, setTargets, useDraft } from "./save-bar";
 import { BdcDialog, Field, ICON, typePath, useAnswer } from "./outbound-parts";
 import * as X from "@/lib/exportlogic";
+import { isFlag, isRecord, isText, useSessionState } from "@/lib/list-state";
 
 // The Outbound list (board W7, export.js listScreen) as an ERP list: search and state in the toolbar, every document
 // type with its companies, where they go and its state; the name opens the type. Companies that wait get an offer to
@@ -33,12 +34,12 @@ function List() {
   const targets = useAnswer<{ targets: any[] }>("/targets");
   const attention = useAnswer<{ events: any[] }>("/history/attention?limit=200");
   const [adding, setAdding] = useState(false);
-  const [showFolded, setShowFolded] = useState(false);
-  const [search, setSearch] = useState("");
-  const [stateFilter, setStateFilter] = useState("");
-  const [sort, setSort] = useState<string>();
-  const [direction, setDirection] = useState<string>();
-  const [filters, setFilters] = useState<ColumnFilters>({});
+  const [showFolded, setShowFolded] = useSessionState("outbound.folded", false, isFlag);
+  const [search, setSearch] = useSessionState("outbound.search", "", isText);
+  const [stateFilter, setStateFilter] = useSessionState("outbound.state", "", isText);
+  const [sort, setSort] = useSessionState<string | undefined>("outbound.sort", undefined, isText);
+  const [direction, setDirection] = useSessionState<string | undefined>("outbound.direction", undefined, isText);
+  const [filters, setFilters] = useSessionState<ColumnFilters>("outbound.filters", {}, isRecord<ColumnFilters>);
 
   useEffect(() => {
     if (targets.data) setTargets(targets.data.targets || []);

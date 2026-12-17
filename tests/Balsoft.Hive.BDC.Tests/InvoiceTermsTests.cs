@@ -62,7 +62,7 @@ public sealed class InvoiceTermsTests : IDisposable
         Assert.DoesNotContain(Terms(invoice, Seller()).Values, t => t.Level != InvoiceTerms.Optional && !t.Filled);
     }
 
-    public static TheoryData<string> Clearable => new("BT-2", "BT-10", "BT-27", "BT-31", "BT-35", "BT-37", "BT-38", "BT-40", "BT-42",
+    public static TheoryData<string> Clearable => new("BT-2", "BT-10", "BT-27", "BT-31", "BT-37", "BT-38", "BT-40", "BT-42",
         "BT-43", "BT-44", "BT-48", "BT-49", "BT-52", "BT-53", "BT-84", "BT-153");
 
     /// <summary>Each term emptied in turn: refused by both formats is "always", by XRechnung alone "xrechnung".</summary>
@@ -166,13 +166,88 @@ public sealed class InvoiceTermsTests : IDisposable
         Assert.Equal(("Plan 1, b", "Halle", "Plan 1.pdf, b.csv"), (terms["BT-122"].Value, terms["BT-123"].Value, terms["BT-125"].Value));
     }
 
-    [Fact]
-    public void WithoutADeliveryDateTheListAndTheXmlHaveTheInvoiceDate()
+    /// <summary>An Abschlag without delivery or acceptance date: no date is invented, the buyer as deliver-to party fills the CII delivery element.</summary>
+    [Theory]
+    [InlineData("invoice")]
+    [InlineData("prepayment")]
+    public void WithoutADeliveryDateNoneIsWrittenAndTheBuyerFillsTheDelivery(string kind)
     {
         var invoice = Invoice();
+        invoice.Kind = kind;
+        invoice.Draft.PeriodStart = new DateOnly(2026, 11, 1);
+        invoice.Draft.PeriodEnd = new DateOnly(2026, 11, 30);
+        foreach (var format in new[] { EInvoiceExport.XRechnung, EInvoiceExport.Zugferd })
+            Assert.True(Exports(invoice, Seller(), format), format);
         var xml = Encoding.UTF8.GetString(EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), Seller(), EInvoiceExport.XRechnung).File!);
-        Assert.Matches(@"(?s)<ram:ActualDeliverySupplyChainEvent>.*>20261202<.*</ram:ActualDeliverySupplyChainEvent>", xml);
-        Assert.Equal("2026-12-02", Terms(invoice, Seller())["BT-72"].Value);
+        Assert.DoesNotContain("<ram:ActualDeliverySupplyChainEvent>", xml);
+        Assert.Matches(@"(?s)<ram:ShipToTradeParty>\s*<ram:Name>Example GmbH</ram:Name>\s*</ram:ShipToTradeParty>", xml);
+        var terms = Terms(invoice, Seller());
+        Assert.Equal((InvoiceTerms.Optional, false), (terms["BT-72"].Level, terms["BT-72"].Filled));
+        Assert.Equal("Example GmbH", terms["BT-70"].Value);
+        invoice.Draft.AcceptanceDate = new DateOnly(2026, 11, 28);
+        xml = Encoding.UTF8.GetString(EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), Seller(), EInvoiceExport.XRechnung).File!);
+        Assert.Matches(@"(?s)<ram:ActualDeliverySupplyChainEvent>.*>20261128<", xml);
+        Assert.DoesNotContain("<ram:ShipToTradeParty>", xml);
+        Assert.Equal("", Terms(invoice, Seller())["BT-70"].Value);
+    }
+
+    /// <summary>What neither XRechnung nor ZUGFeRD needs is optional in the list, and both formats are made without it.</summary>
+    [Theory]
+    [InlineData("BT-35")]
+    [InlineData("BT-31")]
+    [InlineData("BT-72")]
+    public void WhatNoStandardNeedsIsOptionalAndBothFormatsAreMade(string term)
+    {
+        var invoice = Invoice();
+        var seller = Seller();
+        seller.Remove(term);
+        if (term == "BT-31") seller["BT-32"] = "12/345/67890";
+        foreach (var format in new[] { EInvoiceExport.XRechnung, EInvoiceExport.Zugferd })
+            Assert.True(Exports(invoice, seller, format), format);
+        Assert.Equal((InvoiceTerms.Optional, ""), (Terms(invoice, seller)[term].Level, Terms(invoice, seller)[term].Rule));
+        if (term != "BT-31") return;
+        var xml = Encoding.UTF8.GetString(EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), seller, EInvoiceExport.XRechnung).File!);
+        Assert.Contains("<ram:ID schemeID=\"FC\">12/345/67890</ram:ID>", xml);
+        Assert.Matches(@"(?s)<ram:SpecifiedLegalOrganization>\s*<ram:ID>HRB 1</ram:ID>", xml);
+    }
+
+    /// <summary>BR-CO-26: the VAT ID or the register number; the tax number alone does not name the seller.</summary>
+    [Fact]
+    public void WithoutVatIdAndRegisterNumberTheSellerNeedsAnIdentifier()
+    {
+        var invoice = Invoice();
+        var seller = Seller();
+        seller.Remove("BT-31");
+        seller.Remove("BT-30");
+        seller["BT-32"] = "12/345/67890";
+        var result = EInvoiceExport.EInvoice(invoice.Draft, invoice.View(), seller, EInvoiceExport.Zugferd, produce: false);
+        Assert.Contains(result.Problems, p => p.Contains("BT-31") && p.Contains("BR-CO-26"));
+        var listed = Terms(invoice, seller)["BT-31"];
+        Assert.Equal((InvoiceTerms.Always, "BR-CO-26", false), (listed.Level, listed.Rule, listed.Filled));
+    }
+
+    /// <summary>Intra-community supply (K): the VAT ID (BR-IC-02), and a delivery date or the period (BR-IC-11).</summary>
+    [Fact]
+    public void AnIntraCommunitySupplyNeedsTheVatIdAndADeliveryDateOrPeriod()
+    {
+        var invoice = Invoice();
+        var d = invoice.Draft;
+        d.Positions[0].VatRate = 0m;
+        d.VatCategory = "K";
+        d.BuyerVatId = "FR40303265045";
+        invoice.Buyer.Country = "FR";
+        OwnInvoice.Recalculate(d);
+        Assert.False(Exports(invoice, Seller(), EInvoiceExport.Zugferd));
+        Assert.Equal((InvoiceTerms.Always, "BR-IC-11"), (Terms(invoice, Seller())["BT-72"].Level, Terms(invoice, Seller())["BT-72"].Rule));
+        d.PeriodStart = new DateOnly(2026, 11, 1);
+        d.PeriodEnd = new DateOnly(2026, 11, 30);
+        Assert.Equal(InvoiceTerms.Optional, Terms(invoice, Seller())["BT-72"].Level);
+        var seller = Seller();
+        seller.Remove("BT-31");
+        seller["BT-32"] = "12/345/67890";
+        var result = EInvoiceExport.EInvoice(d, invoice.View(), seller, EInvoiceExport.Zugferd, produce: false);
+        Assert.Contains(result.Problems, p => p.Contains("BT-31") && p.Contains("BR-IC-02"));
+        Assert.Equal((InvoiceTerms.Always, "BR-IC-02"), (Terms(invoice, seller)["BT-31"].Level, Terms(invoice, seller)["BT-31"].Rule));
     }
 
     [Fact]
@@ -186,19 +261,38 @@ public sealed class InvoiceTermsTests : IDisposable
         Assert.Equal((InvoiceTerms.Optional, InvoiceTerms.Always), (terms["BT-9"].Level, terms["BT-20"].Level));
     }
 
+    /// <summary>An own invoice needs the buyer's name and country (BR-11); street, post code and city only as XRechnung (BR-DE-8, BR-DE-9).</summary>
     [Fact]
-    public void AnOwnDraftNeedsTheFullAddressAndGetsItsNumberAtIssue()
+    public void AnOwnDraftNeedsNoStreetAndGetsItsNumberAtIssue()
     {
         var invoice = Invoice();
         invoice.Status = "draft";
         invoice.Number = "";
-        invoice.Buyer.Street = "";
+        invoice.Buyer.Street = invoice.Buyer.Postcode = invoice.Buyer.City = "";
         var terms = Terms(invoice, Seller(), own: true);
         Assert.True(terms["BT-1"].AtIssue);
-        Assert.True(Missing(terms["BT-50"], InvoiceTerms.Always));
-        Assert.Equal(InvoiceTerms.Optional, Terms(invoice, Seller())["BT-50"].Level);
+        Assert.Equal(InvoiceTerms.Optional, terms["BT-50"].Level);
+        Assert.True(Missing(terms["BT-52"], InvoiceTerms.XRechnung) && Missing(terms["BT-53"], InvoiceTerms.XRechnung));
+        Assert.Equal((InvoiceTerms.Always, "BR-11"), (terms["BT-55"].Level, terms["BT-55"].Rule));
+        Assert.Empty(invoice.IssueProblems());
+        Assert.True(Exports(invoice, Seller(), EInvoiceExport.Zugferd));
+        invoice.Draft.EInvoiceFormat = EInvoiceExport.XRechnung;
+        Assert.Equal(new[] { "BT-52", "BT-53" }, InvoiceTerms.Shown(invoice.Draft, invoice.View(), Seller(), invoice)
+            .Where(t => t is { Level: InvoiceTerms.Always, Filled: false, AtIssue: false }).Select(t => t.Term).Order());
+        invoice.Draft.EInvoiceFormat = "";
         invoice.AssignedNumber = "R-0009";
         Assert.Equal(("R-0009", false), (Terms(invoice, Seller(), own: true)["BT-1"].Value, Terms(invoice, Seller(), own: true)["BT-1"].AtIssue));
+    }
+
+    /// <summary>A correction should name the invoice it corrects (BR-DE-26 is a warning); the issue no longer stops without it.</summary>
+    [Fact]
+    public void ACorrectionWithoutTheCorrectedNumberIsIssued()
+    {
+        var invoice = Invoice();
+        invoice.Kind = "correction";
+        Assert.Empty(invoice.IssueProblems());
+        Assert.Equal(InvoiceTerms.Optional, Terms(invoice, Seller(), own: true)["BT-25"].Level);
+        Assert.True(Exports(invoice, Seller(), EInvoiceExport.XRechnung));
     }
 
     [Fact]

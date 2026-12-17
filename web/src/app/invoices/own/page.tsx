@@ -13,6 +13,7 @@ import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from 
 import { useT } from "@/components/i18n";
 import { apiMessage, kindKey, problemText as translateProblem, type Args } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
+import { useListHref } from "@/lib/list-state";
 import {
   openWarnings,
   ZERO_VAT,
@@ -116,6 +117,7 @@ function BuyerSearch({ onPick, disabled, company }: { onPick: (hit: CustomerHit)
 }
 
 function OwnEditor() {
+  const backToList = useListHref("invoices", "/invoices/");
   const { t, language, error: message } = useT();
   const router = useRouter();
   const id = useSearchParams().get("id") ?? "";
@@ -248,7 +250,7 @@ function OwnEditor() {
     if (!window.confirm(t("own.confirmDelete"))) return;
     try {
       await api(`/invoices/own?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-      router.push("/invoices/");
+      router.push(backToList);
     } catch (e) {
       setError(message(e));
     }

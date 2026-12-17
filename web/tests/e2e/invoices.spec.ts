@@ -196,6 +196,33 @@ test("every invoice shows its source: P2Plus or Invoice, and a Hive BDC draft it
   expect(axe.violations.map((v) => v.id)).toEqual([]);
 });
 
+test("All invoices and a deleted draft go back to the list with its search; an emptied box shows all invoices", async ({ page, request }) => {
+  await mock(request, { "DELETE /invoices/own": {} });
+  await page.goto("/invoices/");
+  const box = page.getByLabel("Search invoices");
+  await box.fill("Kunde");
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\/invoices\/\?q=Kunde$/);
+  await page.getByRole("row").filter({ hasText: "119,00" }).getByRole("link", { name: "Draft" }).click();
+  await expect(page).toHaveURL(/\/invoices\/own\/\?id=NEW-9$/);
+  await expect(page.getByRole("link", { name: "All invoices" })).toHaveAttribute("href", "/invoices/?q=Kunde");
+  await page.getByRole("link", { name: "All invoices" }).click();
+  await expect(page).toHaveURL(/\/invoices\/\?q=Kunde$/);
+  await expect(box).toHaveValue("Kunde");
+  await page.getByRole("row").filter({ hasText: "119,00" }).getByRole("link", { name: "Draft" }).click();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Delete draft" }).click();
+  await expect(page).toHaveURL(/\/invoices\/\?q=Kunde$/);
+  await box.fill("");
+  await expect(page).toHaveURL(/\/invoices\/$/);
+  await expect(page.getByRole("row").filter({ hasText: "X-2026-AR-21001" })).toBeVisible();
+});
+
+test("a link straight to an invoice goes back to the plain list", async ({ page }) => {
+  await page.goto("/invoices/own/?id=NEW-1");
+  await expect(page.getByRole("link", { name: "All invoices" }).first()).toHaveAttribute("href", "/invoices/");
+});
+
 test("someone with assigned companies gets no Unassigned, also not from an earlier choice", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("hivebdc-p2plus-company", ""));
   await mock(request, { "GET /invoices/companies": { ...companies, restricted: true, companies: [companies.companies[0]] } });
@@ -265,9 +292,9 @@ test("a refused issue lists its problems in the chosen language (L3)", async ({ 
   await mock(request, {
     "POST /invoices/own/issue": {
       __status: 400,
-      error: "The buyer's address (street, postcode, city) is missing. Odd new problem.",
+      error: "The buyer's name is missing. Odd new problem.",
       messages: [
-        { code: "buyerAddress", text: "The buyer's address (street, postcode, city) is missing.", args: {} },
+        { code: "buyerName", text: "The buyer's name is missing.", args: {} },
         { code: "print", text: "Odd new problem.", args: {} },
       ],
     },
@@ -276,11 +303,11 @@ test("a refused issue lists its problems in the chosen language (L3)", async ({ 
   page.on("dialog", (d) => void d.accept());
   await page.goto("/invoices/own/?id=NEW-1");
   await page.getByRole("button", { name: "Ausstellen" }).click();
-  await expect(page.getByText("Die Anschrift des Käufers (Straße, PLZ, Ort) fehlt.")).toBeVisible();
+  await expect(page.getByText("Der Name des Käufers fehlt.")).toBeVisible();
   await expect(page.getByText("Odd new problem.")).toBeVisible();
   // One line per problem, not one column.
   const [first, second] = await Promise.all(
-    ["Die Anschrift des Käufers (Straße, PLZ, Ort) fehlt.", "Odd new problem."].map((text) => page.getByText(text).boundingBox()),
+    ["Der Name des Käufers fehlt.", "Odd new problem."].map((text) => page.getByText(text).boundingBox()),
   );
   expect(second!.x).toBe(first!.x);
   expect(second!.y).toBeGreaterThan(first!.y);
@@ -338,6 +365,17 @@ test("Companies is a list: one row per company with its range, letterhead and st
   await expect(page.getByText("1 company")).toBeVisible();
   await page.getByLabel("Search").fill("nobody");
   await expect(page.getByText("No company matches.")).toBeVisible();
+});
+
+test("the company list keeps its search when an opened company goes back to it", async ({ page }) => {
+  await page.goto("/invoices/companies/");
+  await page.getByLabel("Search").fill("hold");
+  await expect(page.getByText("1 company")).toBeVisible();
+  await page.getByRole("link", { name: "Holding GmbH" }).click();
+  await expect(page).toHaveURL(/\/invoices\/companies\/edit\/\?code=HO$/);
+  await page.goBack();
+  await expect(page.getByLabel("Search")).toHaveValue("hold");
+  await expect(page.getByText("1 company")).toBeVisible();
 });
 
 test("a click on a company opens its edit page; Save sends the whole list with only that company changed", async ({ page, request }) => {
@@ -741,7 +779,8 @@ for (const theme of ["light", "dark"]) {
         terms: [
           one("BT-1", "always", "", { atIssue: true }),
           one("BT-44", "always", "Example GmbH"),
-          one("BT-50", "always", ""),
+          one("BT-50", "optional", ""),
+          one("BT-55", "always", ""),
           one("BT-10", "xrechnung", ""),
           one("BT-43", "xrechnung", "eva@example.test"),
           one("BT-27", "always", "", { source: "companies" }),
@@ -758,8 +797,9 @@ for (const theme of ["light", "dark"]) {
     const other = page.getByRole("region", { name: "Other BT fields" });
     await expect(other.getByRole("row", { name: /BT-1 .*given at issue/ })).toBeVisible();
     await expect(other.locator(".bt-missing")).toHaveText(["BT-27 *"]);
-    const street = page.getByLabel(/^Street/);
-    expect(await street.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe("rgb(180, 35, 54)");
+    const country = page.getByLabel(/^Country/);
+    expect(await country.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe("rgb(180, 35, 54)");
+    expect(await page.getByLabel(/^Street/).evaluate((el) => getComputedStyle(el).borderTopColor)).not.toBe("rgb(180, 35, 54)");
     const axe = await new AxeBuilder({ page }).include("main").analyze();
     expect(axe.violations.map((v) => v.id)).toEqual([]);
   });

@@ -61,7 +61,10 @@ public static partial class InvoiceMapper
 
     /// <param name="info">Receives one line per EN 16931 term taken from an extra JSON key, and the keys left out of the XML.</param>
     /// <param name="attachmentFolder">The folder of the JSON: a supporting document named by file name (BT-125-2) is read from it.</param>
-    public static Invoice Map(AxDocument data, Action<string>? warn = null, Action<string>? info = null, string? attachmentFolder = null)
+    /// <param name="issueDateAsDeliveryDate">ERP JSON without a delivery date gets the issue date as BT-72 (documented); Hive BDC's own
+    /// invoices pass false and write only a date the user gave.</param>
+    public static Invoice Map(AxDocument data, Action<string>? warn = null, Action<string>? info = null, string? attachmentFolder = null,
+        bool issueDateAsDeliveryDate = true)
     {
         var (extra, unusedHeader) = InvoiceFieldAliases.ReadHeader(data.Extra);
         string? Pick(InvoiceFieldAliases.Term term)
@@ -204,10 +207,10 @@ public static partial class InvoiceMapper
         string? deliveryText = Pick(InvoiceFieldAliases.DeliveryDate);
         var deliveryDate = ParseDate(deliveryText);
         if (deliveryText is not null && deliveryDate is null)
-            warn?.Invoke($"delivery date '{deliveryText}' is not a recognizable date; the issue date is used.");
-        // BT-72 falls back to the issue date: CII has to write the delivery element, and an empty one is refused
-        // (PEPPOL-EN16931-R008); an invoicing period does not fill it.
-        inv.Delivery = new DeliveryInformation { ActualDeliveryDate = deliveryDate ?? issueDate };
+            warn?.Invoke(issueDateAsDeliveryDate
+                ? $"delivery date '{deliveryText}' is not a recognizable date; the issue date is used."
+                : $"delivery date '{deliveryText}' is not a recognizable date; no delivery date is written.");
+        inv.Delivery = new DeliveryInformation { ActualDeliveryDate = deliveryDate ?? (issueDateAsDeliveryDate ? issueDate : null) };
         // BG-13 deliver-to: name and address when the ERP sends any of them. BT-80 (country) is
         // what BR-IC-12 wants on intra-community supplies; the buyer's country is the fallback.
         string? shipName = Pick(InvoiceFieldAliases.ShipToName);
@@ -235,6 +238,12 @@ public static partial class InvoiceMapper
                 CountryCode = ResolveCountry(shipCountry ?? data.RecipientCountry),
             };
         }
+
+        // CII has to write the delivery element and validators refuse an empty one (PEPPOL-EN16931-R008): without a date or
+        // deliver-to data the buyer is the deliver-to party (BT-70). A country alone is no way out: XRechnung wants city and
+        // post code with any deliver-to address (BR-DE-10, BR-DE-11).
+        if (inv.Delivery is { ActualDeliveryDate: null, PartyName: null, LocationIdentifier: null, Address: null })
+            inv.Delivery.PartyName = NullIfEmpty(data.RecipientName);
 
         var unusedAccount = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var (accounts, accountSource) = ListedAccounts(data, unusedHeader, unusedAccount, warn, info);

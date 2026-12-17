@@ -13,6 +13,7 @@ import { problemText, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
 import { choices, importRows, RESULTS, type ImportedDocument, type ImportResult, type ImportRow, type InvoiceImport } from "@/lib/importhistory";
 import { day } from "@/lib/format";
+import { isRecord, isText, useListHref, useRememberList, useSessionState } from "@/lib/list-state";
 import { newestFirst } from "@/lib/logic";
 import { recordTime, userName } from "@/lib/p2pluslogic";
 
@@ -32,11 +33,11 @@ const breakable = (name: string) =>
     </Fragment>
   ));
 
-/** Sorting and column filters of a grid whose rows are all here. */
-function useGridQuery(first: ColumnFilters = {}) {
-  const [sort, setSort] = useState<string>();
-  const [direction, setDirection] = useState<string>();
-  const [filters, setFilters] = useState<ColumnFilters>(first);
+/** Sorting and column filters of a grid whose rows are all here, kept by the tab under `key`. */
+function useGridQuery(first: ColumnFilters, key: string) {
+  const [sort, setSort] = useSessionState<string | undefined>(key + ".sort", undefined, isText);
+  const [direction, setDirection] = useSessionState<string | undefined>(key + ".direction", undefined, isText);
+  const [filters, setFilters] = useSessionState<ColumnFilters>(key + ".filters", first, isRecord<ColumnFilters>);
   return {
     sort,
     direction,
@@ -73,7 +74,9 @@ export function ImportHistory({ search, source, company }: Asked) {
     missing: string[];
     failed: boolean;
   } | null>(null);
-  const grid = useGridQuery({ ...(source ? { source: [source] } : {}), ...(company ? { company: [company] } : {}) });
+  const query = new URLSearchParams(Object.entries({ search, source, company }).filter(([, v]) => v)).toString();
+  useRememberList("history", "/history/", query);
+  const grid = useGridQuery({ ...(source ? { source: [source] } : {}), ...(company ? { company: [company] } : {}) }, "history.grid." + query);
 
   useEffect(() => {
     if (!me) return;
@@ -274,7 +277,8 @@ export function DocumentSteps({ id, company }: { id: string; company: string }) 
   const { t, error: message } = useT();
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [error, setError] = useState("");
-  const grid = useGridQuery();
+  const back = useListHref("history", "/history/");
+  const grid = useGridQuery({}, "history.steps." + id);
   useEffect(() => {
     let live = true;
     api(`/history?limit=1000&document=${encodeURIComponent(id)}`)
@@ -335,7 +339,7 @@ export function DocumentSteps({ id, company }: { id: string; company: string }) 
   const number = steps?.find((s) => s.documentNumber)?.documentNumber ?? id;
   return (
     <>
-      <Link href="/history/" className="back-link">
+      <Link href={back} className="back-link">
         <ArrowLeft size={15} /> {t("history.all")}
       </Link>
       <PageHeading eyebrow={t("nav.history")} title={t("history.stepsOf", { document: number })} description={t("history.stepsAbout")} />

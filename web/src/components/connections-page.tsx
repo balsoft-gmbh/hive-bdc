@@ -11,6 +11,7 @@ import { SaveBar, setTargets, useDraft } from "./save-bar";
 import { ICON, useAnswer } from "./outbound-parts";
 import { ConnectionDialog, type Editing } from "./connections-dialog";
 import * as X from "@/lib/exportlogic";
+import { isText, useSessionState } from "@/lib/list-state";
 
 // The Connections page (board W12, connections.js) as an ERP list: every sign-in Hive BDC uses in one grid, the two
 // Microsoft 365 apps in a second one. A name opens its record dialog (/connections/?open=id or ?app=sharepoint), where
@@ -50,7 +51,7 @@ function Connections() {
   const identity = useAnswer<any>("/setup/identity");
   const targets = useAnswer<{ targets: any[] }>("/targets");
   const [creating, setCreating] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useSessionState("connections.search", "", isText);
   useEffect(() => {
     if (targets.data) setTargets(targets.data.targets || []);
   }, [targets.data]);

@@ -738,7 +738,7 @@ test("the remark is saved with its bold words and the P2Plus value date goes int
 });
 
 test("the references, the period and the customer contact name their BT fields", async ({ page, request }) => {
-  await mock(request, { "POST /p2plus/terms": { terms: [bt("BT-72", "always", "2026-03-10"), bt("BT-73", "optional", "")] } });
+  await mock(request, { "POST /p2plus/terms": { terms: [bt("BT-72", "optional", ""), bt("BT-73", "optional", "")] } });
   await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
   await page.getByRole("button", { name: "Show BT fields" }).click();
   await headerNamesItsTerms(page);

@@ -11,6 +11,7 @@ import { SaveBar, change, setInbound, useDraft } from "./save-bar";
 import { BdcDialog, Field, ICON, useAnswer } from "./outbound-parts";
 import { SourceTiles } from "./inbound-parts";
 import * as I from "@/lib/inboundlogic";
+import { isRecord, isText, useSessionState } from "@/lib/list-state";
 
 // The Inbound list (board I1, the Windows app's InboundPage list): every inbound document type with its companies,
 // where their documents come from and where the ERP reads them; the name opens the type. A new type starts with its
@@ -46,11 +47,11 @@ function List() {
   const ro = !me?.canChange;
   const sources = useSources();
   const [adding, setAdding] = useState(false);
-  const [search, setSearch] = useState("");
-  const [stateFilter, setStateFilter] = useState("");
-  const [sort, setSort] = useState<string>();
-  const [direction, setDirection] = useState<string>();
-  const [filters, setFilters] = useState<ColumnFilters>({});
+  const [search, setSearch] = useSessionState("inbound.search", "", isText);
+  const [stateFilter, setStateFilter] = useSessionState("inbound.state", "", isText);
+  const [sort, setSort] = useSessionState<string | undefined>("inbound.sort", undefined, isText);
+  const [direction, setDirection] = useSessionState<string | undefined>("inbound.direction", undefined, isText);
+  const [filters, setFilters] = useSessionState<ColumnFilters>("inbound.filters", {}, isRecord<ColumnFilters>);
   const body = state.body;
   if (!body) return <PageHeading title="Inbound" description={DESCRIPTION} />;
 

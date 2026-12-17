@@ -70,7 +70,9 @@ P2Plus invoice (its saved rework when there is one) or an issued invoice starts 
 issued invoice starts a correction that names it (BT-25, BT-26).
 
 - **Buyer:** typed, or for a company with the P2Plus connector taken from a P2Plus customer and then edited. The
-  e-invoice needs name, street, postcode, city and the two-letter country.
+  e-invoice needs the name and the two-letter country (BR-11); XRechnung also needs postcode and city (BR-DE-8,
+  BR-DE-9). The street is optional. A correction should name the invoice it corrects (XRechnung warns, BR-DE-26), but
+  the issue does not stop without it.
 - **Draft:** saved any time; it prints ENTWURF where the number goes and can be deleted, since it has no number yet.
 - **Issue:** checks the buyer, the positions, the company's print and the e-invoice (the same checks as above), then
   takes the next number and keeps the PDF, the ZUGFeRD file and, when nothing is missing for it, the XRechnung. With
@@ -303,7 +305,7 @@ The printed header follows the Word invoices P2Plus produced:
 | Purchase order no. | IHREBESTELLUNG + " vom " + BESTELLDATUM |
 | Your reference | IHRTEXT |
 | Serial numbers | serial numbers of the order with STATUS other than 4, first and last and the count |
-| Delivery or acceptance date | PROJEKT.AO_ISTABNAHME when it is on or before the invoice date |
+| Delivery or acceptance date | PROJEKT.AO_ISTABNAHME when it is on or before the invoice date, else RECHNUNG.TERMIN (Liefertermin) by the same rule; a later date is a plan, not a delivery |
 | On-site contact | VERTRETER.NAME "Last, First" as "First Last", phone and mail of its address: the seller's person, not the customer's |
 
 ## The proposed rework
@@ -442,7 +444,9 @@ the reasons are listed above the tabs.
 - The due date (BT-9) of a new draft is the value date in P2Plus (VALUTADATUM), unless that is before the invoice date. A
   saved draft keeps its date; when P2Plus has another one, the page shows it under the field with a button to use it. A credit
   note asks for no payment, so its value date is not read. P2Plus is never written.
-- The delivery or acceptance date is BT-72; without one BT-72 is the invoice date.
+- The delivery or acceptance date is BT-72; without one the e-invoice has no BT-72 (no date is invented) and names the
+  buyer as deliver-to party (BT-70), because CII has to write the delivery element and validators refuse an empty one
+  (PEPPOL-EN16931-R008). An intra-community supply (K) needs BT-72 or the service period (BR-IC-11).
 - Units: Stück H87, none LS (lump sum), others mapped where known, else C62.
 - Buyer name (BT-44): the recipient lines that hold the P2Plus name (FIRMA1 and FIRMA2, so one or two), joined with
   a space; a clerk's edit of those lines wins. FIRMA2 is sometimes a department ("Rechnungsstelle"), which then
@@ -464,8 +468,12 @@ the reasons are listed above the tabs.
   the e-invoice but a GmbH has to print them (§ 35a GmbHG); when set, the PDF footer prints them and the e-invoice
   carries them. Validators such as Valitool warn when both are missing.
 
-  Without seller data no e-invoice is made, and a company without a seller name cannot print. Contact (BT-41 to BT-43) is the
-  clerk P2Plus names on the invoice unless the entry sets it.
+  Without seller data no e-invoice is made, and a company without a seller name cannot print. Hive BDC asks only for what
+  the standards ask for: name (BT-27) and country (BT-40) always; the VAT ID (BT-31), or the tax number (BT-32) where the
+  VAT category allows it (BR-S-02, BR-DE-16), with the VAT ID or the register number (BT-30) naming the seller (BR-CO-26);
+  for an intra-community supply the VAT ID itself (BR-IC-02). XRechnung adds city (BT-37), postcode (BT-38) and the IBAN
+  (BT-84), because its payment instructions are mandatory (BR-DE-1) and Hive BDC writes them as a bank transfer. The street
+  (BT-35) is optional. Contact (BT-41 to BT-43) is the clerk P2Plus names on the invoice unless the entry sets it.
 
 ### Attachments
 
@@ -493,8 +501,9 @@ without an input (seller, type code, totals) are listed below the form with thei
 as the e-invoice format, its fields are mandatory like the others and the "XR" tags are gone.
 
 `P2Plus/InvoiceTerms.cs` answers this from the content the export writes, so the page shows what the XML gets. Conditional
-terms follow the draft: BT-48 at reverse charge and intra-community supply, BT-25 on a correction, BT-9 or BT-20 when an
-amount is due. An invoice made in Hive BDC also needs the buyer's full address, because it is not issued without it.
+terms follow the draft: BT-48 at reverse charge and intra-community supply, BT-72 at intra-community supply without a
+service period (BR-IC-11), BT-9 or BT-20 when an amount is due. The buyer needs a name and a country, and postcode and city
+for XRechnung (BR-DE-8, BR-DE-9); street and BT-25 on a correction are optional.
 
 ## Search
 
@@ -505,6 +514,10 @@ Hive BDC. For P2Plus invoices: invoice, printed number
 as shown (04.12.2026), customer over both name lines, project, gross as shown (302.647,58 or a part of it, compared by
 its digits), "Saved" for the invoices with a saved draft, and the order number. The printed number is built in the
 SQL the way the list builds it, so the database filters before the row limit.
+
+The search stays in the address (`/invoices/?q=`), and the browser tab keeps it: "All invoices" on an invoice and the
+return after deleting a draft open the list with the same search. Emptying the box shows all invoices again without
+Search. A link opened in a new tab starts with the plain list.
 
 ## API (under `/api/`)
 

@@ -317,12 +317,15 @@ public static partial class P2PlusInvoiceMapper
         return numbers[0] == numbers[^1] ? numbers[0] : $"{numbers[0]} - {numbers[^1]} ({numbers.Count})";
     }
 
-    /// <summary>The actual acceptance date when it is set and not after the invoice date; otherwise none (P2Plus prints 01.01.0001).</summary>
+    /// <summary>
+    /// The actual acceptance date when it is set and not after the invoice date, else the Liefertermin (TERMIN) by the same
+    /// rule; otherwise none (P2Plus prints 01.01.0001). A later date is a plan, not a delivery (BT-72 is the actual one).
+    /// </summary>
     public static DateOnly? AcceptanceDate(P2PlusRow? project, P2PlusRow invoice)
     {
-        var actual = project?.Date("AO_ISTABNAHME");
         var invoiced = invoice.Date("DATUM");
-        return actual is { } a && invoiced is { } i && a <= i ? a : null;
+        DateOnly? Done(DateOnly? day) => day is { } d && invoiced is { } i && d <= i ? d : null;
+        return Done(project?.Date("AO_ISTABNAHME")) ?? Done(invoice.Date("TERMIN"));
     }
 
     private static string CorrectedNumber(P2PlusRow invoice, P2PlusRow? corrected)
