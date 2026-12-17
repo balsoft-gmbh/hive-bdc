@@ -24,6 +24,22 @@ public sealed class DashboardFormsTests
     }
 
     [Fact]
+    public void TheRedirectUrisFollowTheDraftAddressAsTheServiceBuildsIt()
+    {
+        Assert.Equal(["https://bdc.example.local:5091/signin", "http://localhost/signin", "http://127.0.0.1/signin"],
+            ConsoleMachine.RedirectUris(" bdc.example.local ", "5091"));
+        Assert.Equal("https://bdc.example.local:443/signin", ConsoleMachine.RedirectUris("bdc.example.local", "443")[0]);
+    }
+
+    [Theory]
+    [InlineData("", "5091")]
+    [InlineData("bdc.example.local", "")]
+    [InlineData("bdc.example.local", "port")]
+    [InlineData("bdc.example.local", "70000")]
+    public void WithoutAUsableAddressOnlyTheLoopbackUrisAreListed(string host, string port)
+        => Assert.Equal(["http://localhost/signin", "http://127.0.0.1/signin"], ConsoleMachine.RedirectUris(host, port));
+
+    [Fact]
     public void LocalOnlyOrOffRemovesTheRule()
     {
         var commands = ConsoleMachine.FirewallCommands(onNetwork: false, 5090);

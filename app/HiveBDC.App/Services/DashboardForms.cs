@@ -30,6 +30,19 @@ public static class ConsoleMachine
     public const string FirewallRule = "Hive BDC console";
 
     /// <summary>
+    /// The redirect URIs of the app registration, built from the draft as the service builds them from the saved address:
+    /// the console on the network first, then the two loopback ones the dashboard's own sign-in uses.
+    /// </summary>
+    public static IReadOnlyList<string> RedirectUris(string host, string port)
+    {
+        string[] loopback = ["http://localhost/signin", "http://127.0.0.1/signin"];
+        string name = host.Trim();
+        return name.Length > 0 && int.TryParse(port.Trim(), out int number) && number is > 0 and < 65536
+            ? [$"https://{name}:{number}/signin", .. loopback]
+            : loopback;
+    }
+
+    /// <summary>
     /// The netsh calls that leave one inbound rule for the console's port on the domain profile, or none while the console
     /// is not on the network. The delete runs first, so a changed port moves the rule.
     /// </summary>

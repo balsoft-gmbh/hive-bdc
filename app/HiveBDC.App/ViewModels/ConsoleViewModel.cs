@@ -36,7 +36,6 @@ public sealed partial class ConsoleViewModel : ObservableObject
     [ObservableProperty] private CertificateChoice? _certificate;
     [ObservableProperty] private string _tenantId = "";
     [ObservableProperty] private string _clientId = "";
-    [ObservableProperty] private IReadOnlyList<string> _redirectUris = [];
     [ObservableProperty] private IReadOnlyList<RoleChoice> _roles = [];
     [ObservableProperty] private string _state = "";
     [ObservableProperty] private string _stateText = "";
@@ -47,7 +46,15 @@ public sealed partial class ConsoleViewModel : ObservableObject
 
     public bool OnNetwork => Host.Trim().Length > 0;
 
-    partial void OnHostChanged(string value) => OnPropertyChanged(nameof(OnNetwork));
+    public IReadOnlyList<string> RedirectUris => ConsoleMachine.RedirectUris(Host, Port);
+
+    partial void OnHostChanged(string value)
+    {
+        OnPropertyChanged(nameof(OnNetwork));
+        OnPropertyChanged(nameof(RedirectUris));
+    }
+
+    partial void OnPortChanged(string value) => OnPropertyChanged(nameof(RedirectUris));
 
     public async Task LoadAsync()
     {
@@ -81,7 +88,6 @@ public sealed partial class ConsoleViewModel : ObservableObject
         Certificate = Certificates.FirstOrDefault(c => string.Equals(c.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase));
         TenantId = (string?)view["tenantId"] ?? "";
         ClientId = (string?)view["clientId"] ?? "";
-        RedirectUris = (view["redirectUris"] as JsonArray)?.Select(u => u?.ToString() ?? "").ToList() ?? [];
         Roles = (view["roles"] as JsonArray)?.OfType<JsonObject>()
             .Select(r => new RoleChoice((string?)r["value"] ?? "", (string?)r["displayName"] ?? "", (string?)r["description"] ?? "")).ToList() ?? [];
         ShowState((string?)view["state"]?["state"], (string?)view["state"]?["url"], (string?)view["state"]?["problem"]);

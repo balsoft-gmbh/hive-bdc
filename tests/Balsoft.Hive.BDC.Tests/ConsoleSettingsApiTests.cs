@@ -111,7 +111,6 @@ public sealed class ConsoleSettingsApiTests : IAsyncLifetime
         Assert.True((bool)body!["enabled"]!);
         Assert.Equal(5090, (int)body["port"]!);
         Assert.Equal("listening", (string?)body["state"]!["state"]);
-        Assert.Equal(["http://localhost/signin", "http://127.0.0.1/signin"], body["redirectUris"]!.AsArray().Select(u => (string?)u));
         Assert.Equal(4, body["roles"]!.AsArray().Count);
         var (_, current, _) = await dashboard.Call("GET", "/status");
         Assert.Equal("http://127.0.0.1:5090/", (string?)current!["console"]!["url"]);
@@ -269,11 +268,6 @@ public sealed class ConsoleSettingsApiTests : IAsyncLifetime
     [InlineData("http://localhost/other", false)]
     public void OnlyARedirectToThisMachineIsAccepted(string redirect, bool accepted)
         => Assert.Equal(accepted, LocalStatusServer.LoopbackRedirect(redirect));
-
-    [Fact]
-    public void TheRedirectsToRegisterNameTheConsoleAddressAndThisMachine()
-        => Assert.Equal(["https://bdc.example.test:5091/signin", "http://localhost/signin", "http://127.0.0.1/signin"],
-            LocalStatusServer.RedirectUris("https://bdc.example.test:5091"));
 
     // ── Companies and Layout ─────────────────────────────────────────────────
 

@@ -144,14 +144,9 @@ public sealed partial class LocalStatusServer
             port = console?["Port"] is JsonValue p && p.TryGetValue(out int port) ? port : ConsoleWebHost.DefaultPort,
             host, address, certificateThumbprint = (string?)console?["CertificateThumbprint"] ?? "", tenantId, clientId,
             state = state is null ? null : new { state = state.State, url = state.Url, problem = state.Problem },
-            redirectUris = RedirectUris(address),
             roles = AppRoles.ForIt.Select(r => new { value = r.Value, displayName = r.DisplayName, description = r.Description }),
         };
     }
-
-    /// <summary>What the app registration lists under "Mobile and desktop applications": the console's address and this machine for the dashboard.</summary>
-    internal static string[] RedirectUris(string address)
-        => address.Length > 0 ? [address.TrimEnd('/') + "/signin", "http://localhost/signin", "http://127.0.0.1/signin"] : ["http://localhost/signin", "http://127.0.0.1/signin"];
 
     /// <summary>The checks of a console draft, in the order the page shows them; saves when all pass and <paramref name="save"/> is set.</summary>
     private async Task CheckConsole(ApiCall call, bool save)
