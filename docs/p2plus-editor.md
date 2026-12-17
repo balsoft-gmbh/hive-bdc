@@ -237,8 +237,8 @@ sets it, run as administrator on the server: on or off, the port, the name on th
 machine store (LocalMachine\My, with a private key), and the Entra tenant and client ID. **Check** tests the draft in
 the service: the port is free (or the console's own), the name is reachable over https, the certificate has its
 private key, is valid and covers the name, and Entra knows the tenant; a name without sign-in is refused. **Save and
-restart** gives a service account other than LocalSystem read access to the certificate's key (nothing is saved when
-that fails), saves, sets the inbound firewall rule "Hive BDC console" for the port on the domain profile (removed while
+restart** gives the service's own SID (`NT SERVICE\HiveBDC`) read access to the certificate's key, whatever account the
+service logs on with (nothing is saved when that fails), saves, sets the inbound firewall rule "Hive BDC console" for the port on the domain profile (removed while
 the console is not on the network), restarts the service and shows where the console answers, or why it did not start.
 The page lists the redirect URIs to register: `{address}/signin` for the console and the two loopback ones, which the
 dashboard's own sign-in on Users and roles uses. The console's sign-in step shows these settings read only.

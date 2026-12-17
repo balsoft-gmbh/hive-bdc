@@ -27,7 +27,10 @@
         "A Word invoice no longer prints an empty last page.",
         "New dashboard pages under SET UP: Web console, Users and roles, Companies and Layout (the last two with the invoices licence). On a Windows server the sign-in, the console's address and the Windows accounts per role are set there only; the console shows them read only.",
         "The Setup brings the web console with it (console.zip next to the service). A console folder copied by hand is no longer needed and no longer used once the Setup has put the zip there.",
-        "Only administrators and the service can read the file with the dashboard's access key. Until now every user who could sign in to the server could read it and change the settings with it."
+        "Only administrators and the service can read the file with the dashboard's access key. Until now every user who could sign in to the server could read it and change the settings with it.",
+        "The service runs under any Windows account, also one changed later under services.msc: Setup gives the service its own SID (NT SERVICE\\HiveBDC) and grants it %ProgramData%\\HiveBDC and appsettings.json. Until now an account other than LocalSystem could not write the database or save the settings.",
+        "A settings save no longer fails now and then with \"Access to the path is denied\" when the console reads the companies at the same moment.",
+        "The dashboard no longer loses the service until its next restart when it reads the service's connection file just as the service starts."
       ]
     },
     {

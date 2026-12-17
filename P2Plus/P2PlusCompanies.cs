@@ -252,8 +252,5 @@ public sealed class CompanyStore(string settingsFile)
     }
 
     private JsonObject Root()
-    {
-        if (!System.IO.File.Exists(File)) return new JsonObject();
-        return JsonNode.Parse(System.IO.File.ReadAllText(File)) as JsonObject ?? new JsonObject();
-    }
+        => SettingsFile.ReadText(File) is { } text ? JsonNode.Parse(text) as JsonObject ?? new JsonObject() : new JsonObject();
 }

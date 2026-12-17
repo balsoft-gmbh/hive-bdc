@@ -57,17 +57,11 @@ public static class ConsoleMachine
     public static bool FirewallCallOk(string[] command, int exitCode, string output)
         => exitCode == 0 || (command[2] == "delete" && output.Contains("No rules match", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>LocalSystem reads every machine key already; any other account needs the read right on the certificate's key.</summary>
-    public static bool NeedsKeyGrant(string? serviceAccount)
-    {
-        string account = (serviceAccount ?? "").Trim();
-        return account.Length > 0 && !account.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase)
-               && !account.Equals(@".\LocalSystem", StringComparison.OrdinalIgnoreCase) && !account.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>The service's account as a name Windows resolves: ".\name" is a local account of this machine.</summary>
-    public static string AccountName(string serviceAccount, string machine)
-        => serviceAccount.StartsWith(@".\", StringComparison.Ordinal) ? machine + serviceAccount[1..] : serviceAccount;
+    /// <summary>
+    /// Who gets read on the certificate's key: the service's own SID, which Setup puts into its token for any logon account,
+    /// so the console keeps its key when the account changes later.
+    /// </summary>
+    public static string KeyReader(string serviceName) => @"NT SERVICE\" + serviceName;
 }
 
 /// <summary>The answer Entra sends back to the dashboard's loopback listener.</summary>

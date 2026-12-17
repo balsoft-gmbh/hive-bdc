@@ -56,23 +56,10 @@ public sealed class DashboardFormsTests
         => Assert.Equal(ok, ConsoleMachine.FirewallCallOk(["advfirewall", "firewall", verb, "rule"], exitCode, output));
 
     [Theory]
-    [InlineData("LocalSystem", false)]
-    [InlineData(@".\LocalSystem", false)]
-    [InlineData(@"NT AUTHORITY\SYSTEM", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    [InlineData(@"NT AUTHORITY\NetworkService", true)]
-    [InlineData(@"CONTOSO\svc-hivebdc$", true)]
-    [InlineData(@".\hivebdc", true)]
-    public void OnlyAnAccountOtherThanLocalSystemGetsTheKeyRight(string? account, bool grant)
-        => Assert.Equal(grant, ConsoleMachine.NeedsKeyGrant(account));
-
-    [Fact]
-    public void ALocalServiceAccountIsNamedWithTheMachine()
-    {
-        Assert.Equal(@"SRV01\hivebdc", ConsoleMachine.AccountName(@".\hivebdc", "SRV01"));
-        Assert.Equal(@"CONTOSO\svc$", ConsoleMachine.AccountName(@"CONTOSO\svc$", "SRV01"));
-    }
+    [InlineData("HiveBDC", @"NT SERVICE\HiveBDC")]
+    [InlineData("HiveBDC-Test", @"NT SERVICE\HiveBDC-Test")]
+    public void TheCertificateKeyGoesToTheServiceSidWhateverTheLogonAccount(string service, string reader)
+        => Assert.Equal(reader, ConsoleMachine.KeyReader(service));
 
     [Fact]
     public void TheSignInAnswerIsReadFromTheQuery()

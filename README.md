@@ -54,8 +54,8 @@ the service runs.
 - **Web console:** on or off, its port, the name it answers under on the network with a certificate of this computer,
   and the Entra sign-in, with the redirect URIs and app roles to register and a copy button for each. **Check** tests
   the draft in the service (port free or held by the console itself, https name, certificate with private key, not
-  expired and issued for the name, tenant known to Entra). **Save and restart** gives a service account other than
-  LocalSystem read access to the certificate's key (nothing is saved when that fails), saves, sets the firewall rule
+  expired and issued for the name, tenant known to Entra). **Save and restart** gives the service's own SID
+  (`NT SERVICE\HiveBDC`) read access to the certificate's key (nothing is saved when that fails), saves, sets the firewall rule
   "Hive BDC console" for the console's port on the domain profile (removed while the console is not on the network),
   restarts the service and shows where the console now answers or why it did not start (`/status` carries it).
 - **Users and roles:** without Entra sign-in the Windows accounts per role (`HiveBDC:P2Plus:Roles`) and their companies;
@@ -498,6 +498,20 @@ Alternatives: `HiveBDC.exe install` (interactive console) or
 `install --quiet [--account DOMAIN\user] [--password ***]` (unattended, must
 already be elevated). The service account needs *Log on as a service* and
 read/write on the input/output folders (including any UNC share).
+
+**Service account.** Setup and every upgrade give the service its own Windows SID
+(`NT SERVICE\HiveBDC`, SID type unrestricted) and grant that SID full control of
+`%ProgramData%\HiveBDC` (database, logs, the dashboard's key file) and Modify on
+`appsettings.json`. Windows puts this SID into the service's token for any logon
+account, so the account can change later, in Setup or under services.msc, without
+new grants; the Web console page grants the console certificate's key to the same
+SID. The program folder stays closed to the service. An account other than
+LocalSystem therefore saves `appsettings.json` in place, after a copy of the
+previous file in that account's own `%LOCALAPPDATA%\HiveBDC\settings-backup`
+(not in ProgramData, where every user may create folders). A company letterhead
+keeps its previous version next to it, so with such an account keep letterheads
+in a folder the account can write and enter their full path under Companies;
+otherwise Layout answers that the folder is not writable.
 
 ### Moving from Hive DocFlow
 

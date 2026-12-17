@@ -783,6 +783,59 @@ public sealed class P2PlusLayoutTests : IDisposable
         Assert.Equal(200, (await Call(api, "PUT", "/invoices/layout/file", "company=MB", raw: Letterhead())).Status);
     }
 
+    [Fact]
+    public async Task AnUploadIntoAFolderTheServiceMayNotWriteSaysWhichFolder()
+    {
+        var api = Api([Company(WriteLetterhead())]);
+        string folder = Path.Combine(_dir, "layout");
+        byte[] before = File.ReadAllBytes(Path.Combine(folder, "mb.docx"));
+        using (FolderWithoutNewFiles(folder))
+        {
+            var answer = await Call(api, "PUT", "/invoices/layout/file", "company=MB", raw: Letterhead());
+            Assert.Equal(409, answer.Status);
+            var body = JsonNode.Parse(answer.Answer)!;
+            Assert.Equal("layoutFolderNotWritable", (string?)body["code"]);
+            Assert.Contains(folder, (string?)body["error"]);
+        }
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(folder, "mb.docx")));
+        Assert.Equal(["mb.docx"], Directory.GetFiles(folder).Select(Path.GetFileName));
+    }
+
+    /// <summary>Takes the right to create files in <paramref name="folder"/> from this process until disposed.</summary>
+    private static IDisposable FolderWithoutNewFiles(string folder)
+        => OperatingSystem.IsWindows() ? DenyCreateFiles(folder) : ReadAndListOnly(folder);
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static IDisposable DenyCreateFiles(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(me,
+            System.Security.AccessControl.FileSystemRights.CreateFiles, System.Security.AccessControl.AccessControlType.Deny);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(deny);
+        info.SetAccessControl(security);
+        return new Undo(() =>
+        {
+            var back = info.GetAccessControl();
+            back.RemoveAccessRule(deny);
+            info.SetAccessControl(back);
+        });
+    }
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static IDisposable ReadAndListOnly(string folder)
+    {
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return new Undo(() => File.SetUnixFileMode(folder, mode));
+    }
+
+    private sealed class Undo(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
     // ── renderer ────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

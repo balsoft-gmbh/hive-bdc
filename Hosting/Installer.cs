@@ -14,9 +14,9 @@ namespace Balsoft.Hive.BDC.Hosting;
 /// The installer ONLY registers the Windows service and its run-as account. It does
 /// NOT collect input folders, SharePoint or the per-company column mapping — those are
 /// configured after setup in the dashboard (Settings), per company (dataAreaId), and
-/// persisted to appsettings.json by the service. So a non-LocalSystem run-as account is
-/// granted Modify on appsettings.json here, otherwise the dashboard could not save
-/// (the file lives under Program Files).
+/// persisted to appsettings.json by the service. Setup grants the service's own SID
+/// (<see cref="ServiceSid"/>) its data folder and Modify on appsettings.json, for every run-as
+/// account, so a later account change needs no new grants.
 ///
 /// Quiet flags: --account, --password, --service-name, --display-name, --start /
 /// --no-start. A blank/omitted --account installs as LocalSystem.
@@ -102,10 +102,10 @@ public static class Installer
 
             var (_, failOut) = RunSc(failureArgs);
             Console.WriteLine(failOut.Trim());
+            GrantServiceSid(serviceName, settingsPath);
 
             // Grant the run-as account "Log on as a service" (sc create does NOT do this —
-            // it's the usual cause of start error 1069) and write access to appsettings.json
-            // (so the dashboard's Settings can save). LocalSystem needs neither.
+            // it's the usual cause of start error 1069). LocalSystem needs none.
             if (account is not null && OperatingSystem.IsWindows())
             {
                 var (granted, gmsg) = ServiceAccount.GrantLogonAsService(account);
@@ -113,7 +113,6 @@ public static class Installer
                     ? "  " + gmsg
                     : "  WARNING: " + gmsg + Environment.NewLine +
                       "  Grant it manually: services.msc -> service -> Properties -> Log On tab -> re-enter the account + password.");
-                GrantSettingsWrite(account, settingsPath);
             }
 
             Console.WriteLine();
@@ -172,6 +171,7 @@ public static class Installer
         // Wait for the service to fully stop so `delete` doesn't leave it
         // "marked for deletion" (lingering until every handle closes / reboot).
         WaitForStopped(serviceName, timeoutSeconds: 30);
+        RevokeServiceSid(serviceName);
 
         var (delCode, delOut) = RunSc(new List<string> { "delete", serviceName });
         Console.WriteLine(delOut.Trim());
@@ -271,9 +271,9 @@ public static class Installer
                         Console.WriteLine(gmsg);
                     else
                         Console.Error.WriteLine("WARNING: " + gmsg + " Grant \"Log on as a service\" manually via services.msc -> Properties -> Log On.");
-                    GrantSettingsWrite(account, settingsPath);
                 }
             }
+            GrantServiceSid(serviceName, settingsPath);
 
             int startCode = 0;
             if (start)
@@ -320,6 +320,7 @@ public static class Installer
             var (_, stopOut) = RunSc(new List<string> { "stop", serviceName });
             Console.WriteLine("Stopping: " + stopOut.Trim());
             WaitForStopped(serviceName, timeoutSeconds: 30);
+            RevokeServiceSid(serviceName);
 
             var (delCode, delOut) = RunSc(new List<string> { "delete", serviceName });
             Console.WriteLine("Deleting: " + delOut.Trim());
@@ -385,25 +386,37 @@ public static class Installer
     }
 
     /// <summary>
-    /// Grant the run-as account Modify on appsettings.json so the dashboard's Settings
-    /// (written by the service over the loopback API) can persist — the file lives under
-    /// Program Files, which a non-admin service account cannot otherwise write. LocalSystem
-    /// needs no grant. Best-effort: a failure warns and points at the manual fix.
+    /// Gives the service's own SID its data folder and Modify on appsettings.json (<see cref="ServiceSid"/>), on install and on
+    /// every upgrade, whatever the run-as account. Best-effort: a failure warns with the command to run by hand.
     /// </summary>
-    static void GrantSettingsWrite(string account, string settingsPath)
+    static void GrantServiceSid(string serviceName, string settingsPath)
     {
-        if (!OperatingSystem.IsWindows() || !File.Exists(settingsPath)) return;
-        try
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(ServiceSid.DataFolder);
+        RunAll(ServiceSid.Grant(serviceName, ServiceSid.DataFolder, settingsPath)
+            .Where(c => c.Args[0] != settingsPath || File.Exists(settingsPath)));
+    }
+
+    static void RevokeServiceSid(string serviceName)
+    {
+        if (OperatingSystem.IsWindows() && Directory.Exists(ServiceSid.DataFolder))
+            RunAll(ServiceSid.Revoke(serviceName, ServiceSid.DataFolder));
+    }
+
+    static void RunAll(IEnumerable<(string Exe, IReadOnlyList<string> Args)> commands)
+    {
+        foreach (var (exe, args) in commands)
         {
-            var (code, output) = RunProcess("icacls", new List<string> { settingsPath, "/grant", account + ":(M)" });
-            Console.WriteLine(code == 0
-                ? $"  Granted {account} write access to appsettings.json (dashboard Settings can save)."
-                : $"  WARNING: could not grant {account} write to appsettings.json — the dashboard's Save may fail." +
-                  Environment.NewLine + "  Grant it manually (icacls) or in Explorer: appsettings.json -> Properties -> Security -> Modify. " + output);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("  WARNING: icacls grant failed: " + ex.Message);
+            string shown = exe + " " + RenderArgs(args.ToList(), maskPassword: false);
+            try
+            {
+                var (code, output) = RunProcess(exe, args.ToList());
+                Console.WriteLine(code == 0 ? "  " + shown : $"  WARNING: {shown} failed (exit code {code}): {output.Trim()}");
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                Console.Error.WriteLine($"  WARNING: {shown} failed: {ex.Message}");
+            }
         }
     }
 

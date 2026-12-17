@@ -410,6 +410,21 @@ public sealed class CompanyAccessTests : IDisposable
     }
 
     [Fact]
+    public void ALimitedPersonStaysLimitedWhileOtherChangesRewriteTheFile()
+    {
+        Assign(Limited, "MB");
+        int unlimited = 0;
+
+        Parallel.For(0, 400, i =>
+        {
+            if (i % 4 == 0) _store.Save(_store.Load());
+            else if (!_store.Access().ContainsKey(Limited) || _store.Load().Count != 2) Interlocked.Increment(ref unlimited);
+        });
+
+        Assert.Equal(0, unlimited);
+    }
+
+    [Fact]
     public async Task WithoutSignInTheWindowsAccountHasTheCompanies()
     {
         Assign(CompanyAccess.ForWindowsAccount(@"EXAMPLE\Clerk"), "MB");

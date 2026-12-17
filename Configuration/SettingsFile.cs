@@ -1,3 +1,7 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -6,9 +10,11 @@ namespace Balsoft.Hive.BDC.Configuration;
 /// <summary>
 /// The one place that reads and rewrites appsettings.json on disk. Used by the loopback
 /// /config endpoint (dashboard saves) and by <see cref="DocumentTypeRegistry"/> (a newly
-/// discovered document type is appended). Writes are atomic (temp file + move-over) so the
-/// host's reload watcher never sees a half-written file, and serialized through one lock so
-/// the two writers cannot interleave.
+/// discovered document type is appended). Reads and writes go through one lock. A write puts a
+/// temp file with the target's access rules (the service SID's grant) next to the target and
+/// renames it over the target, so other readers never see a half-written or missing file.
+/// An account that may change the file but not create one in its folder (any service account
+/// but LocalSystem under Program Files) rewrites it in place after a backup in its own profile.
 /// </summary>
 public static class SettingsFile
 {
@@ -19,14 +25,42 @@ public static class SettingsFile
 
     private static readonly object Gate = new();
 
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    /// <summary>Test seams of <see cref="AtomicWrite(string, JsonObject, WriteSeams)"/>; null takes the real one.</summary>
+    internal sealed record WriteSeams(Func<string, FileStream>? CreateTemp = null, string? BackupFolder = null, TimeSpan? ReplaceFor = null);
+
+    /// <summary>
+    /// Where an in-place rewrite keeps the previous content: the service account's own %LOCALAPPDATA%\HiveBDC\settings-backup,
+    /// where only that account, SYSTEM and administrators may create anything (in ProgramData every user may, and a folder
+    /// planted there would redirect the write). Null when Windows gives the account no profile folder.
+    /// </summary>
+    public static string? BackupFolderFor(string localAppData)
+        => Path.IsPathFullyQualified(localAppData) ? Path.Combine(localAppData, "HiveBDC", "settings-backup") : null;
+
+    /// <summary>
+    /// The file's text, or null when there is none. Checked and read under the write lock, so a reader never meets the moment a
+    /// write swaps the file (Windows may report no file then); shares the file with any other reader or writer.
+    /// </summary>
+    public static string? ReadText(string path)
+    {
+        lock (Gate)
+        {
+            if (!File.Exists(path)) return null;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+    }
+
     /// <summary>Parse the current file (tolerant of // comments), or null if absent/unreadable.</summary>
     public static JsonObject? ReadRoot(string path)
     {
         try
         {
-            if (!File.Exists(path)) return null;
+            if (ReadText(path) is not { } text) return null;
             var o = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-            return JsonNode.Parse(File.ReadAllText(path), null, o) as JsonObject;
+            return JsonNode.Parse(text, null, o) as JsonObject;
         }
         catch { return null; }
     }
@@ -36,16 +70,90 @@ public static class SettingsFile
         => (root?[Section] ?? root?[LegacySection]) as JsonObject;
 
     /// <summary>Write a temp file next to the target, then move-replace it. Callers hold no lock; this does.</summary>
-    public static void AtomicWrite(string path, JsonObject root)
+    public static void AtomicWrite(string path, JsonObject root) => AtomicWrite(path, root, new WriteSeams());
+
+    internal static void AtomicWrite(string path, JsonObject root, WriteSeams seams)
     {
         lock (Gate)
         {
             string dir = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(dir);
+            byte[] bytes = Encoding.UTF8.GetBytes(root.ToJsonString(Indented));
             string tmp = Path.Combine(dir, $".appsettings.{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            try { File.Move(tmp, path, overwrite: true); }
-            catch { try { File.Delete(tmp); } catch { /* best effort */ } throw; }
+            FileStream stream;
+            try
+            {
+                stream = (seams.CreateTemp ?? CreateTemp)(tmp);
+            }
+            catch (UnauthorizedAccessException) when (File.Exists(path))
+            {
+                RewriteInPlace(path, bytes, seams.BackupFolder ?? BackupFolderFor(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+                return;
+            }
+            try
+            {
+                using (stream)
+                {
+                    stream.Write(bytes);
+                    stream.Flush(flushToDisk: true);
+                }
+                MoveOver(tmp, path, seams.ReplaceFor ?? TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+    }
+
+    private static FileStream CreateTemp(string path) => new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+
+    /// <summary>
+    /// The temp file takes the target's own access rules first, so Setup's grant to the service SID stays, then
+    /// <see cref="FileSwap.MoveOver"/> renames it over the target.
+    /// </summary>
+    private static void MoveOver(string tmp, string path, TimeSpan wait)
+    {
+        if (OperatingSystem.IsWindows() && File.Exists(path)) KeepAccessRules(path, tmp);
+        FileSwap.MoveOver(tmp, path, wait);
+    }
+
+    /// <summary>The target's explicit rules and inheritance on the temp file; the inherited rules come from the same folder.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void KeepAccessRules(string from, string to)
+    {
+        var source = new FileInfo(from).GetAccessControl(AccessControlSections.Access);
+        var copy = new FileSecurity();
+        copy.SetAccessRuleProtection(source.AreAccessRulesProtected, preserveInheritance: false);
+        foreach (FileSystemAccessRule rule in source.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier)))
+            copy.AddAccessRule(rule);
+        new FileInfo(to).SetAccessControl(copy);
+    }
+
+    private static void RewriteInPlace(string path, byte[] bytes, string? backupFolder)
+    {
+        FileStream target;
+        try
+        {
+            target = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new UnauthorizedAccessException($"The service account may neither create a file next to {path} nor change it. Setup grants NT SERVICE\\HiveBDC Modify on it: run Setup again or grant that by hand.", ex);
+        }
+        using (target)
+        {
+            if (backupFolder is null || !Path.IsPathFullyQualified(backupFolder))
+                throw new IOException($"The service account has no profile folder for the copy it keeps of {path} before a change, so nothing was written.");
+            var previous = new MemoryStream();
+            target.CopyTo(previous);
+            Directory.CreateDirectory(backupFolder);
+            File.WriteAllBytes(Path.Combine(backupFolder, Path.GetFileName(path)), previous.ToArray());
+            target.Position = 0;
+            target.SetLength(0);
+            target.Write(bytes);
+            target.Flush(flushToDisk: true);
         }
     }
 

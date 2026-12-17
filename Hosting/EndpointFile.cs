@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Balsoft.Hive.BDC.Configuration;
 
 namespace Balsoft.Hive.BDC.Hosting;
 
@@ -23,7 +24,7 @@ public static class EndpointFile
                 stream.Write(content);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(tmp, path, overwrite: true);
+            FileSwap.MoveOver(tmp, path, TimeSpan.FromSeconds(2));
         }
         catch
         {

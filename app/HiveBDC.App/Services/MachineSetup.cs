@@ -4,28 +4,20 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
-using Microsoft.Win32;
 
 namespace Balsoft.Hive.BDC.App.Services;
 
 /// <summary>
 /// What the Web console page changes on this machine around a save (design 2026-12-17-dashboard-sets-everything-on-prem.md):
-/// the service account's read right on the certificate's key, as "Manage private keys" in certlm.msc gives it, and the inbound
+/// the service's read right on the certificate's key, as "Manage private keys" in certlm.msc gives it, and the inbound
 /// firewall rule for the console's port. Each step answers null when it is done, else the reason in the user's words.
 /// </summary>
 public static class MachineSetup
 {
-    public static string? ServiceAccount()
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + ServiceControl.ServiceName);
-        return key?.GetValue("ObjectName") as string;
-    }
-
+    /// <summary>Read on the key for the service's own SID, whatever the logon account (design 2026-12-17-service-account-and-settings-race.md).</summary>
     public static string? GrantKeyRead(string thumbprint)
     {
-        string? account = ServiceAccount();
-        if (!ConsoleMachine.NeedsKeyGrant(account)) return null;
-        string name = ConsoleMachine.AccountName(account!.Trim(), Environment.MachineName);
+        string name = ConsoleMachine.KeyReader(ServiceControl.ServiceName);
         try
         {
             using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
@@ -38,13 +30,13 @@ public static class MachineSetup
             var sid = (SecurityIdentifier)new NTAccount(name).Translate(typeof(SecurityIdentifier));
             security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.Read, AccessControlType.Allow));
             info.SetAccessControl(security);
-            AppLog.Recovered("Granting the service account read on the console certificate's key");
+            AppLog.Recovered("Granting the service read on the console certificate's key");
             return null;
         }
         catch (Exception ex) when (ex is IdentityNotMappedException or UnauthorizedAccessException or PrivilegeNotHeldException or IOException or CryptographicException or InvalidOperationException)
         {
-            AppLog.Failed("Granting the service account read on the console certificate's key", ex.Message);
-            return $"The service account {name} could not get read access to the certificate's key: {ex.Message}";
+            AppLog.Failed("Granting the service read on the console certificate's key", ex.Message);
+            return $"The service ({name}) could not get read access to the certificate's key: {ex.Message}";
         }
     }
 

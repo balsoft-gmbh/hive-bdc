@@ -37,6 +37,20 @@ public sealed class EndpointFileTests : IDisposable
     }
 
     [Fact]
+    public async Task AReaderOfTheOldFileDelaysTheWriteInsteadOfFailingIt()
+    {
+        File.WriteAllText(EndpointPath, "old");
+        var reader = new FileStream(EndpointPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Delay(300).ContinueWith(_ => reader.Dispose());
+
+        EndpointFile.Write(EndpointPath, Encoding.UTF8.GetBytes("{\"token\":\"t2\"}"));
+        await release;
+
+        Assert.Equal("{\"token\":\"t2\"}", File.ReadAllText(EndpointPath));
+        Assert.Empty(Directory.GetFiles(_root, "*.tmp"));
+    }
+
+    [Fact]
     public void AFilePlantedByAnotherUserIsReplacedNotWrittenThrough()
     {
         File.WriteAllText(EndpointPath, "planted");

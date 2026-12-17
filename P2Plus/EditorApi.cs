@@ -731,8 +731,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Respond(call, 400, new { error = problem });
             return;
         }
-        string? backup = LayoutFile.Write(l.Path, updated, _clock);
-        LayoutSaved(call, l, backup);
+        WriteLayout(call, l, updated);
     }
 
     private void SetLayoutTexts(ApiCall call)
@@ -757,8 +756,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             Respond(call, 400, new { error = problem });
             return;
         }
-        string? backup = LayoutFile.Write(l.Path, updated, _clock);
-        LayoutSaved(call, l, backup);
+        WriteLayout(call, l, updated);
     }
 
     private void LayoutDownload(ApiCall call)
@@ -775,7 +773,25 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             RespondProblems(call, 400, problems);
             return;
         }
-        string? backup = LayoutFile.Write(l.Path, call.RawBody, _clock);
+        WriteLayout(call, l, call.RawBody);
+    }
+
+    /// <summary>Writes the letterhead; a folder the service account may not create files in is a 409 that names it.</summary>
+    private void WriteLayout(ApiCall call, (P2PlusCompany Company, string Path) l, byte[] docx)
+    {
+        string? backup;
+        try
+        {
+            backup = LayoutFile.Write(l.Path, docx, _clock);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            string folder = Path.GetDirectoryName(l.Path)!;
+            Fail(call, 409, "layoutFolderNotWritable",
+                $"The service account may not create files in {folder}, where the letterhead keeps its previous version. Keep the letterhead in a folder the service account can write and enter its full path under Companies.",
+                ("folder", folder));
+            return;
+        }
         LayoutSaved(call, l, backup);
     }
 
