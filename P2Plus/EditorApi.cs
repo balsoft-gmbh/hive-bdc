@@ -788,7 +788,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         {
             string folder = Path.GetDirectoryName(l.Path)!;
             Fail(call, 409, "layoutFolderNotWritable",
-                $"The service account may not create files in {folder}, where the letterhead keeps its previous version. Keep the letterhead in a folder the service account can write and enter its full path under Companies.",
+                $"The service account may not create files in {folder}, where the letterhead keeps its previous version. Keep the letterhead in a subfolder of the settings folder (for example letterheads\\mb.docx under Companies) and give NT SERVICE\\HiveBDC Modify on that subfolder.",
                 ("folder", folder));
             return;
         }

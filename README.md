@@ -510,8 +510,9 @@ LocalSystem therefore saves `appsettings.json` in place, after a copy of the
 previous file in that account's own `%LOCALAPPDATA%\HiveBDC\settings-backup`
 (not in ProgramData, where every user may create folders). A company letterhead
 keeps its previous version next to it, so with such an account keep letterheads
-in a folder the account can write and enter their full path under Companies;
-otherwise Layout answers that the folder is not writable.
+in a subfolder of the settings folder (for example `letterheads\mb.docx` under
+Companies) and give `NT SERVICE\HiveBDC` Modify on that subfolder only, never on
+the program folder itself; otherwise Layout answers that the folder is not writable.
 
 ### Moving from Hive DocFlow
 

@@ -711,6 +711,8 @@ export const en = {
   "msg.layoutTooBig": "The file is larger than {mb} MB.",
   "msg.layoutCannotDraw": "The PDF cannot draw: {what}",
   "msg.layoutNotDocx": "The file is not a Word document (.docx).",
+  "msg.layoutFolderNotWritable":
+    "The service account may not create files in {folder}, where the letterhead keeps its previous version. Keep the letterhead in a subfolder of the settings folder (for example letterheads\\mb.docx under Companies) and give NT SERVICE\\HiveBDC Modify on that subfolder.",
   "msg.print": "The PDF could not be made: {text}",
   "msg.eInvoice": "{text}",
   "msg.xrechnungChosen":

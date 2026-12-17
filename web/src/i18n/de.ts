@@ -715,6 +715,8 @@ export const de: Messages = {
   "msg.layoutTooBig": "Die Datei ist größer als {mb} MB.",
   "msg.layoutCannotDraw": "Das PDF kann dies nicht darstellen: {what}",
   "msg.layoutNotDocx": "Die Datei ist kein Word-Dokument (.docx).",
+  "msg.layoutFolderNotWritable":
+    "Das Dienstkonto darf in {folder} keine Dateien anlegen; dort bewahrt der Briefbogen seine vorige Fassung auf. Legen Sie den Briefbogen in einen Unterordner des Einstellungsordners (zum Beispiel letterheads\\mb.docx unter Firmen) und geben Sie NT SERVICE\\HiveBDC das Recht Ändern auf diesen Unterordner.",
   "msg.print": "Das PDF konnte nicht erstellt werden: {text}",
   "msg.eInvoice": "{text}",
   "msg.xrechnungChosen":
