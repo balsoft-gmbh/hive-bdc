@@ -89,6 +89,13 @@ public sealed class ServiceControl
         }
     }
 
+    /// <summary>Stop, then start: the console's port, address and certificate are read when the service starts.</summary>
+    public ServiceActionResult Restart()
+    {
+        var stopped = Stop();
+        return stopped.Ok ? Start() : stopped;
+    }
+
     private static ServiceActionResult Fail(Exception ex, string verb)
     {
         if (IsAccessDenied(ex))

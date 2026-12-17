@@ -21,8 +21,9 @@ and/or uploads it to **SharePoint**. It ships as two parts:
   local activity log and export ledger. Runs headless under the SCM.
 - **Dashboard** (`HiveBDC.App.exe`): a WPF app in one window, laid out like the
   web console. It shows the service, the licence, the exports, the document history
-  and the log, sets up document types, companies, connections and mail, starts and
-  stops the service, renews the licence and installs updates (see [Dashboard](#dashboard)).
+  and the log, sets up document types, companies, connections and mail, the web console,
+  its users and roles and the invoice companies and letterheads, starts and stops the
+  service, renews the licence and installs updates (see [Dashboard](#dashboard)).
 
 Everything runs **100% on the customer's machine** — document content never
 leaves it except to the recipients you configure. The dashboard talks to the
@@ -37,7 +38,8 @@ and a standard user cannot call the API.
 
 One window, laid out like the web console of an Azure instance: the Balsoft logo and the licence holder at the top of
 a white sidebar, then **WORK** (Overview, Document history) and **SET UP** (Outbound from your ERP, Inbound into your
-ERP, Connections, Service). The top bar shows where you are and whether the service runs.
+ERP, Connections, Companies, Layout, Users and roles, Web console, Service). The top bar shows where you are and whether
+the service runs.
 
 - **Overview:** exports today, the service and the licence as cards, and the recent exports (double-click opens the
   produced file).
@@ -49,9 +51,32 @@ ERP, Connections, Service). The top bar shows where you are and whether the serv
   **Licence** (**Renew licence…**), **Updates** (**Check for updates** and the release notes) and **Technical log**
   (the log, newest first, and **Open log folder**).
 
-The four SET UP pages edit one set of settings: **Save changes** at the bottom saves all of it and the service uses it
-at once. Leaving them for Overview or Document history, or closing the window, with changes that are not saved asks
-first: **Keep editing** or **Leave without saving**. The app carries the console's fonts (DM Sans and Manrope) and line
+- **Web console:** on or off, its port, the name it answers under on the network with a certificate of this computer,
+  and the Entra sign-in, with the redirect URIs and app roles to register and a copy button for each. **Check** tests
+  the draft in the service (port free or held by the console itself, https name, certificate with private key, not
+  expired and issued for the name, tenant known to Entra). **Save and restart** gives a service account other than
+  LocalSystem read access to the certificate's key (nothing is saved when that fails), saves, sets the firewall rule
+  "Hive BDC console" for the console's port on the domain profile (removed while the console is not on the network),
+  restarts the service and shows where the console now answers or why it did not start (`/status` carries it).
+- **Users and roles:** without Entra sign-in the Windows accounts per role (`HiveBDC:P2Plus:Roles`) and their companies;
+  with it the people and groups of the app registration. **Sign in with Microsoft** opens the browser; the answer comes
+  back to the dashboard on `http://localhost:{free port}/signin` (Entra accepts any port for the registered
+  `http://localhost/signin`) and the service runs the PKCE flow of the console with it.
+- **Companies** and **Layout** (licence feature `p2plus`): the companies of the invoices with their seller details,
+  where the invoices come from (a SQL Server connection and the folder of printed PDFs), and each company's letterhead
+  (images, fixed texts, the Word file). These go to the invoice API as an Administrator; nothing else of it is
+  reachable over the dashboard's port.
+
+On a Windows server the sign-in, the console's address and certificate and the Windows accounts per role are set in
+the dashboard only: the console shows them read only with "set in the Hive BDC dashboard" (code `dashboardOnly`, design
+2026-12-17-dashboard-sets-everything-on-prem.md). Outbound, Inbound, Connections, Companies, Layout and, with sign-in,
+the Entra roles and the companies of a person stay changeable in both. Every change the dashboard makes is logged with the Windows account that
+made it.
+
+Outbound, Inbound, Connections and Service edit one set of settings: **Save changes** at the bottom saves all of it and
+the service uses it at once. Leaving these four for another page, or closing the window, with changes that are not saved
+asks first: **Keep editing** or **Leave without saving**. Companies, Layout, Users and roles and Web console save on
+their own. The app carries the console's fonts (DM Sans and Manrope) and line
 icons (lucide); its colours and styles live in `app/HiveBDC.App/Theme/`.
 
 ## Document types
@@ -1134,8 +1159,11 @@ the set-up assistant, which takes the whole screen until the instance runs.
 
 The console is a Next.js app in `web/` (React, Fluent UI and lucide icons, the Balsoft CRM
 stylesheet), built as a static export. `deploy/azure/package.sh` builds it and puts it into
-the Azure package's `console/` folder; the Windows build does not carry it. The web host
-(`Hosting/ConsoleSite.cs`) reads that folder at start and serves only those files: `/` and
+the Azure package's `console/` folder; for Windows `tools/bdc-release/release.sh` builds it from
+the tagged tree and `build/publish-and-sign.ps1 -ConsoleZip` puts it into the Setup as
+`console.zip` next to the service (a Setup without it is refused). The web host
+(`Hosting/ConsoleSite.cs`) reads `console.zip`, or the folder when there is no zip, at start and
+serves only those files (a zip entry with a rooted name or a `..` segment is skipped): `/` and
 `/history/` are pages, `/_next/static/` holds the build files (cached, their names change
 with every build), an unknown path gets the 404 page. The API answers only under `/api/`
 (`GET /api/me` names the signed-in user and roles), so pages and API calls never meet;

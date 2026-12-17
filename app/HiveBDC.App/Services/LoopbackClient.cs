@@ -18,10 +18,11 @@ public sealed record ApiResult<T>(T? Data, bool Reachable, string? Error)
 /// Talks to the service's loopback status API. Discovers the endpoint from
 /// %ProgramData%\HiveBDC\app-endpoint.json ({port, token}) — re-read on every
 /// call because the service mints a fresh port + token on each start — and issues
-/// bearer-authed GETs to http://127.0.0.1:{port}. Every failure mode (file missing,
-/// connection refused, timeout, bad JSON) is turned into a "service not running /
-/// not reachable" result rather than an exception. Read-only by design: this client
-/// never sees invoice content, only the API's metadata.
+/// bearer-authed calls to http://127.0.0.1:{port}, each naming the Windows account of the
+/// app for the service's log. Every failure mode (file missing, connection refused,
+/// timeout, bad JSON) is turned into a "service not running / not reachable" result
+/// rather than an exception. It never sees invoice content: the invoice API answers it
+/// for companies and letterheads only.
 /// </summary>
 public sealed class LoopbackClient
 {
@@ -130,6 +131,47 @@ public sealed class LoopbackClient
     public Task<ApiResult<RetryResult>> RetryAsync(string documentId, CancellationToken ct = default)
         => PostAsync<RetryResult>("/history/retry", new RetryRequestDto { DocumentId = documentId }, ct);
 
+    /// <summary>The Windows account of this app, which the service writes into its log next to each change.</summary>
+    private static readonly string DashboardUser = $"{Environment.UserDomainName}\\{Environment.UserName}";
+    private const string UserHeader = "X-HiveBDC-User";
+
+    /// <summary>
+    /// Any method with a JSON body or the bytes of a file; the answer is read on every status, so a refusal brings its code
+    /// and message. Only a missing endpoint file or a transport failure is "not reachable".
+    /// </summary>
+    public async Task<ApiReply> CallAsync(HttpMethod method, string route, object? body = null, byte[]? raw = null, CancellationToken ct = default)
+    {
+        var endpoint = ReadEndpoint();
+        if (endpoint is null) return new ApiReply(0, null, [], null, false, "Service not running (no endpoint file).");
+        try
+        {
+            using var req = new HttpRequestMessage(method, $"http://127.0.0.1:{endpoint.Port}{route}");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Token);
+            req.Headers.TryAddWithoutValidation(UserHeader, DashboardUser);
+            if (raw is not null) req.Content = new ByteArrayContent(raw);
+            else if (body is not null) req.Content = new StringContent(JsonSerializer.Serialize(body, JsonWriteOpts), Encoding.UTF8, "application/json");
+            using var resp = await _httpLong.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct);
+            byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            string? type = resp.Content.Headers.ContentType?.MediaType;
+            System.Text.Json.Nodes.JsonNode? json = null;
+            if (bytes.Length > 0 && (type is null || type == "application/json"))
+            {
+                try { json = System.Text.Json.Nodes.JsonNode.Parse(bytes); }
+                catch (JsonException) { json = null; }
+            }
+            return new ApiReply((int)resp.StatusCode, json, bytes, type, true, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Failed($"{method} {route}", ex.Message);
+            return new ApiReply(0, null, [], null, false, "Service not reachable.");
+        }
+    }
+
     private async Task<ApiResult<T>> GetAsync<T>(string route, CancellationToken ct)
     {
         var endpoint = ReadEndpoint();
@@ -141,6 +183,7 @@ public sealed class LoopbackClient
             using var req = new HttpRequestMessage(
                 HttpMethod.Get, $"http://127.0.0.1:{endpoint.Port}{route}");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Token);
+            req.Headers.TryAddWithoutValidation(UserHeader, DashboardUser);
 
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct);
             if (!resp.IsSuccessStatusCode)
@@ -180,6 +223,7 @@ public sealed class LoopbackClient
             using var req = new HttpRequestMessage(
                 HttpMethod.Post, $"http://127.0.0.1:{endpoint.Port}{route}");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Token);
+            req.Headers.TryAddWithoutValidation(UserHeader, DashboardUser);
             req.Content = new StringContent(
                 JsonSerializer.Serialize(body, JsonWriteOpts), Encoding.UTF8, "application/json");
 

@@ -1,0 +1,121 @@
+<UserControl x:Class="Balsoft.Hive.BDC.App.Pages.ConsolePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- SET UP > Web console: who reaches the invoice pages in the browser and how they sign in. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="24,18,24,24" MaxWidth="760" HorizontalAlignment="Left">
+            <DockPanel>
+                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Enabled}" Content="Console on" VerticalAlignment="Center"
+                          AutomationProperties.AutomationId="ConsoleEnabled"/>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="Web console" Style="{StaticResource H1}"/>
+                    <TextBlock Text="The invoice pages in the browser: where they answer and how people sign in." Style="{StaticResource Lead}"/>
+                </StackPanel>
+            </DockPanel>
+
+            <Border Style="{StaticResource Notice}" Margin="0,14,0,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Open console" Command="{Binding OpenConsoleCommand}" Margin="12,0,0,0"
+                            Visibility="{Binding CanOpen, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="OpenConsole"/>
+                    <TextBlock Text="{Binding StateText}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ConsoleState"/>
+                </DockPanel>
+            </Border>
+
+            <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                <Border Style="{StaticResource PanelBody}">
+                    <StackPanel>
+                        <TextBlock Text="Address" Style="{StaticResource H2}"/>
+                        <TextBlock Text="Port" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" Width="120" HorizontalAlignment="Left"
+                                 AutomationProperties.Name="Port" AutomationProperties.AutomationId="ConsolePort"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Hive BDC checks before saving that no other program uses it."/>
+                        <TextBlock Text="Name on the network" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Text="{Binding Host, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name on the network"
+                                 AutomationProperties.AutomationId="ConsoleHost"/>
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                   Text="Empty: only this server opens the console, on http://127.0.0.1. With a name such as bdc.yourcompany.local your colleagues open it over HTTPS, which needs Entra sign-in and a certificate for that name."/>
+                        <StackPanel Visibility="{Binding OnNetwork, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Certificate" Style="{StaticResource FieldLabel}"/>
+                            <ComboBox ItemsSource="{Binding Certificates}" SelectedItem="{Binding Certificate}" DisplayMemberPath="Shown"
+                                      AutomationProperties.Name="Certificate" AutomationProperties.AutomationId="ConsoleCertificate"/>
+                            <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                       Text="Certificates of this computer (Local Computer, Personal) with a private key. Saving opens the port for the domain network in the firewall rule Hive BDC console."/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Border>
+
+            <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                <Border Style="{StaticResource PanelBody}">
+                    <StackPanel>
+                        <TextBlock Text="Entra sign-in" Style="{StaticResource H2}"/>
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,4"
+                                   Text="An app registration in your Entra tenant. Empty: no sign-in, and the console is reachable from this server only."/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Tenant ID" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Text="{Binding TenantId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Tenant ID"
+                                         AutomationProperties.AutomationId="ConsoleTenant"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Client ID" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Text="{Binding ClientId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Client ID"
+                                         AutomationProperties.AutomationId="ConsoleClient"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="Redirect URIs (platform Mobile and desktop applications)" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
+                        <ItemsControl ItemsSource="{Binding RedirectUris}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,2">
+                                        <Button DockPanel.Dock="Right" Content="Copy" Style="{StaticResource LinkButton}"
+                                                Command="{Binding DataContext.CopyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                                AutomationProperties.AutomationId="CopyRedirect"/>
+                                        <TextBlock Text="{Binding}" Style="{StaticResource MonoLine}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="App roles (Value, Display name)" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
+                        <ItemsControl ItemsSource="{Binding Roles}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,3">
+                                        <Button DockPanel.Dock="Right" Content="Copy" Style="{StaticResource LinkButton}"
+                                                Command="{Binding DataContext.CopyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Value}"
+                                                AutomationProperties.AutomationId="CopyRole"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CellStrong}">
+                                                <Run Text="{Binding Value, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding DisplayName, Mode=OneWay}" FontWeight="Normal"/>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Description}" Style="{StaticResource Hint}" Margin="0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,10,0,0"
+                                   Text="Who has which role: SET UP, Users and roles. Its Find people signs you in with this app registration."/>
+                    </StackPanel>
+                </Border>
+            </Border>
+
+            <Border Style="{StaticResource PageMessage}">
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.AutomationId="ConsoleMessage"/>
+            </Border>
+            <WrapPanel Margin="0,14,0,0">
+                <Button Content="Save and restart" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" Margin="0,0,12,0"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="SaveConsole"/>
+                <Button Content="Check" Command="{Binding CheckCommand}" Margin="0,0,12,0"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="CheckConsole"/>
+                <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0"
+                           Text="The service restarts to use the new port, name or certificate."/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

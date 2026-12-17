@@ -119,6 +119,36 @@
                                     <TextBlock Text="Connections" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
+                            <Button Style="{StaticResource NavItem}" Tag="Companies" Click="OnNav"
+                                    Visibility="{Binding Dashboard.InvoicesLicensed, Converter={StaticResource BoolToVis}}"
+                                    AutomationProperties.AutomationId="NavCompanies" AutomationProperties.Name="Companies">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Style="{StaticResource NavIcon}" Tag="{StaticResource Icon.Building2}"/>
+                                    <TextBlock Text="Companies" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource NavItem}" Tag="Layout" Click="OnNav"
+                                    Visibility="{Binding Dashboard.InvoicesLicensed, Converter={StaticResource BoolToVis}}"
+                                    AutomationProperties.AutomationId="NavLayout" AutomationProperties.Name="Layout">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Style="{StaticResource NavIcon}" Tag="{StaticResource Icon.LayoutTemplate}"/>
+                                    <TextBlock Text="Layout" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource NavItem}" Tag="Users" Click="OnNav"
+                                    AutomationProperties.AutomationId="NavUsers" AutomationProperties.Name="Users and roles">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Style="{StaticResource NavIcon}" Tag="{StaticResource Icon.UsersRound}"/>
+                                    <TextBlock Text="Users and roles" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource NavItem}" Tag="Console" Click="OnNav"
+                                    AutomationProperties.AutomationId="NavConsole" AutomationProperties.Name="Web console">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Style="{StaticResource NavIcon}" Tag="{StaticResource Icon.Globe}"/>
+                                    <TextBlock Text="Web console" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                             <Button Style="{StaticResource NavItem}" Tag="Service" Click="OnNav"
                                     AutomationProperties.AutomationId="NavService" AutomationProperties.Name="Service">
                                 <StackPanel Orientation="Horizontal">
@@ -160,6 +190,14 @@
                             <ContentControl Style="{StaticResource IconTiny}" Tag="{StaticResource Icon.ChevronRight}" Foreground="{StaticResource Chevron}" Margin="10,0"/>
                             <TextBlock Text="Overview" FontWeight="Medium" VerticalAlignment="Center"
                                        Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=Overview}"/>
+                            <TextBlock Text="Companies" FontWeight="Medium" VerticalAlignment="Center"
+                                       Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=Companies}"/>
+                            <TextBlock Text="Layout" FontWeight="Medium" VerticalAlignment="Center"
+                                       Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=Layout}"/>
+                            <TextBlock Text="Users and roles" FontWeight="Medium" VerticalAlignment="Center"
+                                       Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=Users}"/>
+                            <TextBlock Text="Web console" FontWeight="Medium" VerticalAlignment="Center"
+                                       Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=Console}"/>
                             <StackPanel Orientation="Horizontal" Visibility="{Binding Page, Converter={StaticResource Match}, ConverterParameter=History}">
                                 <TextBlock Text="Document history" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
                                 <ContentControl Style="{StaticResource IconTiny}" Tag="{StaticResource Icon.ChevronRight}" Foreground="{StaticResource Chevron}" Margin="10,0"/>
@@ -253,6 +291,10 @@
                     <pages:InboundPage x:Name="InboundView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Inbound}"/>
                     <pages:ConnectionsPage x:Name="ConnectionsView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Connections}"/>
                     <pages:ServicePage x:Name="ServiceView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Service}"/>
+                    <pages:CompaniesPage x:Name="CompaniesView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Companies}"/>
+                    <pages:LayoutPage x:Name="LayoutView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Layout}"/>
+                    <pages:UsersPage x:Name="UsersView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Users}"/>
+                    <pages:ConsolePage x:Name="ConsoleView" Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter=Console}"/>
                 </Grid>
 
                 <Border Grid.Row="3" Margin="24,0,24,16" Padding="16,8,10,8" CornerRadius="{StaticResource Radius}" BorderThickness="1"

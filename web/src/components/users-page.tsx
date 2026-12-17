@@ -34,6 +34,7 @@ type Answer = {
   needsConsent: boolean;
   consentUrl?: string;
   canEdit: boolean;
+  dashboardOnly?: boolean;
   itMustDo: boolean;
   roles: string[];
   people: Person[];
@@ -211,6 +212,7 @@ export function UsersPage() {
       )}
       {answer && !answer.needsConsent && (
         <>
+          {answer.dashboardOnly && <Notice kind="info">{t("setup.dashboardOnly")}</Notice>}
           {answer.itMustDo && <Notice kind="warn">{t("users.itMustDo")}</Notice>}
           <div className="users-layout">
             <section className="users-list panel" aria-labelledby="people-heading">

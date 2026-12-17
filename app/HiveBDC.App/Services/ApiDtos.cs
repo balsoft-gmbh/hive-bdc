@@ -24,7 +24,11 @@ public sealed record StatusDto(
     LicenseDto? License,
     int DocumentTypeCount = 0,
     int FolderCount = 0,
-    List<DocumentTypeStatusDto>? DocumentTypes = null);
+    List<DocumentTypeStatusDto>? DocumentTypes = null,
+    ConsoleStatusDto? Console = null);
+
+/// <summary>The web console at this start of the service: listening on Url, failed with Problem, or off.</summary>
+public sealed record ConsoleStatusDto(string? State, string? Url, string? Problem);
 
 /// <summary>
 /// One document type as the service currently sees it (GET /status). Licensed is false when

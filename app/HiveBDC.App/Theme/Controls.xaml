@@ -275,6 +275,19 @@
         <Setter Property="Background" Value="{StaticResource NoticeErrorFill}"/>
         <Setter Property="BorderBrush" Value="{StaticResource NoticeErrorLine}"/>
     </Style>
+    <!-- The result line of a page that saves on its own: green after a save, red with the service's reason, hidden while empty. -->
+    <Style x:Key="PageMessage" TargetType="Border" BasedOn="{StaticResource NoticeOk}">
+        <Setter Property="Margin" Value="0,14,0,0"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
+                <Setter Property="Background" Value="{StaticResource NoticeErrorFill}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource NoticeErrorLine}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Message}" Value="">
+                <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
     <!-- Remove asks here first: Keep or Remove, inside the record. -->
     <Style x:Key="ConfirmStrip" TargetType="Border">
         <Setter Property="Padding" Value="14,8,8,8"/>
@@ -447,6 +460,14 @@
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource Hover}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <!-- A row of a list beside its form; Tag is true for the row the form shows. -->
+    <Style x:Key="PickRow" TargetType="Button" BasedOn="{StaticResource ListRow}">
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="True">
+                <Setter Property="Background" Value="{StaticResource GoldSoft}"/>
             </Trigger>
         </Style.Triggers>
     </Style>

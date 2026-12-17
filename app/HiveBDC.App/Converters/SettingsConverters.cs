@@ -74,3 +74,13 @@ public sealed class EqualsToBoolConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         => value is true ? parameter?.ToString() ?? "" : Binding.DoNothing;
 }
+
+/// <summary>True when both bound values are the same object: the row of a list that its form shows.</summary>
+public sealed class SameItemConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object? parameter, CultureInfo culture)
+        => values.Length == 2 && values[0] is not null && ReferenceEquals(values[0], values[1]);
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}

@@ -287,7 +287,7 @@ public sealed class WindowsAppTests
     public void OnlyThePageTheShellNamesIsVisible()
     {
         var pages = XDocument.Parse(Read("MainWindow.xaml")).Descendants().Where(e => e.Name.NamespaceName.StartsWith("clr-namespace:", StringComparison.Ordinal)).ToList();
-        Assert.Equal(6, pages.Count);
+        Assert.Equal(10, pages.Count);
         foreach (var page in pages)
             Assert.Equal("{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Match}, ConverterParameter="
                          + page.Name.LocalName.Replace("Page", "") + "}",
@@ -319,7 +319,7 @@ public sealed class WindowsAppTests
         string code = Read("MainWindow.xaml.cs");
         Assert.Contains("s.HasUnsavedChanges(ConnectionsView.PasswordTyped)", code);
         Assert.Contains("if (!_shell.RequestClose()) e.Cancel = true;", code);
-        Assert.Contains("if (_shell.Navigate(page))", code);
+        Assert.Contains("if (!_shell.Navigate(page)) return;", code);
         Assert.Contains("_shell.DiscardSettings += AttachSettings;", code);
     }
 
@@ -677,7 +677,7 @@ public sealed class WindowsAppTests
         }
 
         string main = Read("MainWindow.xaml");
-        foreach (var page in new[] { "Overview", "History", "Outbound", "Inbound", "Connections", "Service" })
+        foreach (var page in new[] { "Overview", "History", "Outbound", "Inbound", "Connections", "Companies", "Layout", "Users", "Console", "Service" })
             Assert.Contains($"AutomationProperties.AutomationId=\"Nav{page}\"", main);
     }
 

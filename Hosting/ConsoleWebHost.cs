@@ -33,6 +33,7 @@ public sealed class ConsoleWebHost : BackgroundService
     private readonly int _port;
     private volatile EditorSignIn? _signIn;
     private readonly ConsoleNetwork? _network;
+    private readonly UsersAndRoles? _users;
     private readonly TaskCompletionSource<int> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ConsoleWebHost(EditorApi? api, ConsoleSite console, ILogger log, string version, int port = DefaultPort, EditorSignIn? signIn = null,
@@ -40,6 +41,7 @@ public sealed class ConsoleWebHost : BackgroundService
     {
         _network = signIn is { Enabled: true } ? network : null;
         _instance = instance;
+        _users = instance is null ? null : new UsersAndRoles(instance, () => api, log);
         _settings = settings;
         _signIn = signIn is { Enabled: true } ? signIn : null;
         _api = api;
@@ -51,6 +53,19 @@ public sealed class ConsoleWebHost : BackgroundService
 
     /// <summary>The settings limit people to companies, but the companies could not be used: then only an Administrator sees documents.</summary>
     public bool LimitsUnreadable { get; init; }
+
+    /// <summary>
+    /// On Windows the elevated dashboard sets the machine settings (design 2026-12-17-dashboard-sets-everything-on-prem.md): the
+    /// sign-in, the console's address and certificate, and without sign-in the roles and companies of Windows accounts. The
+    /// console shows them and refuses every change with code dashboardOnly.
+    /// </summary>
+    public bool MachineSettingsInDashboard { get; init; }
+
+    /// <summary>Where the console's state at this start is reported (GET /status of the dashboard).</summary>
+    public ConsoleState? State { get; init; }
+
+    /// <summary>The network setting that was asked for but could not be used, so the console stayed on 127.0.0.1.</summary>
+    public string? NetworkProblem { get; init; }
 
     /// <summary>Asks Entra whether a tenant exists (tests give an answer of their own).</summary>
     internal Func<string, CancellationToken, Task<TenantCheck>> TenantLookup { get; set; } = Hosting.TenantLookup.CheckAsync;
@@ -65,6 +80,7 @@ public sealed class ConsoleWebHost : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         WebApplication app;
+        State?.Starting();
         try
         {
             var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
@@ -78,13 +94,15 @@ public sealed class ConsoleWebHost : BackgroundService
             app.Run(http => Serve(http, stoppingToken));
             await app.StartAsync(stoppingToken);
             int port = new Uri(app.Urls.First()).Port;
+            State?.Listening(_network is { } listening ? $"https://{listening.Host}:{port}/" : $"http://127.0.0.1:{port}/", NetworkProblem ?? "");
             _started.TrySetResult(port);
             _log.LogInformation("Web console on {Address} (instance pages: {Instance}, invoices: {Invoices}, console files: {State}).",
                 _network is { } n ? $"https://{n.Host}:{port}/ and https://127.0.0.1:{port}/" : $"http://127.0.0.1:{port}/",
-                _instance is null ? "no" : "yes", _api is null ? "no" : "yes", _console.Available ? "present" : "missing, API only");
+                _instance is null ? "no" : "yes", _api is null ? "no" : "yes", _console.Available ? "present" : _console.Problem.Length > 0 ? _console.Problem : "missing, API only");
         }
         catch (Exception ex)
         {
+            State?.Failed(PortTaken(ex) ? $"Port {_port} is used by another program." : ex.Message);
             _started.TrySetException(ex);
             _log.LogCritical(ex, "The web console could not start on port {Port}; the service goes on without it.", _port);
             return;
@@ -93,6 +111,14 @@ public sealed class ConsoleWebHost : BackgroundService
         catch (OperationCanceledException) { /* shutting down */ }
         await app.StopAsync(CancellationToken.None);
         await app.DisposeAsync();
+    }
+
+    internal static bool PortTaken(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+            if (e is Microsoft.AspNetCore.Connections.AddressInUseException
+                or System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.AddressAlreadyInUse }) return true;
+        return false;
     }
 
     internal async Task Serve(HttpContext http, CancellationToken ct)
@@ -293,24 +319,6 @@ public sealed class ConsoleWebHost : BackgroundService
     private static readonly HttpClient GraphHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _directoryRefused = new();
 
-    private sealed class RoleDto
-    {
-        public string? PrincipalId { get; set; }
-        public string? Account { get; set; }
-        public string? Role { get; set; }
-    }
-
-    private sealed class CompaniesDto
-    {
-        public string? PrincipalId { get; set; }
-        public string? Account { get; set; }
-        public string? Name { get; set; }
-
-        /// <summary>True: every company. Said on its own, so a request without a list never opens them all.</summary>
-        public bool All { get; set; }
-        public List<string>? Companies { get; set; }
-    }
-
     internal static string Disposition(string fileName, bool inline)
     {
         var header = new ContentDispositionHeaderValue(inline ? "inline" : "attachment");
@@ -318,59 +326,31 @@ public sealed class ConsoleWebHost : BackgroundService
         return header.ToString();
     }
 
-    /// <summary>The companies the page can assign; null when there are none or the invoices are not licensed.</summary>
-    private IEnumerable<object>? AssignableCompanies()
-        => _api is { Licensed: true } && _api.Assignable() is { Count: > 0 } list ? list.Select(c => new { code = c.Code, name = c.Name, color = c.Color }) : null;
-
-    /// <summary>The companies of one person that still exist, or null for every company.</summary>
-    private static List<string>? CompaniesOf(IReadOnlyDictionary<string, CompanyAccess> access, IReadOnlyList<P2PlusCompany> known, string key)
-        => access.TryGetValue(key, out var own)
-            ? known.Select(c => c.Code).Where(c => (own.Companies ?? []).Contains(c, StringComparer.OrdinalIgnoreCase)).ToList() : null;
-
-    /// <summary>PUT /users/companies: which companies a person sees. It is kept in the settings file, so it needs no right in Entra.</summary>
-    private async Task SaveCompaniesOf(HttpContext http, ApiCall call, string by)
-    {
-        CompaniesDto dto;
-        try { dto = JsonSerializer.Deserialize<CompaniesDto>(call.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); }
-        catch (JsonException) { dto = new(); }
-        string? key = _signIn is { } signIn
-            ? Guid.TryParse(dto.PrincipalId, out var id) ? CompanyAccess.EntraKey(signIn.TenantId, id.ToString()) : null
-            : dto.Account?.Trim() is { Length: > 0 } account ? CompanyAccess.ForWindowsAccount(account) : null;
-        if (AssignableCompanies() is null || key is null || dto.All == (dto.Companies is not null))
-        {
-            await Write(http, 400, new { ok = false, code = "companiesUnreadable", error = "Name the person and their companies." });
-            return;
-        }
-        string name = (dto.Name ?? dto.Account ?? "").Trim();
-        try
-        {
-            if (!_api!.Assign(key, name.Length > 200 ? name[..200] : name, dto.All ? null : dto.Companies))
-            {
-                await Write(http, 400, new { ok = false, code = "companyUnknown", error = "One of the companies no longer exists. Reload the page." });
-                return;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
-        {
-            _log.LogError(ex, "Users and roles: the companies of a person could not be saved.");
-            await Write(http, 500, new { ok = false, code = "settingsNotSaved", error = "The settings file could not be changed: " + ex.Message });
-            return;
-        }
-        _log.LogInformation("Users and roles: {User} set the companies of {Person} to {Companies}.", LocalStatusServer.ForLog(by), LocalStatusServer.ForLog(key),
-            dto.All ? "all" : LocalStatusServer.ForLog(string.Join(", ", dto.Companies!)));
-        await Write(http, 200, new { ok = true });
-    }
-
     /// <summary>
-    /// The Users and roles page: with Entra sign-in the app role assignments through Microsoft Graph with the signed-in
-    /// Administrator's own token; without sign-in the lists of HiveBDC:P2Plus:Roles (design 2026-12-08-onboarding-wizard.md).
+    /// The Users and roles page (<see cref="UsersAndRoles"/>): with Entra sign-in the app role assignments through Microsoft
+    /// Graph with the signed-in Administrator's own token; without sign-in the lists of HiveBDC:P2Plus:Roles, which on Windows
+    /// only the dashboard changes.
     /// </summary>
     private async Task Users(HttpContext http, ApiCall call, EditorSession? session, CancellationToken ct)
     {
-        var roles = AppRoles.ForIt.Select(r => r.Value).ToArray();
+        var users = _users!;
         if (_signIn is null)
         {
-            await LocalUsers(http, call, roles);
+            if ((call.Method, call.Path) == ("GET", "/users"))
+            {
+                await Write(http, 200, users.LocalList(!MachineSettingsInDashboard, MachineSettingsInDashboard));
+                return;
+            }
+            if (MachineSettingsInDashboard)
+            {
+                await DashboardOnly(http);
+                return;
+            }
+            if ((call.Method, call.Path) == ("PUT", "/users/companies"))
+                await Answer(http, users.SaveCompanies(call.Body, null, call.User ?? ""));
+            else if (call.Path == "/users/roles" && call.Method is "POST" or "DELETE")
+                await Answer(http, users.LocalRole(call.Method, call.Body, call.Query("account"), call.Query("role")));
+            else await Write(http, 404, new { error = "Not found." });
             return;
         }
         if (session is null || !ApiRoles.Allows(session.Roles, ApiRoles.Administrator))
@@ -380,13 +360,13 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         if ((call.Method, call.Path) == ("PUT", "/users/companies"))
         {
-            await SaveCompaniesOf(http, call, session.User);
+            await Answer(http, users.SaveCompanies(call.Body, _signIn.TenantId, session.User));
             return;
         }
         string? token = _signIn.GraphToken(session.Id);
         if (token is null)
         {
-            await Write(http, 200, new { mode = "entra", needsConsent = true, consentUrl = "/signin/graph?return=" + Uri.EscapeDataString("/users/"), roles });
+            await Write(http, 200, new { mode = "entra", needsConsent = true, consentUrl = "/signin/graph?return=" + Uri.EscapeDataString("/users/"), roles = UsersAndRoles.Roles });
             return;
         }
         var directory = DirectoryFor(token, _signIn.ClientId);
@@ -395,45 +375,16 @@ public sealed class ConsoleWebHost : BackgroundService
             switch (call.Method, call.Path)
             {
                 case ("GET", "/users"):
-                    var people = await directory.ListAsync(ct);
-                    bool refused = _directoryRefused.ContainsKey(session.Id);
-                    string prefix = CompanyAccess.EntraPrefix(_signIn.TenantId);
-                    var access = _api?.Access() ?? new Dictionary<string, CompanyAccess>();
-                    var known = _api?.Assignable() ?? [];
-                    // Who has a role through a group only is not in the directory's list; their companies name them.
-                    var others = access.Where(a => a.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                            && !people.Any(p => string.Equals(p.Id, a.Key[prefix.Length..], StringComparison.OrdinalIgnoreCase)))
-                        .Select(a => new RolePerson(a.Key[prefix.Length..], a.Value.Name.Length > 0 ? a.Value.Name : a.Key[prefix.Length..], "", []));
-                    await Write(http, 200, new
-                    {
-                        mode = "entra", needsConsent = false, canEdit = !refused, itMustDo = refused, roles, companies = AssignableCompanies(),
-                        people = people.Concat(others).Select(p => new
-                        {
-                            id = p.Id, name = p.Name, mail = p.Mail, group = p.Group, companies = CompaniesOf(access, known, prefix + p.Id),
-                            roles = p.Assignments.Select(a => new { role = a.Role, assignment = a.Assignment }),
-                        }),
-                    });
+                    await Write(http, 200, await users.EntraList(directory, _signIn.TenantId, true, _directoryRefused.ContainsKey(session.Id), ct));
                     return;
                 case ("GET", "/users/search"):
-                    var found = await directory.SearchAsync(call.Query("q") ?? "", ct);
-                    await Write(http, 200, found.Select(p => new { id = p.Id, name = p.Name, mail = p.Mail }));
+                    await Write(http, 200, await UsersAndRoles.EntraSearch(directory, call.Query("q") ?? "", ct));
                     return;
                 case ("POST", "/users/roles"):
-                    var dto = ReadRole(call);
-                    if (dto.PrincipalId is not { Length: > 0 } principal || !roles.Contains(dto.Role ?? "", StringComparer.Ordinal))
-                    {
-                        await Write(http, 400, new { ok = false, code = "roleUnknown" });
-                        return;
-                    }
-                    await directory.AddAsync(principal, dto.Role!, ct);
-                    _log.LogInformation("Users and roles: {User} gave {Principal} the role {Role}.", session.User, principal, dto.Role);
-                    await Write(http, 200, new { ok = true });
+                    await Answer(http, await users.EntraAdd(directory, call.Body, session.User, ct));
                     return;
                 case ("DELETE", "/users/roles"):
-                    string assignment = call.Query("assignment") ?? "";
-                    await directory.RemoveAsync(assignment, ct);
-                    _log.LogInformation("Users and roles: {User} removed the role assignment {Assignment}.", session.User, assignment);
-                    await Write(http, 200, new { ok = true });
+                    await Answer(http, await users.EntraRemove(directory, call.Query("assignment") ?? "", session.User, ct));
                     return;
                 default:
                     await Write(http, 404, new { error = "Not found." });
@@ -451,65 +402,7 @@ public sealed class ConsoleWebHost : BackgroundService
         }
     }
 
-    private static RoleDto ReadRole(ApiCall call)
-    {
-        try { return JsonSerializer.Deserialize<RoleDto>(call.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); }
-        catch (JsonException) { return new(); }
-    }
-
-    /// <summary>Without sign-in: the Windows accounts per role in the settings, applied to the invoice pages at once.</summary>
-    private async Task LocalUsers(HttpContext http, ApiCall call, string[] roles)
-    {
-        var lists = _instance!.ReadLocalRoles();
-        if (call.Method == "PUT" && call.Path == "/users/companies")
-        {
-            await SaveCompaniesOf(http, call, call.User ?? "");
-            return;
-        }
-        if (call.Method == "GET" && call.Path == "/users")
-        {
-            var access = _api?.Access() ?? new Dictionary<string, CompanyAccess>();
-            var known = _api?.Assignable() ?? [];
-            var named = lists.SelectMany(kv => kv.Value.Select(a => (Account: a, Role: kv.Key)))
-                .GroupBy(x => x.Account, StringComparer.OrdinalIgnoreCase)
-                .Select(g => (Account: g.Key, Roles: g.Select(x => x.Role).ToList())).ToList();
-            var others = access.Where(a => a.Key.StartsWith(CompanyAccess.AccountPrefix, StringComparison.OrdinalIgnoreCase)
-                    && !named.Any(n => string.Equals(CompanyAccess.ForWindowsAccount(n.Account), a.Key, StringComparison.OrdinalIgnoreCase)))
-                .Select(a => (Account: a.Value.Name.Length > 0 ? a.Value.Name : a.Key[CompanyAccess.AccountPrefix.Length..], Roles: new List<string>()));
-            var people = named.Concat(others).Select(p => new
-            {
-                id = p.Account, name = p.Account, mail = "", group = false, companies = CompaniesOf(access, known, CompanyAccess.ForWindowsAccount(p.Account)),
-                roles = p.Roles.Select(r => new { role = r, assignment = "" }),
-            });
-            await Write(http, 200, new { mode = "local", needsConsent = false, canEdit = true, itMustDo = false, roles, companies = AssignableCompanies(), people });
-            return;
-        }
-        string account, role;
-        if (call.Method == "POST" && call.Path == "/users/roles")
-        {
-            var dto = ReadRole(call);
-            (account, role) = (dto.Account?.Trim() ?? "", dto.Role ?? "");
-        }
-        else if (call.Method == "DELETE" && call.Path == "/users/roles")
-            (account, role) = (call.Query("account")?.Trim() ?? "", call.Query("role") ?? "");
-        else
-        {
-            await Write(http, 404, new { error = "Not found." });
-            return;
-        }
-        if (account.Length == 0 || !roles.Contains(role, StringComparer.Ordinal))
-        {
-            await Write(http, 400, new { ok = false, code = "roleUnknown" });
-            return;
-        }
-        var list = lists.TryGetValue(role, out var l) ? l : lists[role] = [];
-        list.RemoveAll(a => string.Equals(a, account, StringComparison.OrdinalIgnoreCase));
-        if (call.Method == "POST") list.Add(account);
-        _instance.SaveLocalRoles(lists);
-        _api?.UseLocalRoles(lists);
-        _log.LogInformation("Users and roles: {Change} {Account} as {Role} in the settings.", call.Method == "POST" ? "added" : "removed", account, role);
-        await Write(http, 200, new { ok = true });
-    }
+    private static Task Answer(HttpContext http, (int Status, object Body) answer) => Write(http, answer.Status, answer.Body);
 
     private sealed class SignInDto
     {
@@ -529,17 +422,22 @@ public sealed class ConsoleWebHost : BackgroundService
     /// </summary>
     private async Task SignInSetup(HttpContext http, ApiCall call, EditorSession? session, CancellationToken ct)
     {
-        bool canEdit = _signIn is null || (session is not null && ApiRoles.Allows(session.Roles, ApiRoles.Administrator));
+        bool canEdit = !MachineSettingsInDashboard && (_signIn is null || (session is not null && ApiRoles.Allows(session.Roles, ApiRoles.Administrator)));
         if (call.Method == "GET" && call.Path == "/setup/sign-in")
         {
             var (tenantId, clientId) = _instance!.ReadSignIn();
             var (address, thumbprint) = _instance.ReadConsoleNetwork();
             await Write(http, 200, new
             {
-                tenantId, clientId, active = _signIn is not null, canEdit, address, certificateThumbprint = thumbprint,
+                tenantId, clientId, active = _signIn is not null, canEdit, dashboardOnly = MachineSettingsInDashboard, address, certificateThumbprint = thumbprint,
                 redirectUris = address.Length > 0 ? new[] { address + "/signin" } : new[] { "http://127.0.0.1/signin", "http://localhost/signin" },
                 roles = AppRoles.ForIt.Select(r => new { value = r.Value, displayName = r.DisplayName, description = r.Description }),
             });
+            return;
+        }
+        if (MachineSettingsInDashboard)
+        {
+            await DashboardOnly(http);
             return;
         }
         if (!canEdit)
@@ -752,6 +650,9 @@ public sealed class ConsoleWebHost : BackgroundService
             || name.Equals("localhost", StringComparison.OrdinalIgnoreCase)
             || name.Equals("[::1]", StringComparison.Ordinal);
     }
+
+    private static Task DashboardOnly(HttpContext http)
+        => Write(http, 403, new { ok = false, code = "dashboardOnly", error = "Change this in the Hive BDC dashboard on the server.", args = new Dictionary<string, string>() });
 
     private static async Task Write(HttpContext http, int status, object body)
     {

@@ -31,6 +31,13 @@
     <Geometry x:Key="Icon.ChevronsUpDown">M7 15 l5 5 5 -5 M7 9 l5 -5 5 5</Geometry>
     <Geometry x:Key="Icon.TriangleAlert">M21.73 18 l-8 -14 a2 2 0 0 0 -3.48 0 l-8 14 A2 2 0 0 0 4 21 h16 a2 2 0 0 0 1.73 -3 M12 9 v4 M12 17 h0.01</Geometry>
     <Geometry x:Key="Icon.Info">M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 Z M12 16 v-4 M12 8 h0.01</Geometry>
+    <Geometry x:Key="Icon.Globe">M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z M 12 2 a 14.5 14.5 0 0 0 0 20 a 14.5 14.5 0 0 0 0 -20 M 2 12 h 20</Geometry>
+    <Geometry x:Key="Icon.UsersRound">M 18 21 a 8 8 0 0 0 -16 0 M 5 8 A 5 5 0 1 0 15 8 A 5 5 0 1 0 5 8 Z M 22 20 c 0 -3.37 -2 -6.5 -4 -8 a 5 5 0 0 0 -.45 -8.3</Geometry>
+    <Geometry x:Key="Icon.Building2">M 10 12 h 4 M 10 8 h 4 M 14 21 v -3 a 2 2 0 0 0 -4 0 v 3 M 6 21 V 5 a 2 2 0 0 1 2 -2 h 8 a 2 2 0 0 1 2 2 v 16</Geometry>
+    <Geometry x:Key="Icon.LayoutTemplate">M 4 3 H 20 A 1 1 0 0 1 21 4 V 9 A 1 1 0 0 1 20 10 H 4 A 1 1 0 0 1 3 9 V 4 A 1 1 0 0 1 4 3 Z M 4 14 H 11 A 1 1 0 0 1 12 15 V 20 A 1 1 0 0 1 11 21 H 4 A 1 1 0 0 1 3 20 V 15 A 1 1 0 0 1 4 14 Z M 17 14 H 20 A 1 1 0 0 1 21 15 V 20 A 1 1 0 0 1 20 21 H 17 A 1 1 0 0 1 16 20 V 15 A 1 1 0 0 1 17 14 Z</Geometry>
+    <Geometry x:Key="Icon.Copy">M 10 8 H 20 A 2 2 0 0 1 22 10 V 20 A 2 2 0 0 1 20 22 H 10 A 2 2 0 0 1 8 20 V 10 A 2 2 0 0 1 10 8 Z M 4 16 c -1.1 0 -2 -.9 -2 -2 V 4 c 0 -1.1 .9 -2 2 -2 h 10 c 1.1 0 2 .9 2 2</Geometry>
+    <Geometry x:Key="Icon.Upload">M 12 3 v 12 M 17 8 l -5 -5 l -5 5 M 21 15 v 4 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 v -4</Geometry>
+    <Geometry x:Key="Icon.ExternalLink">M 15 3 h 6 v 6 M 10 14 L 21 3 M 18 13 v 6 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 V 8 a 2 2 0 0 1 2 -2 h 6</Geometry>
 
     <!-- An icon in one slot: the 24 unit drawing scaled to the control's size, stroke 1.75 with round caps and joins,
          drawn in the inherited text colour. Tag holds the Geometry. -->

@@ -234,11 +234,30 @@ if (OperatingSystem.IsWindows())
 var appVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
 if (runMode == RunModes.Local)
 {
+    // The invoices (licence feature p2plus) behind the console and the dashboard's Companies and Layout pages: one instance,
+    // made at the first use, so both see the same companies and roles.
+    var consoleState = new ConsoleState();
+    builder.Services.AddSingleton(sp => new Lazy<(Balsoft.Hive.BDC.P2Plus.EditorApi Api, EditorSignIn? SignIn)?>(() =>
+    {
+        var invoicesLog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Console");
+        var monitor = sp.GetRequiredService<IOptionsMonitor<BDCOptions>>();
+        bool Licensed()
+        {
+            var current = monitor.CurrentValue;
+            return licenseStore.Check(current, licenseTenant.Scope(current), DateOnly.FromDateTime(DateTime.Today)).HasFeature(LicenseFeatures.P2Plus);
+        }
+        return EditorProgram.Invoices(builder.Configuration, extraSettings ?? settingsPath, Balsoft.Hive.BDC.P2Plus.DraftStore.DefaultPath, null, Licensed,
+            problem => invoicesLog.LogWarning("{Problem}", problem));
+    }));
     builder.Services.AddSingleton(sp => new LocalStatusServer(
         sp.GetRequiredService<IOptionsMonitor<BDCOptions>>(),
         sp.GetRequiredService<IStateStore>(),
         sp.GetRequiredService<ILogger<LocalStatusServer>>(),
-        resolvedLogDir, appVersion, settingsPath) { TestRuns = testRuns });
+        resolvedLogDir, appVersion, settingsPath)
+    {
+        TestRuns = testRuns, WebConsole = consoleState,
+        Invoices = () => sp.GetRequiredService<Lazy<(Balsoft.Hive.BDC.P2Plus.EditorApi Api, EditorSignIn? SignIn)?>>().Value?.Api,
+    });
     builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<LocalStatusServer>());
 
     // The web console of this machine with the instance pages and, with the licence feature p2plus, the invoices
@@ -251,14 +270,7 @@ if (runMode == RunModes.Local)
         builder.Services.AddSingleton<IHostedService>(sp =>
         {
             var consoleLog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Console");
-            var monitor = sp.GetRequiredService<IOptionsMonitor<BDCOptions>>();
-            bool Licensed()
-            {
-                var current = monitor.CurrentValue;
-                return licenseStore.Check(current, licenseTenant.Scope(current), DateOnly.FromDateTime(DateTime.Today)).HasFeature(LicenseFeatures.P2Plus);
-            }
-            var invoices = EditorProgram.Invoices(builder.Configuration, extraSettings ?? settingsPath, Balsoft.Hive.BDC.P2Plus.DraftStore.DefaultPath, null, Licensed,
-                problem => consoleLog.LogWarning("{Problem}", problem));
+            var invoices = sp.GetRequiredService<Lazy<(Balsoft.Hive.BDC.P2Plus.EditorApi Api, EditorSignIn? SignIn)?>>().Value;
             // On the network only over HTTPS and with Entra sign-in (design 2026-12-08-console-on-the-network.md).
             var network = ConsoleNetwork.From(consoleSection["Address"], consoleSection["CertificateThumbprint"], consolePort,
                 invoices?.SignIn is { Enabled: true }, ConsoleNetwork.FromMachineStore, out string? networkProblem);
@@ -266,7 +278,10 @@ if (runMode == RunModes.Local)
             return new ConsoleWebHost(invoices?.Api, new ConsoleSite(consoleRoot), consoleLog, appVersion, consolePort, invoices?.SignIn,
                 sp.GetRequiredService<LocalStatusServer>(),
                 new SqliteUserSettingsStore(SqliteUserSettingsStore.DefaultPath, problem => consoleLog.LogWarning("{Problem}", problem)), network)
-                { LimitsUnreadable = invoices is null && builder.Configuration.GetSection($"{sectionName}:P2Plus:CompanyAccess").GetChildren().Any() };
+            {
+                LimitsUnreadable = invoices is null && builder.Configuration.GetSection($"{sectionName}:P2Plus:CompanyAccess").GetChildren().Any(),
+                MachineSettingsInDashboard = OperatingSystem.IsWindows(), State = consoleState, NetworkProblem = networkProblem,
+            };
         });
     }
 }

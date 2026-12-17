@@ -11,7 +11,7 @@ import { useT } from "./i18n";
 import { Notice } from "./notice";
 import { CopyButton, Facts, Hint, ICON, Loading, Panel, Result, SelectField, StepActions, StepFrame, TextField, type Progress } from "./setup-parts";
 
-type SignInState = { tenantId: string; clientId: string; active: boolean; canEdit: boolean; redirectUris: string[]; roles: Role[]; address?: string; certificateThumbprint?: string };
+type SignInState = { tenantId: string; clientId: string; active: boolean; canEdit: boolean; dashboardOnly?: boolean; redirectUris: string[]; roles: Role[]; address?: string; certificateThumbprint?: string };
 type Certificate = { thumbprint: string; subject: string; expires: string };
 const LOCAL_REDIRECTS = ["http://127.0.0.1/signin", "http://localhost/signin"];
 type Role = { value: string; displayName: string; description: string };
@@ -149,9 +149,10 @@ export function SignInForm({ returnTo, onSaved }: { returnTo: string; onSaved?: 
               </div>
             ) : (
               <>
+                {state.dashboardOnly && <Notice kind="info">{t("setup.dashboardOnly")}</Notice>}
                 {state.active && <Result ok>{t("signIn.active", { tenant: state.tenantId })}</Result>}
-                {state.active && ro && <Hint>{t("signIn.onlyAdmin")}</Hint>}
-                {!state.active && <Hint warn>{t("signIn.localNote")}</Hint>}
+                {state.active && ro && !state.dashboardOnly && <Hint>{t("signIn.onlyAdmin")}</Hint>}
+                {!state.active && !state.dashboardOnly && <Hint warn>{t("signIn.localNote")}</Hint>}
                 <div className="setup-fields">
                   <TextField id="signin-tenant" label={t("signIn.tenant")} value={tenant} disabled={ro} onChange={edit(setTenant)} />
                   <TextField id="signin-client" label={t("signIn.client")} value={client} disabled={ro} onChange={edit(setClient)} />

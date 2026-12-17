@@ -23,6 +23,7 @@
     <Compile Include="..\..\app\HiveBDC.App\Services\UnsavedChanges.cs" Link="UnsavedChanges.cs" />
     <Compile Include="..\..\app\HiveBDC.App\ViewModels\ShellViewModel.cs" Link="ShellViewModel.cs" />
     <Compile Include="..\..\app\HiveBDC.App\ViewModels\InboundTargetJson.cs" Link="InboundTargetJson.cs" />
+    <Compile Include="..\..\app\HiveBDC.App\Services\DashboardForms.cs" Link="DashboardForms.cs" />
   </ItemGroup>
 
   <ItemGroup>

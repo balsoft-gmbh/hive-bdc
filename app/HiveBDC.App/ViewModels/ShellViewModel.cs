@@ -17,6 +17,10 @@ public sealed class ShellViewModel : INotifyPropertyChanged
     public const string Inbound = "Inbound";
     public const string Connections = "Connections";
     public const string Service = "Service";
+    public const string Companies = "Companies";
+    public const string Layout = "Layout";
+    public const string Users = "Users";
+    public const string WebConsole = "Console";
 
     private readonly Func<bool> _unsavedSettings;
     private string _page = Overview;

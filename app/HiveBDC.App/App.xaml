@@ -18,6 +18,7 @@
             <conv:WidthToColumnsConverter x:Key="WidthToColumns"/>
             <conv:MatchToVisibilityConverter x:Key="Match"/>
             <conv:AllEqualConverter x:Key="AllEqual"/>
+            <conv:SameItemConverter x:Key="SameItem"/>
             <conv:EqualsToBoolConverter x:Key="EqualsTo"/>
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         </ResourceDictionary>

@@ -33,6 +33,7 @@ namespace Balsoft.Hive.BDC.Hosting;
 public sealed partial class LocalStatusServer : BackgroundService
 {
     private const string EndpointFileName = "app-endpoint.json";
+    public const string DashboardUserHeader = "X-HiveBDC-User";
     private const string SettingsSection = SettingsFile.Section;
     private const string LegacySettingsSection = SettingsFile.LegacySection;   // 1.x section, migrated on write
 
@@ -114,14 +115,19 @@ public sealed partial class LocalStatusServer : BackgroundService
     /// <summary>Kestrel's side: the request becomes an <see cref="ApiCall"/>, the handler's answer goes back as JSON.</summary>
     private async Task Serve(HttpContext http)
     {
-        string body;
-        using (var reader = new StreamReader(http.Request.Body, Encoding.UTF8))
-            body = await reader.ReadToEndAsync(http.RequestAborted);
+        byte[] raw;
+        using (var buffer = new MemoryStream())
+        {
+            await http.Request.Body.CopyToAsync(buffer, http.RequestAborted);
+            raw = buffer.ToArray();
+        }
         var query = http.Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
-        var call = new ApiCall(http.Request.Method, http.Request.Path.Value ?? "", query, body);
+        var call = new ApiCall(http.Request.Method, http.Request.Path.Value ?? "", query, Encoding.UTF8.GetString(raw)) { RawBody = raw };
+        // The Windows account of the dashboard, for the log only: the token, not this header, decides what the caller may do.
+        if (http.Request.Headers[DashboardUserHeader].ToString() is { Length: > 0 and <= 256 } user) call.User = ForLog(user);
         await Handle(call, http.Connection.RemoteIpAddress, http.Request.Headers.Authorization.ToString());
         http.Response.StatusCode = call.Status;
-        http.Response.ContentType = "application/json";
+        http.Response.ContentType = call.ContentType ?? "application/json";
         http.Response.ContentLength = call.Answer.Length;
         await http.Response.Body.WriteAsync(call.Answer, http.RequestAborted);
     }
@@ -138,6 +144,7 @@ public sealed partial class LocalStatusServer : BackgroundService
                     Encoding.UTF8.GetBytes(auth["Bearer ".Length..]), Encoding.UTF8.GetBytes(_token)))
             { Respond(call, 401, new { error = "unauthorized" }); return; }
 
+            if (await RouteDashboard(call)) return;
             await Route(call);
         }
         catch (Exception ex)
@@ -247,6 +254,7 @@ public sealed partial class LocalStatusServer : BackgroundService
                 instanceId = lic.Info?.InstanceId is { Length: > 0 } bound ? bound.Trim() : null,   // the Azure instance the licence is bound to
                 thisInstance = scope.IsLocal || scope.InstanceId == LicenseScope.UnknownInstance ? null : scope.InstanceId,
             },
+            console = WebConsole?.Now is { } web ? new { state = web.State, url = web.Url, problem = web.Problem } : null,
         };
     }
 

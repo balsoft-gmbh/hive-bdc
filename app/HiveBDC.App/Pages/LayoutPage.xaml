@@ -1,0 +1,107 @@
+<UserControl x:Class="Balsoft.Hive.BDC.App.Pages.LayoutPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- SET UP > Layout: the letterhead of each company (licence feature p2plus). -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="24,18,24,24" MaxWidth="860" HorizontalAlignment="Left">
+            <TextBlock Text="Layout" Style="{StaticResource H1}"/>
+            <TextBlock Text="The letterhead of each company: images, fixed texts and the Word file behind them." Style="{StaticResource Lead}"/>
+
+            <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                <Border Style="{StaticResource PanelBody}">
+                    <StackPanel>
+                        <TextBlock Text="Company" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
+                        <ComboBox ItemsSource="{Binding Companies}" SelectedItem="{Binding Company}" DisplayMemberPath="Shown" AutomationProperties.Name="Company"
+                                  AutomationProperties.AutomationId="LayoutCompany"/>
+                        <WrapPanel Margin="0,12,0,0">
+                            <TextBlock Text="{Binding File}" Style="{StaticResource MonoLine}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Button Content="Download .docx" Command="{Binding DownloadCommand}" Margin="0,0,8,0" IsEnabled="{Binding HasLayout}"
+                                    AutomationProperties.AutomationId="DownloadLayout"/>
+                            <Button Content="Replace with a .docx…" Command="{Binding UploadCommand}" AutomationProperties.AutomationId="UploadLayout"/>
+                        </WrapPanel>
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                   Text="Before each change the service keeps the previous file next to it. A new file is checked first: it must open and keep its placeholders."/>
+                    </StackPanel>
+                </Border>
+            </Border>
+
+            <Border Style="{StaticResource PageMessage}">
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.AutomationId="LayoutMessage"/>
+            </Border>
+
+            <StackPanel Visibility="{Binding HasLayout, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                    <Border Style="{StaticResource PanelBody}">
+                        <StackPanel>
+                            <TextBlock Text="Images" Style="{StaticResource H2}"/>
+                            <TextBlock Text="The letterhead has no images." Style="{StaticResource Hint}"
+                                       Visibility="{Binding Images.Count, Converter={StaticResource CountToVis}, ConverterParameter=Empty}"/>
+                            <ItemsControl ItemsSource="{Binding Images}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,6">
+                                            <Button DockPanel.Dock="Right" Content="Replace…" VerticalAlignment="Center"
+                                                    Command="{Binding DataContext.ReplaceImageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                                    AutomationProperties.AutomationId="ReplaceImage"/>
+                                            <Border Width="140" Height="64" BorderThickness="1" BorderBrush="{StaticResource Line}" Background="{StaticResource Canvas}" Margin="0,0,14,0">
+                                                <Image Source="{Binding Preview}" Stretch="Uniform" Margin="4"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource CellText}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Border>
+
+                <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                    <Border Style="{StaticResource PanelBody}">
+                        <StackPanel>
+                            <TextBlock Text="Fixed texts" Style="{StaticResource H2}"/>
+                            <ItemsControl ItemsSource="{Binding Texts}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="110"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Part}" Style="{StaticResource CellText}" VerticalAlignment="Center"/>
+                                            <TextBox Grid.Column="1" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Original}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Save texts" Style="{StaticResource PrimaryButton}" Command="{Binding SaveTextsCommand}" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                    IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="SaveLayoutTexts"/>
+                        </StackPanel>
+                    </Border>
+                </Border>
+
+                <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                    <Border Style="{StaticResource PanelBody}">
+                        <StackPanel>
+                            <TextBlock Text="Placeholders" Style="{StaticResource H2}"/>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6" Text="Filled per invoice. Change them in the Word file."/>
+                            <ItemsControl ItemsSource="{Binding Placeholders}" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource Badge}" Margin="0,0,6,6">
+                                            <TextBlock Text="{Binding}" Style="{StaticResource MonoLine}"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

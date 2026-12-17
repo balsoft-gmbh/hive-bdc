@@ -36,6 +36,10 @@ public partial class MainWindow : Window
         ServiceView.Attach(_shell, vm, vm.CreateLogsViewModel(), vm.CreateChangelogViewModel());
         OutboundView.SharePointSecret = () => ConnectionsView.SharePointSecret;
         OutboundView.ShowWordCheck = path => OpenDialog(new Pages.WordCheckDialog(path));
+        CompaniesView.Attach(vm.CreateCompaniesViewModel());
+        LayoutView.Attach(vm.CreateLayoutViewModel());
+        UsersView.Attach(vm.CreateUsersViewModel());
+        ConsoleView.Attach(vm.CreateConsoleViewModel());
         AttachSettings();
 
         WindowPlacement.Restore(this);
@@ -127,7 +131,18 @@ public partial class MainWindow : Window
             if (page == ShellViewModel.History) _shell.HistoryTab = tab;
             else if (page == ShellViewModel.Service) _shell.ServiceTab = tab;
         }
-        if (_shell.Navigate(page)) await ShowSettingsPage(page);
+        if (!_shell.Navigate(page)) return;
+        await ShowSettingsPage(page);
+        Task open = page switch
+        {
+            ShellViewModel.Companies => CompaniesView.OpenAsync(),
+            ShellViewModel.Layout => LayoutView.OpenAsync(),
+            ShellViewModel.Users => UsersView.OpenAsync(),
+            ShellViewModel.WebConsole => ConsoleView.OpenAsync(),
+            _ => Task.CompletedTask,
+        };
+        try { await open; }
+        catch (Exception ex) { AppLog.Failed($"Opening {page}", ex.Message); }
     }
 
     private async Task ShowSettingsPage(string page)

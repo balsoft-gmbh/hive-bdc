@@ -1,0 +1,154 @@
+<UserControl x:Class="Balsoft.Hive.BDC.App.Pages.UsersPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- SET UP > Users and roles: Windows accounts without sign-in, the people of the app registration with it. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="24,18,24,24">
+            <TextBlock Text="Users and roles" Style="{StaticResource H1}"/>
+            <TextBlock Text="Who opens the web console, with which role and which companies." Style="{StaticResource Lead}"/>
+
+            <Border Style="{StaticResource Notice}" Margin="0,14,0,0" Visibility="{Binding NeedsSignIn, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Sign in with Microsoft" Command="{Binding SignInCommand}" Margin="12,0,0,0"
+                            AutomationProperties.AutomationId="UsersSignIn"/>
+                    <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"
+                               Text="The roles live in your Entra tenant. Sign in with an account that may assign roles of the app registration; the browser opens for it."/>
+                </DockPanel>
+            </Border>
+            <Border Style="{StaticResource NoticeWarn}" Margin="0,14,0,0" Visibility="{Binding Refused, Converter={StaticResource BoolToVis}}">
+                <TextBlock TextWrapping="Wrap"
+                           Text="Your account may not change role assignments in Microsoft Entra. IT assigns the roles under Enterprise applications, Hive BDC sign-in, Users and groups."/>
+            </Border>
+
+            <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="340"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*" MaxWidth="560"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel>
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <Border Style="{StaticResource ListHeader}">
+                                <TextBlock Text="People and roles"/>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding People}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource PickRow}" Command="{Binding DataContext.SelectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}" AutomationProperties.AutomationId="PickPerson">
+                                            <Button.Tag>
+                                                <MultiBinding Converter="{StaticResource SameItem}">
+                                                    <Binding/>
+                                                    <Binding Path="DataContext.Selected" RelativeSource="{RelativeSource AncestorType=UserControl}"/>
+                                                </MultiBinding>
+                                            </Button.Tag>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource CellStrong}"/>
+                                                <TextBlock Text="{Binding RolesText}" Style="{StaticResource CellText}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="Nobody has a role yet." Style="{StaticResource Hint}" Margin="12,10"
+                                       Visibility="{Binding People.Count, Converter={StaticResource CountToVis}, ConverterParameter=Empty}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0" IsEnabled="{Binding CanEdit}"
+                            Visibility="{Binding IsEntra, Converter={StaticResource Match}, ConverterParameter=False}">
+                        <Border Style="{StaticResource PanelBody}">
+                            <StackPanel>
+                                <TextBlock Text="Windows account" Style="{StaticResource FieldLabel}"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddAccountCommand}" Margin="8,0,0,0" AutomationProperties.AutomationId="AddAccount"/>
+                                    <TextBox Text="{Binding NewAccount, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Windows account"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="As DOMAIN\name or a local group such as BUILTIN\Users."/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+
+                    <Border Margin="0,14,0,0" IsEnabled="{Binding CanEdit}">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource Panel}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding IsEntra}" Value="True"/>
+                                            <Condition Binding="{Binding NeedsSignIn}" Value="False"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Border Style="{StaticResource PanelBody}">
+                            <StackPanel>
+                                <TextBlock Text="Find people" Style="{StaticResource FieldLabel}"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Find" Command="{Binding FindCommand}" Margin="8,0,0,0" IsDefault="True"
+                                            AutomationProperties.AutomationId="FindPeople"/>
+                                    <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name or mail"/>
+                                </DockPanel>
+                                <ItemsControl ItemsSource="{Binding Hits}" Focusable="False" Margin="0,8,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource ListRow}" Command="{Binding DataContext.PickCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}" AutomationProperties.AutomationId="PickHit">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource CellStrong}"/>
+                                                    <TextBlock Text="{Binding Mail}" Style="{StaticResource CellText}"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Style="{StaticResource Hint}" Text="{Binding SignedInAs}"/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </StackPanel>
+
+                <Border Grid.Column="2" Style="{StaticResource Panel}" VerticalAlignment="Top"
+                        Visibility="{Binding HasSelected, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource PanelBody}">
+                        <StackPanel IsEnabled="{Binding CanEdit}">
+                            <TextBlock Text="{Binding Selected.Name}" Style="{StaticResource H2}"/>
+                            <TextBlock Text="{Binding Selected.Detail}" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                            <TextBlock Text="Roles" Style="{StaticResource FieldLabel}"/>
+                            <ItemsControl ItemsSource="{Binding RoleToggles}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Content="{Binding Label}" IsChecked="{Binding IsOn}" Margin="0,4"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <StackPanel Visibility="{Binding HasCompanies, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Companies" Style="{StaticResource FieldLabel}" Margin="0,16,0,4"/>
+                                <CheckBox Content="All companies" IsChecked="{Binding AllCompanies}" Margin="0,4" AutomationProperties.AutomationId="AllCompanies"/>
+                                <ItemsControl ItemsSource="{Binding CompanyToggles}" Focusable="False" Margin="20,0,0,0"
+                                              IsEnabled="{Binding AllCompanies, Converter={StaticResource InverseBool}}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Content="{Binding Shown}" IsChecked="{Binding IsOn}" Margin="0,4"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <Button Content="Save" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" HorizontalAlignment="Left" Margin="0,18,0,0"
+                                    IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="SavePerson"/>
+                        </StackPanel>
+                    </Border>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource PageMessage}" MaxWidth="920" HorizontalAlignment="Left">
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.AutomationId="UsersMessage"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

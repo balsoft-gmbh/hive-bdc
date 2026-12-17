@@ -745,6 +745,7 @@ export const en = {
   "signIn.active": "Sign-in is on for tenant {tenant}.",
   "signIn.onlyAdmin": "Sign-in is on. Only an Administrator changes it.",
   "signIn.localNote": "Until sign-in is on, everyone at this machine can change the settings.",
+  "setup.dashboardOnly": "On this Windows server the sign-in, the console's address and the roles are set in the Hive BDC dashboard. Open it on the server as an administrator.",
   "signIn.afterSave": "Sign-in is on. Sign in with an account that has the Administrator role to go on.",
   "signIn.signInNow": "Sign in",
   "signIn.itTitle": "What IT enters in the app registration",

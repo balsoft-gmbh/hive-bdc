@@ -1,0 +1,150 @@
+<UserControl x:Class="Balsoft.Hive.BDC.App.Pages.CompaniesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- SET UP > Companies: the companies of the invoices and where the invoices come from (licence feature p2plus). -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="24,18,24,24">
+            <TextBlock Text="Companies" Style="{StaticResource H1}"/>
+            <TextBlock Text="The companies of the invoices: names, seller details for the e-invoice and the letterhead file." Style="{StaticResource Lead}"/>
+
+            <Border Style="{StaticResource NoticeWarn}" Margin="0,14,0,0" MaxWidth="920" HorizontalAlignment="Left"
+                    Visibility="{Binding Problems.Count, Converter={StaticResource CountToVis}}">
+                <ItemsControl ItemsSource="{Binding Problems}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,1"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+
+            <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="300"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*" MaxWidth="600"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel>
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <Border Style="{StaticResource ListHeader}">
+                                <TextBlock Text="Company"/>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Companies}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource PickRow}" Command="{Binding DataContext.SelectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" AutomationProperties.Name="{Binding Shown}" AutomationProperties.AutomationId="PickCompany">
+                                            <Button.Tag>
+                                                <MultiBinding Converter="{StaticResource SameItem}">
+                                                    <Binding/>
+                                                    <Binding Path="DataContext.Selected" RelativeSource="{RelativeSource AncestorType=UserControl}"/>
+                                                </MultiBinding>
+                                            </Button.Tag>
+                                            <TextBlock Text="{Binding Shown}" Style="{StaticResource CellStrong}"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Content="Add company" Command="{Binding AddCompanyCommand}" Margin="0,0,8,0" AutomationProperties.AutomationId="AddCompany"/>
+                        <Button Content="Remove" Style="{StaticResource DangerButton}" Command="{Binding RemoveCompanyCommand}"
+                                IsEnabled="{Binding HasSelected}" AutomationProperties.AutomationId="RemoveCompany"/>
+                    </WrapPanel>
+
+                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0">
+                        <Border Style="{StaticResource PanelBody}">
+                            <StackPanel>
+                                <TextBlock Text="Where the invoices come from" Style="{StaticResource H2}"/>
+                                <TextBlock Text="ERP database" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" DisplayMemberPath="Shown" AutomationProperties.Name="ERP database"
+                                          AutomationProperties.AutomationId="InvoiceSource"/>
+                                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="One of the SQL Server connections under Connections."/>
+                                <TextBlock Text="Folder of printed PDFs" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Text="{Binding ReferenceFolder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Folder of printed PDFs"
+                                         AutomationProperties.AutomationId="ReferenceFolder"/>
+                                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Where the ERP puts each invoice as {number}.pdf, for the comparison. Empty: none."/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </StackPanel>
+
+                <Border Grid.Column="2" Style="{StaticResource Panel}" VerticalAlignment="Top"
+                        Visibility="{Binding HasSelected, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource PanelBody}">
+                        <StackPanel DataContext="{Binding Selected}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Code" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Code, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Code" AutomationProperties.AutomationId="CompanyCode"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Name" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name" AutomationProperties.AutomationId="CompanyName"/>
+                                </StackPanel>
+                            </Grid>
+                            <CheckBox Content="Invoices of this company also come from P2Plus" IsChecked="{Binding FromP2Plus}" Margin="0,14,0,0"/>
+                            <TextBlock Text="Names in the ERP's invoices" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Text="{Binding Match, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="64" Padding="8,6" VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top" TextWrapping="NoWrap" AutomationProperties.Name="Names in the ERP's invoices"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="One per line. An invoice belongs to this company when its company name is one of them."/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="140"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Letterhead file" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Layout, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Letterhead file"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Colour" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Color, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Colour"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Text="A .docx next to the settings, or a full path. Its texts and images: SET UP, Layout."/>
+                            <TextBlock Text="Number pattern of own invoices" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Text="{Binding NumberPattern, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Number pattern of own invoices"/>
+
+                            <TextBlock Text="Seller in the e-invoice" Style="{StaticResource H2}" Margin="0,20,0,0"/>
+                            <ItemsControl ItemsSource="{Binding Seller}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="170"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock VerticalAlignment="Center" Style="{StaticResource CellText}">
+                                                <Run Text="{Binding Term.Label, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Term.Term, Mode=OneWay}" Foreground="{StaticResource Muted}"/>
+                                            </TextBlock>
+                                            <TextBox Grid.Column="1" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Term.Label}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource PageMessage}" MaxWidth="920" HorizontalAlignment="Left">
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.AutomationId="CompaniesMessage"/>
+            </Border>
+            <WrapPanel Margin="0,14,0,0">
+                <Button Content="Save" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" Margin="0,0,12,0"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="SaveCompanies"/>
+                <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="Saves every company and the source."/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

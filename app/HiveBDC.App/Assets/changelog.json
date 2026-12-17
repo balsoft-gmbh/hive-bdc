@@ -19,12 +19,14 @@
         "Companies can be assigned to a person, who then sees only the invoices, files and history of those companies. An administrator sees all companies.",
         "Every invoice shows who created it and who changed it last.",
         "Invoice numbers made in Hive BDC are unique per company instead of per installation, so two companies can use the same number. An existing database is converted once at the first start.",
-        "The console on a Windows server can be opened from other computers over HTTPS with a certificate of the machine, only with Entra sign-in. Without both it stays on 127.0.0.1.",
-        "The set-up assistant covers Entra sign-in, an invoice database or a folder as source, the companies and a test print.",
+        "The console on a Windows server can be opened from other computers over HTTPS with a certificate of the machine, only with Entra sign-in. Without both it stays on 127.0.0.1. The dashboard on the server sets port, address, certificate and sign-in, checks them, opens the port in the Windows firewall for the domain network and restarts the service.",
+        "The set-up assistant covers an invoice database or a folder as source, the companies and a test print, and on Azure the Entra sign-in.",
         "Four business roles (Administrator, Finance manager, Finance user, Viewer) and a Users and roles page to assign them.",
         "The company name shows in the header of every page, and each company can have its own color.",
         "P2Plus: the debtor number is available as letterhead placeholder, and the invoice date is always the P2Plus invoice date.",
         "A Word invoice no longer prints an empty last page.",
+        "New dashboard pages under SET UP: Web console, Users and roles, Companies and Layout (the last two with the invoices licence). On a Windows server the sign-in, the console's address and the Windows accounts per role are set there only; the console shows them read only.",
+        "The Setup brings the web console with it (console.zip next to the service). A console folder copied by hand is no longer needed and no longer used once the Setup has put the zip there.",
         "Only administrators and the service can read the file with the dashboard's access key. Until now every user who could sign in to the server could read it and change the settings with it."
       ]
     },

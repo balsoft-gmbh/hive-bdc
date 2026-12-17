@@ -11,9 +11,24 @@
 param(
     [string]$SignTool = $env:SIGNTOOL,           # path to signtool.exe; falls back to PATH
     [switch]$SkipSign,                           # unsigned dev build
-    [switch]$SkipInstaller                       # publish + zip only
+    [switch]$SkipInstaller,                      # publish + zip only
+    [string]$ConsoleZip                          # the web console (static export of web/) as console.zip; a Setup needs it
 )
 $ErrorActionPreference = "Stop"
+
+# A Setup without the web console installs a service whose console answers with the API only, so it is refused
+# before anything is built. release.sh builds web/ from the tagged tree and passes the zip.
+if (-not $SkipInstaller) {
+    if (-not $ConsoleZip -or -not (Test-Path $ConsoleZip -PathType Leaf)) {
+        throw "A Setup needs -ConsoleZip: console.zip with the static export of web/ (tools/bdc-release/release.sh builds it)."
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $consoleArchive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $ConsoleZip).Path)
+    try { $consoleNames = @($consoleArchive.Entries | ForEach-Object FullName) } finally { $consoleArchive.Dispose() }
+    foreach ($need in 'index.html', 'csp.json') {
+        if ($consoleNames -notcontains $need) { throw "$ConsoleZip has no $need at its top level." }
+    }
+}
 $repo = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $repo "publish\win-x64"
 $kmsKey = "projects/balsoft-codesigning/locations/europe-west3/keyRings/balsoft-codesigning/cryptoKeys/balsoft-rsa3072/cryptoKeyVersions/1"
@@ -82,6 +97,8 @@ if (-not $SkipSign) {
     if ($LASTEXITCODE -ne 0) { throw "signature verification (app) failed" }
 }
 
+if ($ConsoleZip) { Copy-Item $ConsoleZip (Join-Path $out "console.zip") -Force }
+
 $version = (Select-Xml -Path (Join-Path $repo "Balsoft.Hive.BDC.csproj") -XPath "//Version").Node.InnerText
 $zip = Join-Path $repo "publish\HiveBDC-v$version-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
@@ -95,7 +112,7 @@ if (-not $SkipInstaller) {
     $payloadDir = Join-Path $repo "publish\payload"
     if (Test-Path $payloadDir) { Remove-Item $payloadDir -Recurse -Force }
     New-Item -ItemType Directory $payloadDir | Out-Null
-    foreach ($f in 'HiveBDC.exe', 'HiveBDC.App.exe', 'appsettings.json') { Copy-Item (Join-Path $out $f) $payloadDir }
+    foreach ($f in 'HiveBDC.exe', 'HiveBDC.App.exe', 'appsettings.json', 'console.zip') { Copy-Item (Join-Path $out $f) $payloadDir }
     foreach ($f in 'README.md', 'EULA.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { Copy-Item (Join-Path $repo $f) $payloadDir }
     $setupOut = Join-Path $repo "publish\setup"
     if (Test-Path $setupOut) { Remove-Item $setupOut -Recurse -Force }

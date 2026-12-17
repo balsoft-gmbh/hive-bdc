@@ -749,6 +749,7 @@ export const de: Messages = {
   "signIn.active": "Die Anmeldung ist für Mandant {tenant} eingeschaltet.",
   "signIn.onlyAdmin": "Die Anmeldung ist eingeschaltet. Nur ein Administrator ändert sie.",
   "signIn.localNote": "Bis die Anmeldung eingeschaltet ist, kann jeder an diesem Rechner die Einstellungen ändern.",
+  "setup.dashboardOnly": "Auf diesem Windows-Server werden Anmeldung, Adresse der Konsole und Rollen im Hive BDC Dashboard eingestellt. Öffnen Sie es auf dem Server als Administrator.",
   "signIn.afterSave": "Die Anmeldung ist eingeschaltet. Melden Sie sich mit einem Konto mit der Rolle Administrator an, um weiterzumachen.",
   "signIn.signInNow": "Anmelden",
   "signIn.itTitle": "Was die IT in der App-Registrierung einträgt",

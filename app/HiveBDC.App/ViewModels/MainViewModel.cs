@@ -38,12 +38,19 @@ public sealed partial class MainViewModel : ObservableObject
     public LogsViewModel CreateLogsViewModel() => new(_client);
 
     public HistoryViewModel CreateHistoryViewModel() => new(_client);
+    public ConsoleViewModel CreateConsoleViewModel() => new(_client);
+    public UsersViewModel CreateUsersViewModel() => new(_client);
+    public CompaniesViewModel CreateCompaniesViewModel() => new(_client);
+    public LayoutViewModel CreateLayoutViewModel() => new(_client);
     public DocumentsViewModel CreateDocumentsViewModel() => new(_client);
 
     /// <summary>Release-notes view-model, sharing the update service (embedded + feed changelog).</summary>
     public ChangelogViewModel CreateChangelogViewModel() => new(_updates);
 
     // ---- Connectivity ----
+    /// <summary>The licence has the invoices (feature p2plus): the Companies and Layout pages show.</summary>
+    [ObservableProperty] private bool _invoicesLicensed;
+
     [ObservableProperty] private bool _serviceReachable;
     [ObservableProperty] private string _connectionText = "Connecting…";
 
@@ -183,6 +190,7 @@ public sealed partial class MainViewModel : ObservableObject
             LicenseExpires = "—";
             LicenseInstance = "";
             LicenseBlocked = false;
+            InvoicesLicensed = false;
             return;
         }
 
@@ -193,6 +201,7 @@ public sealed partial class MainViewModel : ObservableObject
         LicenseExpires = string.IsNullOrWhiteSpace(lic.Expires) ? "—" : lic.Expires!;
         LicenseInstance = lic.InstanceId?.Trim() ?? "";
         LicenseBlocked = lic.Blocked;
+        InvoicesLicensed = lic.Features?.Any(f => string.Equals(f?.Trim(), "p2plus", StringComparison.OrdinalIgnoreCase)) == true;
     }
 
     private static Brush ColorForState(string? state) => state switch
