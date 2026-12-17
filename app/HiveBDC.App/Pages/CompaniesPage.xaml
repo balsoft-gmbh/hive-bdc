@@ -47,6 +47,8 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <TextBlock Text="No company yet. Add company sets up the first one." Style="{StaticResource Hint}" Margin="12,10"
+                                       Visibility="{Binding Companies.Count, Converter={StaticResource CountToVis}, ConverterParameter=Empty}"/>
                         </StackPanel>
                     </Border>
                     <WrapPanel Margin="0,10,0,0">

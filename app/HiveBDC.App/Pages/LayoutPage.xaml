@@ -13,11 +13,15 @@
                         <TextBlock Text="Company" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
                         <ComboBox ItemsSource="{Binding Companies}" SelectedItem="{Binding Company}" DisplayMemberPath="Shown" AutomationProperties.Name="Company"
                                   AutomationProperties.AutomationId="LayoutCompany"/>
+                        <TextBlock Text="No company yet. Add one under Companies, then its letterhead can be set here." Style="{StaticResource Hint}"
+                                   TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.AutomationId="LayoutNoCompany"
+                                   Visibility="{Binding Companies.Count, Converter={StaticResource CountToVis}, ConverterParameter=Empty}"/>
                         <WrapPanel Margin="0,12,0,0">
                             <TextBlock Text="{Binding File}" Style="{StaticResource MonoLine}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                             <Button Content="Download .docx" Command="{Binding DownloadCommand}" Margin="0,0,8,0" IsEnabled="{Binding HasLayout}"
                                     AutomationProperties.AutomationId="DownloadLayout"/>
-                            <Button Content="Replace with a .docx…" Command="{Binding UploadCommand}" AutomationProperties.AutomationId="UploadLayout"/>
+                            <Button Content="Replace with a .docx…" Command="{Binding UploadCommand}" IsEnabled="{Binding HasCompany}"
+                                    AutomationProperties.AutomationId="UploadLayout"/>
                         </WrapPanel>
                         <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
                                    Text="Before each change the service keeps the previous file next to it. A new file is checked first: it must open and keep its placeholders."/>

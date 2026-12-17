@@ -39,7 +39,7 @@ public sealed partial class LayoutViewModel : ObservableObject
     public LayoutViewModel(LoopbackClient client) => _client = client;
 
     [ObservableProperty] private IReadOnlyList<LayoutCompany> _companies = [];
-    [ObservableProperty] private LayoutCompany? _company;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasCompany))] private LayoutCompany? _company;
     [ObservableProperty] private string _file = "";
     [ObservableProperty] private IReadOnlyList<LayoutImageRow> _images = [];
     [ObservableProperty] private IReadOnlyList<LayoutTextRow> _texts = [];
@@ -48,6 +48,8 @@ public sealed partial class LayoutViewModel : ObservableObject
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private bool _messageIsError;
     [ObservableProperty] private bool _isBusy;
+
+    public bool HasCompany => Company is not null;
 
     private string CompanyQuery => "company=" + Uri.EscapeDataString(Company?.Code ?? "");
 
