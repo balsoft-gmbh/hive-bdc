@@ -50,7 +50,7 @@ export async function headerNamesItsTerms(page: Page) {
     "Contact e-mail": "BT-43",
   };
   for (const [label, tag] of Object.entries(tags)) {
-    const named = new RegExp(`^${label.replace(/\./g, "\\.")} ${tag}( \\*| XR)?$`);
+    const named = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${tag}( \\*| XR)?$`);
     await expect(page.locator("label.field", { hasText: named }), `${label}: ${tag}`).toHaveCount(1);
   }
 }

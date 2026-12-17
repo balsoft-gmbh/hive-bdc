@@ -412,11 +412,11 @@ public sealed class CompanyAccessTests : IDisposable
     [Fact]
     public async Task WithoutSignInTheWindowsAccountHasTheCompanies()
     {
-        Assign(CompanyAccess.AccountKey(@"EXAMPLE\Clerk"), "MB");
+        Assign(CompanyAccess.ForWindowsAccount(@"EXAMPLE\Clerk"), "MB");
         var options = new P2PlusOptions();
         string db = Path.Combine(_dir, "local.db");
         var api = new EditorApi(new TwoPlants(), new DraftStore(db), () => true, options, _store, null, new OwnInvoiceStore(db));
-        Task<ApiCall> Ask() => P2PlusOwnInvoiceTests.Call(api, "GET", "/invoices/companies", user: "clerk", person: CompanyAccess.AccountKey("clerk"));
+        Task<ApiCall> Ask() => P2PlusOwnInvoiceTests.Call(api, "GET", "/invoices/companies", user: "clerk", person: CompanyAccess.ForWindowsAccount("clerk"));
         Assert.Equal(["MB"], Codes(await Ask()));
         options.Roles[AppRoles.Administrator] = [@"EXAMPLE\clerk"];
         Assert.Equal(["XY", "MB"], Codes(await Ask()));

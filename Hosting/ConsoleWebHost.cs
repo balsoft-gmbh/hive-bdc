@@ -200,7 +200,7 @@ public sealed class ConsoleWebHost : BackgroundService
         var call = new ApiCall(http.Request.Method, apiPath, query, body)
         {
             User = session?.User ?? Environment.UserName, Roles = session?.Roles, RawBody = bytes,
-            Person = session is null ? CompanyAccess.AccountKey(Environment.UserName) : session.Key,
+            Person = session is null ? CompanyAccess.ForWindowsAccount(Environment.UserName) : session.Key,
         };
         IReadOnlyCollection<string> roles = session?.Roles ?? [];
         if ((call.Method, call.Path) == ("GET", "/me"))
@@ -335,7 +335,7 @@ public sealed class ConsoleWebHost : BackgroundService
         catch (JsonException) { dto = new(); }
         string? key = _signIn is { } signIn
             ? Guid.TryParse(dto.PrincipalId, out var id) ? CompanyAccess.EntraKey(signIn.TenantId, id.ToString()) : null
-            : dto.Account?.Trim() is { Length: > 0 } account ? CompanyAccess.AccountKey(account) : null;
+            : dto.Account?.Trim() is { Length: > 0 } account ? CompanyAccess.ForWindowsAccount(account) : null;
         if (AssignableCompanies() is null || key is null || dto.All == (dto.Companies is not null))
         {
             await Write(http, 400, new { ok = false, code = "companiesUnreadable", error = "Name the person and their companies." });
@@ -474,11 +474,11 @@ public sealed class ConsoleWebHost : BackgroundService
                 .GroupBy(x => x.Account, StringComparer.OrdinalIgnoreCase)
                 .Select(g => (Account: g.Key, Roles: g.Select(x => x.Role).ToList())).ToList();
             var others = access.Where(a => a.Key.StartsWith(CompanyAccess.AccountPrefix, StringComparison.OrdinalIgnoreCase)
-                    && !named.Any(n => string.Equals(CompanyAccess.AccountKey(n.Account), a.Key, StringComparison.OrdinalIgnoreCase)))
+                    && !named.Any(n => string.Equals(CompanyAccess.ForWindowsAccount(n.Account), a.Key, StringComparison.OrdinalIgnoreCase)))
                 .Select(a => (Account: a.Value.Name.Length > 0 ? a.Value.Name : a.Key[CompanyAccess.AccountPrefix.Length..], Roles: new List<string>()));
             var people = named.Concat(others).Select(p => new
             {
-                id = p.Account, name = p.Account, mail = "", group = false, companies = CompaniesOf(access, known, CompanyAccess.AccountKey(p.Account)),
+                id = p.Account, name = p.Account, mail = "", group = false, companies = CompaniesOf(access, known, CompanyAccess.ForWindowsAccount(p.Account)),
                 roles = p.Roles.Select(r => new { role = r, assignment = "" }),
             });
             await Write(http, 200, new { mode = "local", needsConsent = false, canEdit = true, itMustDo = false, roles, companies = AssignableCompanies(), people });

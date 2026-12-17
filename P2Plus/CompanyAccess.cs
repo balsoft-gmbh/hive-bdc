@@ -17,7 +17,7 @@ public sealed class CompanyAccess
 
     public const string AccountPrefix = "windows:";
 
-    public static string AccountKey(string account) => AccountPrefix + EditorRoles.Bare(account).ToLowerInvariant();
+    public static string ForWindowsAccount(string account) => AccountPrefix + EditorRoles.Bare(account).ToLowerInvariant();
 }
 
 /// <summary>What one caller sees: every company with the invoices no company claims, or the named companies only.</summary>
