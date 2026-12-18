@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Check, GripVertical, LoaderCircle, Minus, Plus, Search, ShieldCheck, Undo2, UserPlus, X } from "lucide-react";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import {
   boardChanges,
   boardOf,
@@ -27,7 +27,7 @@ import { ICON, Panel } from "./setup-parts";
 
 type Hit = { id: string; name: string; mail: string; group?: boolean };
 /** `companies`: the codes this person sees, null for every company. */
-type Person = Hit & { roles: { role: string; assignment: string }[]; companies?: string[] | null };
+type Person = Hit & { roles: { role: string; groups?: string[] }[]; membersUnread?: boolean; companies?: string[] | null };
 type Company = { code: string; name: string; color?: string };
 type Answer = {
   mode: "entra" | "local";
@@ -35,7 +35,6 @@ type Answer = {
   consentUrl?: string;
   canEdit: boolean;
   dashboardOnly?: boolean;
-  itMustDo: boolean;
   roles: string[];
   people: Person[];
   companies?: Company[] | null;
@@ -61,8 +60,8 @@ const CAN: { key: "read" | "write" | "issue" | "admin"; roles: string[] }[] = [
 /**
  * Users and roles (design 2026-12-08-onboarding-wizard.md): the people first; a click opens one person with their roles,
  * and roles are dragged onto the person (or onto a row in the list). Nothing changes until Save. With Entra sign-in the
- * page acts through Microsoft Graph with the Administrator's own token; without sign-in it edits the settings lists.
- * Companies are given the same way; Hive BDC keeps them in its own settings, so they need no right in Entra.
+ * roles are only shown, read through Microsoft Graph with the Administrator's own token; without sign-in the page edits
+ * the settings lists. Companies are given the same way in both; Hive BDC keeps them in its own settings, so they need no right in Entra.
  */
 export function UsersPage() {
   const { me } = useConsole();
@@ -101,6 +100,7 @@ export function UsersPage() {
   const accessChanges = useMemo(() => companyChanges(savedAccess, access), [savedAccess, access]);
   const count = changes.add.length + changes.remove.length + accessChanges.length;
   const companies = answer?.companies ?? [];
+  const entra = answer?.mode === "entra";
   const editable = Boolean(answer?.canEdit) && !saving;
   const companiesEditable = companies.length > 0 && !saving;
 
@@ -148,26 +148,18 @@ export function UsersPage() {
     for (const { person, companies: codes } of accessChanges) {
       const who = local ? { account: person } : { principalId: person };
       const body = { ...who, name: known[person]?.name ?? person, ...(codes ? { companies: codes } : { all: true }) };
-      await api("/users/companies", { method: "PUT", body: JSON.stringify(body) }).catch((e) => failed.push(reason(e)));
+      await api("/users/companies", { method: "PUT", body: JSON.stringify(body) }).catch((e) => failed.push(message(e)));
     }
     for (const { person, role } of changes.remove) {
-      const assignment = answer.people.find((p) => p.id === person)?.roles.find((r) => r.role === role)?.assignment ?? "";
-      const query = local ? `account=${encodeURIComponent(person)}&role=${encodeURIComponent(role)}` : `assignment=${encodeURIComponent(assignment)}`;
-      await api(`/users/roles?${query}`, { method: "DELETE" }).catch((e) => failed.push(reason(e)));
+      await api(`/users/roles?account=${encodeURIComponent(person)}&role=${encodeURIComponent(role)}`, { method: "DELETE" }).catch((e) => failed.push(message(e)));
     }
     for (const { person, role } of changes.add) {
-      const body = local ? { account: person, role } : { principalId: person, role };
-      await api("/users/roles", { method: "POST", body: JSON.stringify(body) }).catch((e) => failed.push(reason(e)));
+      await api("/users/roles", { method: "POST", body: JSON.stringify({ account: person, role }) }).catch((e) => failed.push(message(e)));
     }
     await load();
     setSaving(false);
     if (failed.length) setError(t("users.saveFailed", { count: String(failed.length), text: failed[0] }));
     else setNote(t("users.saved"));
-  };
-
-  const reason = (e: unknown) => {
-    const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : "";
-    return code === "directoryRefused" ? t("users.refused") : message(e);
   };
 
   const heading = <PageHeading title={t("users.title")} description={answer?.mode === "local" ? t("users.localLine") : t("users.line")} />;
@@ -193,6 +185,7 @@ export function UsersPage() {
   const everyone = Object.values(known).sort((a, b) => a.name.localeCompare(b.name));
   const listed = everyone.filter((p) => !term || p.name.toLowerCase().includes(term) || p.mail.toLowerCase().includes(term));
   const person = selected ? known[selected] : undefined;
+  const stored = answer?.people?.find((p) => p.id === selected);
 
   return (
     <>
@@ -213,7 +206,12 @@ export function UsersPage() {
       {answer && !answer.needsConsent && (
         <>
           {answer.dashboardOnly && <Notice kind="info">{t("setup.dashboardOnly")}</Notice>}
-          {answer.itMustDo && <Notice kind="warn">{t("users.itMustDo")}</Notice>}
+          {entra && (
+            <Notice kind="info">
+              {t("users.inEntra")}
+              {companies.length > 0 && ` ${t("users.companiesHere")}`}
+            </Notice>
+          )}
           <div className="users-layout">
             <section className="users-list panel" aria-labelledby="people-heading">
               <header className="users-list-head">
@@ -244,7 +242,8 @@ export function UsersPage() {
                 ))}
                 {listed.length === 0 && <li className="role-empty">{t("users.nobody")}</li>}
               </ul>
-              {answer.canEdit && <Finder local={answer.mode === "local"} disabled={!editable} known={known} onAdd={addPerson} />}
+              {/* Finds people who are not listed (no role yet, or in a group Entra does not show), to give them companies. */}
+              {(answer.canEdit || (entra && companies.length > 0)) && <Finder local={!entra} disabled={saving} known={known} onAdd={addPerson} />}
             </section>
             <div className="users-detail">
               {person ? (
@@ -252,6 +251,8 @@ export function UsersPage() {
                   person={person}
                   roles={roles}
                   has={rolesOf(draft, person.id)}
+                  through={Object.fromEntries((stored?.roles ?? []).map((r) => [r.role, r.groups ?? []]))}
+                  membersUnread={Boolean(stored?.membersUnread)}
                   added={changes.add.filter((c) => c.person === person.id).map((c) => c.role)}
                   removed={changes.remove.filter((c) => c.person === person.id).map((c) => c.role)}
                   local={answer.mode === "local"}
@@ -347,7 +348,7 @@ function UserRow(props: {
         </span>
         <span className="person-text">
           <strong>{person.name}</strong>
-          {person.mail && <small>{person.mail}</small>}
+          {(person.mail || person.group) && <small>{person.mail || t("users.group")}</small>}
           <span className="user-row-roles">
             {roles.length ? roles.map((r) => <span key={r} className={`role-tag role-${r}`}>{t(roleKey(r))}</span>) : <span className="muted small">{t("users.noRole")}</span>}
           </span>
@@ -365,6 +366,9 @@ function PersonDetail(props: {
   person: Hit;
   roles: string[];
   has: string[];
+  /** Per role the groups it comes through; none when it is the person's own. */
+  through: Record<string, string[]>;
+  membersUnread: boolean;
   added: string[];
   removed: string[];
   local: boolean;
@@ -385,8 +389,8 @@ function PersonDetail(props: {
         </span>
         <div>
           <h2 id="person-heading">{person.name}</h2>
-          <p className="muted">{person.mail || person.id}</p>
-          <p className="muted small">{props.local ? t("users.viaWindows") : t("users.viaEntra")}</p>
+          <p className="muted">{person.mail || (person.group ? t("users.group") : person.id)}</p>
+          <p className="muted small">{person.group ? t(props.membersUnread ? "users.groupUnread" : "users.groupLine") : props.local ? t("users.viaWindows") : t("users.viaEntra")}</p>
         </div>
       </header>
 
@@ -398,6 +402,7 @@ function PersonDetail(props: {
               <li key={r} className={`role-chip role-${r}${props.added.includes(r) ? " added" : ""}`}>
                 <span>
                   <strong>{t(roleKey(r))}</strong>
+                  {props.through[r]?.length > 0 && <small>{t("users.throughGroup", { group: props.through[r].join(", ") })}</small>}
                   {props.added.includes(r) && <span className="badge amber">{t("users.new")}</span>}
                 </span>
                 {editable && (

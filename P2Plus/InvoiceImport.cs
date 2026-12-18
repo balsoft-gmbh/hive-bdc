@@ -35,6 +35,15 @@ public sealed class ImportProfile
     /// <summary>Several positions per row, each with its own amount column; empty: one position with <see cref="Text"/> and the net amount.</summary>
     public List<ImportPosition> Positions { get; set; } = [];
 
+    /// <summary>The unit of every position ("Std."); empty: none.</summary>
+    public string Unit { get; set; } = "";
+
+    /// <summary>
+    /// The file has no quantity and the clerk types it: the position keeps the amount of the file, the unit price follows
+    /// from the quantity, and the invoice is not issued without one. False: the quantity is 1.
+    /// </summary>
+    public bool AskQuantity { get; set; }
+
     /// <summary>The VAT rate of every row, for a file without such a column.</summary>
     public decimal? VatRate { get; set; }
     public string Initials { get; set; } = "";
@@ -86,6 +95,7 @@ public static partial class InvoiceImport
 {
     public const string ReverseCharge = "AE";
     public const string Exempt = "E";
+    internal static readonly EditorMessage QuantityMissing = new("quantityMissing", "Enter the quantity before issuing; the amount stays.");
     private const string ExemptText = "Steuerfrei";
     private const string ReverseChargeText = "Steuerschuldnerschaft des Leistungsempfängers";
 
@@ -291,6 +301,8 @@ public static partial class InvoiceImport
         if (category == ReverseCharge && vatId.Length == 0)
             warnings.Add(new("buyerVatIdMissing", "Reverse charge needs the buyer's VAT ID; enter it before issuing."));
 
+        if (profile.AskQuantity) warnings.Add(QuantityMissing);
+
         string month = Month(cell("Month"), date);
         DateOnly? from = profile.MonthIsPeriod && DateOnly.TryParseExact(month, "MMMM yyyy", German, DateTimeStyles.None, out var first) ? first : null;
         if (profile.MonthIsPeriod && from is null)
@@ -331,7 +343,8 @@ public static partial class InvoiceImport
                     return new DraftPosition
                     {
                         Position = index + 1, Text = lines.FirstOrDefault() ?? "", Description = string.Join('\n', lines.Skip(1)),
-                        Quantity = 1m, UnitPrice = p.Net, VatRate = rate, Source = ReworkEngine.Manual,
+                        Quantity = profile.AskQuantity ? 0m : 1m, UnitPrice = p.Net, FixedNet = profile.AskQuantity ? p.Net : null, Unit = profile.Unit.Trim(),
+                        VatRate = rate, Source = ReworkEngine.Manual,
                     };
                 }).ToList(),
             },

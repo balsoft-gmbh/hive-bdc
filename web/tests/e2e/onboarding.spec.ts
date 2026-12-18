@@ -249,24 +249,29 @@ test("a folder source shows under Outbound, editable for an Administrator and re
 });
 
 const people = {
-  mode: "entra", needsConsent: false, canEdit: true, itMustDo: false, roles: ROLES.map((r) => r.value),
-  people: [{ id: "u1", name: "Eva Muster", mail: "eva@example.test", roles: [{ role: "FinanceUser", assignment: "a1" }] }],
+  mode: "entra", needsConsent: false, canEdit: false, roles: ROLES.map((r) => r.value),
+  people: [{ id: "u1", name: "Eva Muster", mail: "eva@example.test", roles: [{ role: "FinanceUser" }] }],
 };
+// Without sign-in the roles name Windows accounts and are edited here.
+const accounts = { ...people, mode: "local", canEdit: true, people: [{ id: "EXAMPLE\\eva", name: "Eva Muster", mail: "", roles: [{ role: "FinanceUser" }] }] };
 
-test("Users and roles: consent first, then a person list, roles dragged onto people, saved once", async ({ page, request }) => {
+test("Users and roles asks for consent first", async ({ page, request }) => {
   await mock(request, { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": { mode: "entra", needsConsent: true, consentUrl: "/signin/graph?return=%2Fusers%2F", roles: [] } });
   await page.goto("/users/");
   await expect(page.getByRole("link", { name: "Allow access" })).toHaveAttribute("href", "/signin/graph?return=%2Fusers%2F");
+});
 
+test("without sign-in roles are dragged onto people and saved once", async ({ page, request }) => {
   await mock(request, {
-    "GET /users": people, "DELETE /users/roles": { ok: true }, "POST /users/roles": { ok: true },
-    "GET /users/search?q=Max": [{ id: "u2", name: "Max Kaufmann", mail: "max@example.test" }],
+    "GET /me": local, "GET /status": licensed(), "GET /config": dbConfig(1),
+    "GET /users": accounts, "DELETE /users/roles": { ok: true }, "POST /users/roles": { ok: true },
   });
   await page.goto("/users/");
   const list = page.getByRole("region", { name: /^People/ });
   await expect(list.getByRole("button", { name: /Eva Muster/ })).toContainText("Finance user");
   await expect(page.getByRole("heading", { name: "Eva Muster", exact: true })).toBeVisible();
   await expect(page.getByText("Make and save draft invoices")).toBeVisible();
+  await expect(page.getByText("Roles are managed in Microsoft Entra", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
 
   const palette = page.getByRole("region", { name: "Roles to give" });
@@ -275,13 +280,13 @@ test("Users and roles: consent first, then a person list, roles dragged onto peo
   await page.getByRole("button", { name: "Take Finance user from Eva Muster" }).click();
   await expect(page.getByText("Taken away on Save")).toBeVisible();
 
-  await page.getByLabel("Name or mail").fill("Max");
-  await page.getByRole("button", { name: "Add Max Kaufmann" }).click();
-  await expect(page.getByRole("heading", { name: "Max Kaufmann", exact: true })).toBeVisible();
-  await expect(list.locator(".user-row").filter({ hasText: "Max Kaufmann" })).toContainText("No role");
+  await page.getByLabel("Windows account").fill("EXAMPLE\\max");
+  await page.getByRole("button", { name: "Add EXAMPLE\\max" }).click();
+  const max = list.locator(".user-row").filter({ hasText: "EXAMPLE\\max" });
+  await expect(max).toContainText("No role");
   await list.getByRole("button", { name: /Eva Muster/ }).click();
-  await page.getByRole("region", { name: "Roles to give" }).locator(".role-source strong").filter({ hasText: "Viewer" }).dragTo(list.locator(".user-row").filter({ hasText: "Max Kaufmann" }));
-  await expect(list.locator(".user-row").filter({ hasText: "Max Kaufmann" })).toContainText("Viewer");
+  await palette.locator(".role-source strong").filter({ hasText: "Viewer" }).dragTo(max);
+  await expect(max).toContainText("Viewer");
   await expect(page.getByText("3 changes not saved")).toBeVisible();
   expect((await calls(request)).filter((c) => c.method !== "GET")).toEqual([]);
 
@@ -290,11 +295,31 @@ test("Users and roles: consent first, then a person list, roles dragged onto peo
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("The changes are saved.")).toBeVisible();
   const sent = (await calls(request)).filter((c) => c.method !== "GET");
-  expect(deletes).toEqual(["?assignment=a1"]);
+  expect(deletes).toEqual(["?account=EXAMPLE%5Ceva&role=FinanceUser"]);
   expect(sent.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
-    { principalId: "u1", role: "FinanceManager" },
-    { principalId: "u2", role: "Viewer" },
+    { account: "EXAMPLE\\eva", role: "FinanceManager" },
+    { account: "EXAMPLE\\max", role: "Viewer" },
   ]);
+});
+
+test("the members of a group are listed with the role they have through it", async ({ page, request }) => {
+  const group = { id: "g1", name: "Accounting", mail: "", group: true, roles: [{ role: "Viewer" }] };
+  await mock(request, {
+    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1),
+    "GET /users": { ...people, people: [
+      { id: "u1", name: "Eva Muster", mail: "eva@example.test", roles: [{ role: "FinanceUser", groups: [] }, { role: "Viewer", groups: ["Accounting", "Office"] }] },
+      group,
+      { ...group, id: "g2", name: "Hidden", membersUnread: true },
+    ] },
+  });
+  await page.goto("/users/");
+  const roles = page.getByRole("region", { name: "Roles of Eva Muster" });
+  await expect(roles.locator(".role-chip")).toHaveText(["Finance user", "Viewerthrough group Accounting, Office"]);
+  const list = page.getByRole("region", { name: /^People/ });
+  await list.getByRole("button", { name: /Accounting/ }).click();
+  await expect(page.getByText("Every direct member has the roles of this group", { exact: false })).toBeVisible();
+  await list.getByRole("button", { name: /Hidden/ }).click();
+  await expect(page.getByText("did not show the members of this group", { exact: false })).toBeVisible();
 });
 
 const COMPANIES = [{ code: "MB", name: "Muster Bau GmbH", color: "#1F6FB2" }, { code: "MH", name: "Muster Holding GmbH", color: "" }];
@@ -302,14 +327,14 @@ const withCompanies = {
   ...people, companies: COMPANIES,
   people: [
     { ...people.people[0], companies: null },
-    { id: "u3", name: "Ada Admin", mail: "ada@example.test", roles: [{ role: "Administrator", assignment: "a3" }], companies: ["MH"] },
-    { id: "g1", name: "Accounting", mail: "", group: true, roles: [{ role: "Viewer", assignment: "a4" }], companies: null },
+    { id: "u3", name: "Ada Admin", mail: "ada@example.test", roles: [{ role: "Administrator" }], companies: ["MH"] },
+    { id: "g1", name: "Accounting", mail: "", group: true, roles: [{ role: "Viewer" }], companies: null },
   ],
 };
 
-test("companies are dragged onto a person and saved before the roles", async ({ page, request }) => {
+test("with Entra roles companies are still dragged onto a person, also onto one found by search, and saved", async ({ page, request }) => {
   await mock(request, {
-    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies, "PUT /users/companies": { ok: true }, "POST /users/roles": { ok: true },
+    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies, "PUT /users/companies": { ok: true },
     "GET /users/search?q=Max": [{ id: "u2", name: "Max Kaufmann", mail: "max@example.test" }],
   });
   await page.goto("/users/");
@@ -332,21 +357,20 @@ test("companies are dragged onto a person and saved before the roles", async ({ 
 
   await page.getByLabel("Name or mail").fill("Max");
   await page.getByRole("button", { name: "Add Max Kaufmann" }).click();
-  await page.getByRole("button", { name: "Give Viewer to Max Kaufmann" }).click();
+  await expect(page.getByRole("button", { name: /^Give Viewer/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Give Muster Holding GmbH to Max Kaufmann" }).click();
-  await expect(page.getByText("3 changes not saved")).toBeVisible();
+  await expect(page.getByText("2 changes not saved")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("The changes are saved.")).toBeVisible();
   expect((await calls(request)).filter((c) => c.method !== "GET").map((c) => c.body)).toEqual([
     { principalId: "u1", name: "Eva Muster", companies: ["MB"] },
     { principalId: "u2", name: "Max Kaufmann", companies: ["MH"] },
-    { principalId: "u2", role: "Viewer" },
   ]);
 });
 
 test("an administrator's companies wait for a smaller role, a group gets none, and every company is said on its own", async ({ page, request }) => {
   await mock(request, {
-    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": { ...withCompanies, canEdit: false, itMustDo: true }, "PUT /users/companies": { ok: true },
+    "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies, "PUT /users/companies": { ok: true },
   });
   await page.goto("/users/");
   const list = page.getByRole("region", { name: /^People/ });
@@ -357,7 +381,7 @@ test("an administrator's companies wait for a smaller role, a group gets none, a
   await expect(page.getByText("This is a group.", { exact: false })).toBeVisible();
   await expect(page.getByRole("region", { name: "Companies to give" })).toHaveCount(0);
 
-  // Entra refuses the roles; the companies are Hive BDC's own and stay editable.
+  // The roles are managed in Entra; the companies are Hive BDC's own and stay editable.
   await list.getByRole("button", { name: /Ada Admin/ }).click();
   await expect(page.getByRole("button", { name: /^Give Viewer/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Give All companies to Ada Admin" }).click();
@@ -376,7 +400,7 @@ test("a refused company change says why", async ({ page, request }) => {
 });
 
 test("Discard puts the roles back without a call", async ({ page, request }) => {
-  await mock(request, { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": people });
+  await mock(request, { "GET /me": local, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": accounts });
   await page.goto("/users/");
   await page.getByRole("button", { name: "Take Finance user from Eva Muster" }).click();
   await expect(page.getByText("1 changes not saved")).toBeVisible();
@@ -385,10 +409,11 @@ test("Discard puts the roles back without a call", async ({ page, request }) => 
   expect((await calls(request)).filter((c) => c.method !== "GET")).toEqual([]);
 });
 
-test("Users and roles is read-only and names IT when Entra refuses, and is not in a viewer's menu", async ({ page, request }) => {
-  await mock(request, { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": { ...people, canEdit: false, itMustDo: true } });
+test("an Administrator sees the roles of Entra with a note where they are changed, and a viewer has no such page", async ({ page, request }) => {
+  await mock(request, { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": people });
   await page.goto("/users/");
-  await expect(page.getByText("IT assigns the roles", { exact: false })).toBeVisible();
+  await expect(page.getByText("Roles are managed in Microsoft Entra and only shown here.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Roles of Eva Muster" }).getByText("Finance user")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Eva Muster", exact: true })).toBeVisible();
   await expect(page.locator('.role-source[draggable="true"]')).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Take / })).toHaveCount(0);
@@ -402,7 +427,7 @@ test("Users and roles is read-only and names IT when Entra refuses, and is not i
 test("without sign-in Users and roles edits the Windows accounts of the settings", async ({ page, request }) => {
   await mock(request, {
     "GET /me": local, "GET /status": licensed(), "GET /config": dbConfig(1), "POST /users/roles": { ok: true },
-    "GET /users": { mode: "local", needsConsent: false, canEdit: true, itMustDo: false, roles: ROLES.map((r) => r.value), people: [] },
+    "GET /users": { mode: "local", needsConsent: false, canEdit: true, roles: ROLES.map((r) => r.value), people: [] },
   });
   await page.goto("/users/");
   await expect(page.getByText("the roles name Windows accounts of this machine", { exact: false })).toBeVisible();
@@ -419,6 +444,7 @@ const screens: { name: string; path: string; answers: Record<string, unknown> }[
   { name: "database", path: "/setup/?step=3", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": freshConfig() } },
   { name: "companies", path: "/setup/?step=4", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /invoices/companies": { companies: [{ code: "MB", name: "Muster Bau GmbH", connectors: ["p2plus"], numberPattern: "", layoutFound: true }] } } },
   { name: "test run", path: "/setup/?step=6", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1) } },
+  { name: "users without sign-in", path: "/users/", answers: { "GET /me": local, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": accounts } },
   { name: "users", path: "/users/", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": people } },
   { name: "users with companies", path: "/users/", answers: { "GET /me": admin, "GET /status": licensed(), "GET /config": dbConfig(1), "GET /users": withCompanies } },
 ];

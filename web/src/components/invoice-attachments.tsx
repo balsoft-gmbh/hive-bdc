@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Paperclip, Trash2 } from "lucide-react";
+import { Download, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
 import { Bt } from "@/components/bt-fields";
 import { useT } from "@/components/i18n";
 import { api, ApiError } from "@/lib/api";
-import { ATTACHMENT_LIMIT, ATTACHMENT_TYPES, sizeLabel, type DraftAttachment } from "@/lib/p2pluslogic";
+import { ATTACHMENT_LIMIT, ATTACHMENT_TYPES, attachmentUrl, shownAs, sizeLabel, type DraftAttachment } from "@/lib/p2pluslogic";
 import { Notice } from "./notice";
 
 type Props = {
@@ -12,12 +12,14 @@ type Props = {
   owner: string;
   files: DraftAttachment[];
   canChange: boolean;
+  /** Opens the preview on a file. */
+  onShow: (id: string) => void;
   /** Gets a change, not a list: an upload ends while the clerk goes on typing, and neither may undo the other. */
   onChange: (change: (files: DraftAttachment[]) => DraftAttachment[]) => void;
 };
 
 /** The files an invoice takes along in its e-invoice. An upload belongs to the invoice once the draft is saved. */
-export function InvoiceAttachments({ owner, files, canChange, onChange }: Props) {
+export function InvoiceAttachments({ owner, files, canChange, onShow, onChange }: Props) {
   const { t, error: message } = useT();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -147,9 +149,32 @@ export function InvoiceAttachments({ owner, files, canChange, onChange }: Props)
               {files.map((file) => (
                 <tr key={file.id}>
                   <td className="static file-name">
-                    <a href={`/api/invoices/attachments?${owner}&file=${encodeURIComponent(file.id)}`} download={file.name}>
-                      {file.name}
-                    </a>
+                    <span className="file-links">
+                      {shownAs(file) ? (
+                        <a
+                          href={attachmentUrl(owner, file, true)}
+                          onClick={(e) => {
+                            // With Ctrl, Cmd or Shift the link opens its own tab or window.
+                            if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                            e.preventDefault();
+                            onShow(file.id);
+                          }}
+                        >
+                          {file.name}
+                        </a>
+                      ) : (
+                        <span>{file.name}</span>
+                      )}
+                      <a
+                        className="icon-button"
+                        href={attachmentUrl(owner, file)}
+                        download={file.name}
+                        aria-label={t("attach.download", { name: file.name })}
+                        title={t("attach.download", { name: file.name })}
+                      >
+                        <Download size={14} aria-hidden="true" />
+                      </a>
+                    </span>
                   </td>
                   <td className="num nowrap static">{sizeLabel(file.size)}</td>
                   <td>

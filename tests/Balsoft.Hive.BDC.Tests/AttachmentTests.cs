@@ -37,13 +37,26 @@ public sealed class AttachmentTests : IDisposable
 
     private string Db => Path.Combine(_dir, "drafts.db");
 
+    /// <summary>P2Plus with one invoice, found by its number only.</summary>
+    private sealed class OneInvoice : IP2PlusSource
+    {
+        private readonly FakeSource _fake = new();
+
+        public Task<IReadOnlyList<InvoiceSummary>> SearchAsync(string text, int top, CancellationToken ct)
+            => Task.FromResult<IReadOnlyList<InvoiceSummary>>(No.Contains(text, StringComparison.OrdinalIgnoreCase)
+                ? [new InvoiceSummary(No, "11MB0042", "invoice", new DateOnly(2026, 1, 1), "Other", "", 1m)] : []);
+
+        public Task<P2PlusInvoiceRecord?> LoadAsync(string invoiceNo, CancellationToken ct) => _fake.LoadAsync(invoiceNo, ct);
+        public Task PingAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
     private EditorApi Api(Dictionary<string, List<string>>? roles = null)
     {
         var store = new CompanyStore(Path.Combine(_dir, "editor.settings.json"));
         var company = Company();
         company.Match = ["*"];
         store.Save([company]);
-        return new EditorApi(new FakeSource(), new DraftStore(Db), () => true,
+        return new EditorApi(new OneInvoice(), new DraftStore(Db), () => true,
             new P2PlusOptions { Roles = roles ?? new(StringComparer.OrdinalIgnoreCase) }, store, _clock, new OwnInvoiceStore(Db, _clock));
     }
 
@@ -398,6 +411,94 @@ public sealed class AttachmentTests : IDisposable
         Assert.Equal(403, (await Upload(api, Of(), "b.pdf", Pdf, roles: [EditorRoles.Read])).Status);
         var call = await Call(api, "GET", "/invoices/attachments", Of() + "&file=" + FileId(file), roles: [EditorRoles.Read]);
         Assert.Equal(200, call.Status);
+    }
+
+    private static async Task<JsonArray> Listed(EditorApi api, string q = "", string more = "")
+    {
+        var call = await Call(api, "GET", "/invoices", "q=" + Uri.EscapeDataString(q) + more);
+        Assert.True(call.Status == 200, Encoding.UTF8.GetString(call.Answer));
+        return Json(call).AsArray();
+    }
+
+    private static string[] Names(JsonNode row) => row["attachments"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
+
+    [Fact]
+    public async Task OnlyPdfAndPicturesAreShownAndEverythingElseIsADownload()
+    {
+        var api = Api();
+        foreach (var (name, content, shown) in new[] { ("a.pdf", Pdf, true), ("b.png", Png, true), ("c.jpg", Jpeg, true), ("d.csv", Csv, false), ("e.xlsx", Zip, false), ("f.ods", Zip, false) })
+        {
+            string file = Of() + "&file=" + FileId(await Uploaded(api, Of(), name, content));
+            var show = await Call(api, "GET", "/invoices/attachments", file + "&show=1");
+            Assert.Equal((200, shown), (show.Status, show.Inline));
+            Assert.Equal(content, show.Answer);
+            Assert.False((await Call(api, "GET", "/invoices/attachments", file)).Inline);
+            Assert.Equal(404, (await Call(api, "GET", "/invoices/attachments", "no=M-2026-AR-00043&show=1&file=" + file.Split('=')[^1])).Status);
+        }
+    }
+
+    [Fact]
+    public async Task TheListNamesTheSavedFilesOfBothKindsOfInvoices()
+    {
+        var api = Api();
+        var own = await Ready(api);
+        string owner = "id=" + Id(own);
+        JsonNode Own(JsonArray rows) => rows.Single(r => r!["id"]!.GetValue<string>() == Id(own))!;
+        JsonNode P2Plus(JsonArray rows) => rows.Single(r => r!["invoiceNo"]!.GetValue<string>() == No)!;
+
+        var plan = await Uploaded(api, owner, "Plan.pdf", Pdf);
+        var timesheet = await Uploaded(api, Of(), "Timesheet.pdf", Pdf);
+        var before = await Listed(api);
+        Assert.Empty(Names(Own(before))); // uploaded, not saved
+        Assert.Empty(Names(P2Plus(before)));
+
+        own["draft"]!["attachments"] = new JsonArray(plan);
+        var saved = await Call(api, "PUT", "/invoices/own", owner, own.ToJsonString());
+        Assert.True(saved.Status == 200, Encoding.UTF8.GetString(saved.Answer));
+        var draft = await Saved(api, await Draft(api, timesheet));
+        var after = await Listed(api);
+        Assert.Equal(["Plan.pdf"], Names(Own(after)));
+        Assert.Equal(["Timesheet.pdf"], Names(P2Plus(after)));
+
+        draft["attachments"] = new JsonArray();
+        await Saved(api, draft);
+        Assert.Empty(Names(P2Plus(await Listed(api))));
+    }
+
+    [Fact]
+    public async Task TheSearchFindsAFileNameAndEveryInvoiceWithAFile()
+    {
+        var api = Api();
+        var own = await Ready(api);
+        string owner = "id=" + Id(own);
+        Assert.Empty(await Listed(api, "Anlage"));
+
+        own["draft"]!["attachments"] = new JsonArray(await Uploaded(api, owner, "Plan.pdf", Pdf));
+        await Call(api, "PUT", "/invoices/own", owner, own.ToJsonString());
+        await Saved(api, await Draft(api, await Uploaded(api, Of(), "Timesheet.pdf", Pdf)));
+        foreach (string word in new[] { "Anlage", "anlagen", "Anhang", "Attachment", "att" }) Assert.Equal(2, (await Listed(api, word)).Count);
+        Assert.Equal(Id(own), Assert.Single(await Listed(api, "plan.p"))!["id"]!.GetValue<string>());
+        Assert.Equal(No, Assert.Single(await Listed(api, "timesheet"))!["invoiceNo"]!.GetValue<string>());
+        Assert.DoesNotContain(await Listed(api, "at"), r => Names(r!).Length > 0 && r!["source"]!.GetValue<string>() == "hive");
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("{\"attachments\":null}")]
+    public async Task AStoredDraftWithoutReadableFilesDoesNotStopTheList(string body)
+    {
+        var api = Api();
+        await Saved(api, await Draft(api));
+        using (var conn = new SqliteConnection($"Data Source={Db};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE p2plus_drafts SET body = $body";
+            cmd.Parameters.AddWithValue("$body", body);
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+        Assert.Contains(await Listed(api), r => r!["invoiceNo"]!.GetValue<string>() == No && Names(r).Length == 0);
     }
 
     [Fact]

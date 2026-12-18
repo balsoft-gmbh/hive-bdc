@@ -8,6 +8,9 @@ public sealed class DraftPosition
     public decimal Quantity { get; set; }
     public string Unit { get; set; } = "";
     public decimal UnitPrice { get; set; }
+
+    /// <summary>The line's amount when it is given and the unit price follows from the quantity (an import that asks for the quantity).</summary>
+    public decimal? FixedNet { get; set; }
     public decimal Total { get; set; }
     public decimal VatRate { get; set; }
     public decimal Vat { get; set; }
@@ -267,7 +270,8 @@ public static class ReworkEngine
         foreach (var p in draft.Positions.Where(p => p.Rule == "R1")) p.Included = false;
         foreach (var p in draft.Positions.Where(p => p.Edited || p.Source != FromP2Plus))
         {
-            p.Total = Round(p.Quantity * p.UnitPrice);
+            if (p.FixedNet is { } net) p.UnitPrice = PriceFor(net, p.Quantity);
+            p.Total = p.FixedNet ?? Round(p.Quantity * p.UnitPrice);
             p.Vat = Round(p.Total * p.VatRate / 100m);
         }
         var t = draft.Totals = new DraftTotals { BookedGross = bookedGross };
@@ -290,6 +294,19 @@ public static class ReworkEngine
             ? string.Format(InvoiceCulture, "The remaining amount {0:N2} differs from the P2Plus booking {1:N2} by {2:N2}.",
                 t.RemainingGross, bookedGross, t.Difference)
             : null;
+    }
+
+    /// <summary>The shortest unit price, of two to eight decimals, that gives the amount again; 0 without a quantity.</summary>
+    private static decimal PriceFor(decimal net, decimal quantity)
+    {
+        if (quantity == 0m) return 0m;
+        decimal price = 0m;
+        for (int decimals = 2; decimals <= 8; decimals++)
+        {
+            price = Math.Round(net / quantity, decimals, MidpointRounding.AwayFromZero);
+            if (Round(quantity * price) == net) break;
+        }
+        return price;
     }
 
     /// <summary>The first description in <paramref name="earlier"/> of a position with the same text (trimmed, case ignored).</summary>

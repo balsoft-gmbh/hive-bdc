@@ -264,7 +264,7 @@ test("a company without the P2Plus connector never asks P2Plus and has no Unassi
   await page.goto("/invoices/");
   await expect(page.getByRole("heading", { name: "Invoices of Holding GmbH" })).toBeVisible();
   await expect(page.getByText("Make, issue and keep the company's invoices.")).toBeVisible();
-  await expect(page.getByLabel("Search invoices")).toHaveAttribute("placeholder", "Number, customer, project, date, amount or Draft");
+  await expect(page.getByLabel("Search invoices")).toHaveAttribute("placeholder", "Number, customer, project, date, amount, Draft or Attachment");
   expect(asked).not.toContain("/api/p2plus/status");
   await page.getByRole("button", { name: "Company: Holding GmbH" }).click();
   await expect(page.getByRole("menuitemradio", { name: "Unassigned" })).toHaveCount(0);
@@ -530,7 +530,7 @@ test("an issued invoice offers its attachments without a drop area; a draft take
   await mock(request, { "GET /invoices/own": { ...answer, invoice: issued } });
   await page.goto("/invoices/own/?id=NEW-1");
   const area = page.getByRole("region", { name: "Attachments" });
-  await expect(area.getByRole("link", { name: "Plan.pdf" })).toHaveAttribute("href", "/api/invoices/attachments?id=NEW-1&file=f1");
+  await expect(area.getByRole("link", { name: "Download Plan.pdf" })).toHaveAttribute("href", "/api/invoices/attachments?id=NEW-1&file=f1");
   await expect(area.locator(".drop-zone")).toHaveCount(0);
 
   const added = { id: "f2", name: "Neu.pdf", type: "application/pdf", size: 4096, description: "" };
@@ -541,7 +541,7 @@ test("an issued invoice offers its attachments without a drop area; a draft take
   await anlagen
     .getByLabel("Dateien für die Anlagen")
     .setInputFiles({ name: "Neu.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") });
-  await expect(anlagen.getByRole("link", { name: "Neu.pdf" })).toBeVisible();
+  await expect(anlagen.getByRole("link", { name: "Neu.pdf", exact: true })).toBeVisible();
   await page.getByLabel("E-Rechnung als").selectOption("zugferd");
   await page.getByRole("button", { name: "Entwurf speichern", exact: true }).click();
   await expect.poll(async () => (await calls(request)).filter((c) => c.method === "PUT").length).toBe(1);
@@ -734,6 +734,25 @@ test("an imported draft shows its number, and the VAT ID settles its warning", a
   for (const label of ["Payment terms (printed)", "Service period from", "Service period to"]) await expect(page.getByLabel(label)).toBeVisible();
   await page.getByLabel("Buyer's VAT ID").fill("CHE123456789");
   await expect(page.getByText("Reverse charge needs the buyer's VAT ID", { exact: false })).toHaveCount(0);
+});
+
+test("a draft without its quantity says so; the typed quantity gives the unit price and keeps the amount", async ({ page, request }) => {
+  const missing = { code: "quantityMissing", text: "Enter the quantity before issuing; the amount stays.", args: {} };
+  const position = { ...draft.positions[0], quantity: 0, unit: "Std.", unitPrice: 0, fixedNet: 3000, total: 3000, vat: 570 };
+  const waiting = { ...draft, positions: [position] };
+  const invoice = { ...own, import: { profile: "Hours", fileName: "Stunden.xlsx", row: 4, warnings: [missing] }, draft: waiting };
+  await mock(request, {
+    "GET /invoices/own": { ...answer, invoice },
+    "POST /invoices/own/recalculate": { ...waiting, positions: [{ ...position, quantity: 240, unitPrice: 12.5 }] },
+  });
+  await page.goto("/invoices/own/?id=NEW-1");
+  const notice = page.getByText("Enter the quantity before issuing; the amount stays.");
+  await expect(notice).toBeVisible();
+  await page.getByLabel("Quantity").first().fill("240");
+  await page.getByLabel("Quantity").first().press("Tab");
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByLabel("Unit price").first()).toHaveValue("12,50");
+  await expect(page.locator("td.num.nowrap.static").first()).toHaveText("3.000,00");
 });
 
 for (const theme of ["light", "dark"]) {
@@ -1099,4 +1118,76 @@ for (const theme of ["light", "dark"] as const) {
       expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
     });
   }
+}
+
+const annexes = [
+  { id: "f1", name: "Annex 1.pdf", type: "application/pdf", size: 2048, description: "" },
+  { id: "f2", name: "Site photo.png", type: "image/png", size: 4096, description: "Hall 1" },
+  { id: "f3", name: "Hours.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 4096, description: "" },
+];
+const withFiles = (files: typeof annexes) => ({ ...answer, invoice: { ...own, draft: { ...own.draft, attachments: files } } });
+
+test("the paperclip of a row opens the attachments, shown like the PDF, and only a table file is just a download", async ({ page, request }) => {
+  const row = { ...rows.find((r) => r.id === "NEW-8")!, id: "NEW-1", invoiceNo: "B2612/01" };
+  await mock(request, {
+    "GET /invoices/companies": importing,
+    "GET /invoices": [
+      { ...row, attachments: annexes.map((f) => f.name) },
+      { ...row, id: "NEW-2", invoiceNo: "B2612/02", attachments: [] },
+    ],
+    "GET /invoices/own": withFiles(annexes),
+    "GET /invoices/attachments": { ok: true },
+  });
+  const violations = await watchCsp(page);
+  await page.goto("/invoices/");
+  await expect(page.getByRole("row", { name: /B2612\/02/ })).toBeVisible();
+  const clip = page.getByRole("link", { name: "Attachments (3): Annex 1.pdf, Site photo.png, Hours.xlsx" });
+  await expect(page.locator(".file-count")).toHaveCount(1);
+  await clip.click();
+  await expect(page.getByRole("tab", { name: "Attachments (3)" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("iframe.pdf-frame")).toHaveAttribute("src", "/api/invoices/attachments?id=NEW-1&file=f1&show=1");
+  await page.getByRole("button", { name: "Site photo.png" }).click();
+  await expect(page.getByRole("img", { name: "Hall 1" })).toHaveAttribute("src", "/api/invoices/attachments?id=NEW-1&file=f2&show=1");
+  await expect(page.locator("iframe.pdf-frame")).toHaveCount(0);
+  await page.getByRole("button", { name: "Hours.xlsx" }).click();
+  await expect(page.getByText("The browser cannot show Hours.xlsx.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download Hours.xlsx" })).toHaveAttribute("href", "/api/invoices/attachments?id=NEW-1&file=f3");
+  expect(violations).toEqual([]);
+});
+
+test("a file name in the form opens its preview; without files there is no tab, and adding one stays in the form", async ({ page, request }) => {
+  await mock(request, { "GET /invoices/own": withFiles(annexes), "GET /invoices/attachments": { ok: true } });
+  await page.goto("/invoices/own/?id=NEW-1");
+  const area = page.getByRole("region", { name: "Attachments" });
+  await area.getByRole("link", { name: "Site photo.png", exact: true }).click();
+  await expect(page.getByRole("img", { name: "Hall 1" })).toBeAttached();
+  await page.getByRole("tab", { name: "Edit" }).click();
+  for (const f of annexes) await area.getByRole("button", { name: `Remove ${f.name}` }).click();
+  await expect(page.getByRole("tab", { name: /Attachments/ })).toHaveCount(0);
+
+  await mock(request, { "GET /invoices/own": withFiles([]), "POST /invoices/attachments": annexes[0] });
+  await page.goto("/invoices/own/?id=NEW-1&view=files");
+  await area.getByLabel("Files to attach").setInputFiles({ name: "Annex 1.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") });
+  await expect(page.getByRole("tab", { name: "Attachments (1)" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Edit" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("an attachment that is gone gives a message instead of an empty frame", async ({ page, request }) => {
+  await mock(request, { "GET /invoices/own": withFiles(annexes), "GET /invoices/attachments": { __status: 404, error: "This file is no longer there." } });
+  await page.goto("/invoices/own/?id=NEW-1&view=files");
+  await expect(page.getByText("Annex 1.pdf could not be opened.", { exact: false })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`ten long file names fit the preview and pass the accessibility check in the ${theme} theme`, async ({ page, request }) => {
+    const many = Array.from({ length: 10 }, (_, i) => ({ ...annexes[2], id: `l${i}`, name: `${"Long_name_without_a_break_".repeat(4)}${i}.xlsx` }));
+    await mock(request, { "GET /invoices/own": withFiles(many) });
+    await page.addInitScript((shown) => localStorage.setItem("hivebdc.settings", JSON.stringify({ format: "de", theme: shown })), theme);
+    await page.goto("/invoices/own/?id=NEW-1&view=files");
+    await expect(page.getByRole("tab", { name: "Attachments (10)" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const result = await new AxeBuilder({ page }).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+  });
 }

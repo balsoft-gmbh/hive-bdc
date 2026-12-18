@@ -59,7 +59,7 @@ the service runs.
   "Hive BDC console" for the console's port on the domain profile (removed while the console is not on the network),
   restarts the service and shows where the console now answers or why it did not start (`/status` carries it).
 - **Users and roles:** without Entra sign-in the Windows accounts per role (`HiveBDC:P2Plus:Roles`) and their companies;
-  with it the people and groups of the app registration. **Sign in with Microsoft** opens the browser; the answer comes
+  with it the people and groups of the app registration, whose roles are only shown: IT changes them in Entra. **Sign in with Microsoft** opens the browser; the answer comes
   back to the dashboard on `http://localhost:{free port}/signin` (Entra accepts any port for the registered
   `http://localhost/signin`) and the service runs the PKCE flow of the console with it.
 - **Companies** and **Layout** (licence feature `p2plus`): the companies of the invoices with their seller details,

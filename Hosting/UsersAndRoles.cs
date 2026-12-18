@@ -6,8 +6,8 @@ namespace Balsoft.Hive.BDC.Hosting;
 
 /// <summary>
 /// Users and roles, for the console page and the dashboard page alike: without sign-in the Windows accounts per role in
-/// HiveBDC:P2Plus:Roles, with sign-in the app role assignments in Entra through Microsoft Graph with the caller's own token,
-/// and in both the companies a person sees (HiveBDC:P2Plus:CompanyAccess). Each method answers with a status and a body.
+/// HiveBDC:P2Plus:Roles, with sign-in the app role assignments in Entra, read through Microsoft Graph with the caller's own
+/// token and changed in Entra only; in both the companies a person sees (HiveBDC:P2Plus:CompanyAccess). Each method answers with a status and a body.
 /// </summary>
 public sealed class UsersAndRoles(LocalStatusServer instance, Func<EditorApi?> invoices, ILogger log)
 {
@@ -17,7 +17,6 @@ public sealed class UsersAndRoles(LocalStatusServer instance, Func<EditorApi?> i
 
     private sealed class RoleDto
     {
-        public string? PrincipalId { get; set; }
         public string? Account { get; set; }
         public string? Role { get; set; }
     }
@@ -89,9 +88,9 @@ public sealed class UsersAndRoles(LocalStatusServer instance, Func<EditorApi?> i
         var people = named.Concat(others).Select(p => new
         {
             id = p.Account, name = p.Account, mail = "", group = false, companies = CompaniesOf(access, known, CompanyAccess.ForWindowsAccount(p.Account)),
-            roles = p.Roles.Select(r => new { role = r, assignment = "" }),
+            roles = p.Roles.Select(r => new { role = r, groups = Array.Empty<string>() }),
         });
-        return new { mode = "local", needsConsent = false, canEdit, dashboardOnly, itMustDo = false, roles = Roles, companies = AssignableCompanies(), people };
+        return new { mode = "local", needsConsent = false, canEdit, dashboardOnly, roles = Roles, companies = AssignableCompanies(), people };
     }
 
     /// <summary>Without sign-in: adds (POST) or removes (DELETE) a Windows account in a role's list, applied to the invoices at once.</summary>
@@ -115,47 +114,36 @@ public sealed class UsersAndRoles(LocalStatusServer instance, Func<EditorApi?> i
         return (200, new { ok = true });
     }
 
+    /// <summary>With sign-in the roles belong to Entra: the answer to every attempt to change one here.</summary>
+    public static object RolesInEntra()
+    {
+        const string text = "Roles are managed in Microsoft Entra and cannot be changed here.";
+        return new { ok = false, code = "rolesInEntra", error = text, message = text };
+    }
+
     /// <summary>With sign-in: everyone with a role of the app, and the people whose companies are set without a role of their own.</summary>
-    public async Task<object> EntraList(IRoleDirectory directory, string tenantId, bool canEdit, bool refused, CancellationToken ct)
+    public async Task<object> EntraList(IRoleDirectory directory, string tenantId, CancellationToken ct)
     {
         var people = await directory.ListAsync(ct);
         string prefix = CompanyAccess.EntraPrefix(tenantId);
         var api = invoices();
         var access = api?.Access() ?? new Dictionary<string, CompanyAccess>();
         var known = api?.Assignable() ?? [];
-        // Who has a role through a group only is not in the directory's list; their companies name them.
+        // Companies given to someone who has no role, or whose group Entra did not show.
         var others = access.Where(a => a.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 && !people.Any(p => string.Equals(p.Id, a.Key[prefix.Length..], StringComparison.OrdinalIgnoreCase)))
             .Select(a => new RolePerson(a.Key[prefix.Length..], a.Value.Name.Length > 0 ? a.Value.Name : a.Key[prefix.Length..], "", []));
         return new
         {
-            mode = "entra", needsConsent = false, canEdit = canEdit && !refused, itMustDo = refused, roles = Roles, companies = AssignableCompanies(),
+            mode = "entra", needsConsent = false, canEdit = false, roles = Roles, companies = AssignableCompanies(),
             people = people.Concat(others).Select(p => new
             {
-                id = p.Id, name = p.Name, mail = p.Mail, group = p.Group, companies = CompaniesOf(access, known, prefix + p.Id),
-                roles = p.Assignments.Select(a => new { role = a.Role, assignment = a.Assignment }),
+                id = p.Id, name = p.Name, mail = p.Mail, group = p.Group, membersUnread = p.MembersUnread, companies = CompaniesOf(access, known, prefix + p.Id),
+                roles = p.Roles.Select(r => new { role = r.Role, groups = r.Groups }),
             }),
         };
     }
 
     public static async Task<object> EntraSearch(IRoleDirectory directory, string text, CancellationToken ct)
         => (await directory.SearchAsync(text, ct)).Select(p => new { id = p.Id, name = p.Name, mail = p.Mail });
-
-    /// <summary>With sign-in: gives a person or group an app role.</summary>
-    public async Task<(int Status, object Body)> EntraAdd(IRoleDirectory directory, string body, string by, CancellationToken ct)
-    {
-        var dto = Read<RoleDto>(body);
-        if (dto.PrincipalId is not { Length: > 0 } principal || !Roles.Contains(dto.Role ?? "", StringComparer.Ordinal))
-            return (400, new { ok = false, code = "roleUnknown" });
-        await directory.AddAsync(principal, dto.Role!, ct);
-        log.LogInformation("Users and roles: {User} gave {Principal} the role {Role}.", LocalStatusServer.ForLog(by), LocalStatusServer.ForLog(principal), dto.Role);
-        return (200, new { ok = true });
-    }
-
-    public async Task<(int Status, object Body)> EntraRemove(IRoleDirectory directory, string assignment, string by, CancellationToken ct)
-    {
-        await directory.RemoveAsync(assignment, ct);
-        log.LogInformation("Users and roles: {User} removed the role assignment {Assignment}.", LocalStatusServer.ForLog(by), LocalStatusServer.ForLog(assignment));
-        return (200, new { ok = true });
-    }
 }

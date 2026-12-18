@@ -2,6 +2,20 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.18.0",
+      "date": "2026-12-18",
+      "changes": [
+        "Entra sign-in: roles are managed in Microsoft Entra only. Users and roles shows administrators who has which role, in the web console and in the dashboard on the server, and says where IT changes them; Hive BDC no longer changes a role itself. Windows accounts without Entra sign-in are still managed in the dashboard, and the companies of a person in Hive BDC.",
+        "Roles given to an Entra group: the page lists the group and its direct members, each role with the name of the group it comes through.",
+        "The Users and roles page now asks Microsoft Graph for read permissions only: User.ReadBasic.All, Application.Read.All and GroupMember.ReadBasic.All. After the update the page may ask an administrator for consent once more; AppRoleAssignment.ReadWrite.All is no longer needed and can be removed from the app registration.",
+        "The invoice list shows a paperclip with the number of attached files. It opens the invoice on the new Attachments tab, which shows PDF, PNG and JPEG files like the invoice's own PDF; XLSX, ODS and CSV files are a download there.",
+        "The search in the invoice list finds invoices by the name of an attached file, and every invoice with a file by the word Attachment, Anlage or Anhang.",
+        "Excel import: a file without quantities can ask for them (AskQuantity). The amount of the file stays, the unit price follows from the typed quantity, and the invoice is not issued before. Unit sets the unit of the imported positions.",
+        "Letterhead: Position.QuantityText and Position.UnitPriceExact print quantity and unit price only for positions with a quantity above 1.",
+        "The net price of an item (BT-146) is shown with up to eight decimals in the fields of the e-invoice."
+      ]
+    },
+    {
       "version": "1.17.0",
       "date": "2026-12-17",
       "changes": [

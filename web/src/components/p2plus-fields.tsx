@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bold } from "lucide-react";
-import { amount, germanDay, money, parseAmount, parseGermanDay, toggleBold } from "@/lib/p2pluslogic";
+import { amount, germanDay, money, parseGermanDay, toggleBold, typedNumber } from "@/lib/p2pluslogic";
 import type { ReworkDraft } from "@/lib/p2pluslogic";
 import { formatting } from "@/lib/format";
 import { useListHref } from "@/lib/list-state";
@@ -29,9 +29,9 @@ export function NumberField({
   const [bad, setBad] = useState(false);
   useEffect(() => setText(shown), [shown]);
   const commit = () => {
-    const v = parseAmount(text);
+    const v = typedNumber(text, shown, value);
     setBad(v === null);
-    if (v !== null && v !== value) onCommit(v);
+    if (v != null) onCommit(v);
   };
   return (
     <input

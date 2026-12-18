@@ -58,6 +58,8 @@ export type DraftPosition = {
   quantity: number;
   unit: string;
   unitPrice: number;
+  /** The line's amount when it is given: the service works out the unit price from the quantity. */
+  fixedNet?: number | null;
   total: number;
   vatRate: number;
   vat: number;
@@ -103,6 +105,22 @@ export type DraftTotals = {
 
 /** A file the e-invoice carries (BG-24); the service keeps its content and sets id, name, type and size. */
 export type DraftAttachment = { id: string; name: string; type: string; size: number; description: string };
+
+/** How the browser can show a file; a table file is only a download. */
+export function shownAs(file: DraftAttachment): "pdf" | "picture" | null {
+  if (file.type === "application/pdf") return "pdf";
+  return file.type === "image/png" || file.type === "image/jpeg" ? "picture" : null;
+}
+
+/** The address of an attached file; `owner` is "no=..." or "id=...". */
+export function attachmentUrl(owner: string, file: DraftAttachment, show = false): string {
+  return `/api/invoices/attachments?${owner}&file=${encodeURIComponent(file.id)}${show ? "&show=1" : ""}`;
+}
+
+/** The tab that is open: the attachments' tab goes back to the form when the last file is removed. */
+export function openTab(chosen: string, files: DraftAttachment[]): string {
+  return chosen === "files" && files.length === 0 ? "edit" : chosen;
+}
 
 /** What the service takes (P2Plus/Attachments.cs): all files of an invoice together, and their types. */
 export const ATTACHMENT_LIMIT = 10 * 1024 * 1024;
@@ -208,6 +226,8 @@ export type InvoiceHit = {
   /** The Excel upload an invoice came from; 0 without one. */
   uploadId?: number;
   uploadName?: string;
+  /** The names of the attached files, as saved. */
+  attachments?: string[];
 };
 
 /** One dropped Excel file and the invoices that still come from it. */
@@ -326,6 +346,16 @@ export function amount(value: number | null | undefined) {
 }
 
 /**
+ * What leaving a number field saves: undefined for no change, null for no number. A field nobody typed in shows a
+ * rounded value, which must not replace the exact one.
+ */
+export function typedNumber(text: string, shown: string, value: number): number | null | undefined {
+  if (text === shown) return undefined;
+  const typed = parseAmount(text);
+  return typed === value ? undefined : typed;
+}
+
+/**
  * A number typed in the user's format: German "1.234,56", "1234,5", "-10" or with a decimal point ("1234.56"); in the
  * en format commas group thousands ("1,234.56"). Null when it is not a number, so the field shows the problem instead
  * of saving a zero.
@@ -369,14 +399,24 @@ export function ruleLabel(rule: string | null) {
   return rule === "R1" ? "Deducts an earlier invoice: shown below as its own block" : "";
 }
 
-/** A changed position: the service then works out its total and VAT from quantity and unit price. */
+/**
+ * A changed position: the service then works out its total and VAT from quantity and unit price. A typed unit price
+ * releases a fixed amount.
+ */
 export function editPosition(
   draft: ReworkDraft,
   index: number,
   change: Partial<Pick<DraftPosition, "text" | "quantity" | "unitPrice" | "unit" | "vatRate">>,
 ): ReworkDraft {
-  const positions = draft.positions.map((p, i) => (i === index ? { ...p, ...change, edited: true } : p));
+  const positions = draft.positions.map((p, i) => (i === index ? { ...p, ...change, ...("unitPrice" in change ? { fixedNet: null } : {}), edited: true } : p));
   return { ...draft, positions };
+}
+
+/** The position with the amounts the service worked out, and its unit price when that follows from a fixed amount. */
+export function withAmounts(position: DraftPosition, answer: DraftPosition | undefined): DraftPosition {
+  if (!answer) return position;
+  const unitPrice = position.fixedNet != null ? answer.unitPrice : position.unitPrice;
+  return { ...position, total: answer.total, vat: answer.vat, unitPrice };
 }
 
 /** The long text under a position; it does not touch the amounts. */
@@ -529,6 +569,7 @@ export function openWarnings(invoice: OwnInvoice): ApiProblem[] {
     vatCategoryMissing: invoice.draft.vatCategory,
     importCountry: invoice.buyer.country,
     importPeriod: invoice.draft.periodStart ?? invoice.draft.periodEnd ?? "",
+    quantityMissing: invoice.draft.positions?.some((p) => p.included && p.quantity <= 0) ? "" : "typed",
   };
   return (invoice.import?.warnings ?? []).filter((w) => !(w.code && settled[w.code]?.trim()));
 }

@@ -238,7 +238,7 @@ public sealed class ConsoleSettingsApiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task WithSignInTheDashboardSignsInOverThisMachineOnly()
+    public async Task WithSignInTheDashboardSignsInOverThisMachineOnlyAndChangesNoRole()
     {
         var section = Section();
         section["P2Plus"]!["SignIn"] = new JsonObject { ["TenantId"] = Tenant, ["ClientId"] = Client };
@@ -254,9 +254,14 @@ public sealed class ConsoleSettingsApiTests : IAsyncLifetime
         string url = Uri.UnescapeDataString((string)start.Body!["url"]!);
         Assert.StartsWith($"https://login.microsoftonline.com/{Tenant}/oauth2/v2.0/authorize?client_id={Client}", url);
         Assert.Contains("redirect_uri=http://localhost:49152/signin", url);
-        Assert.Contains("AppRoleAssignment.ReadWrite.All", url);
+        Assert.Contains("Application.Read.All", url);
+        Assert.DoesNotContain("ReadWrite", url);
         Assert.Equal(400, elsewhere.Status);
-        Assert.Equal(401, (await dashboard.Call("POST", "/dashboard/users/roles?session=none", new { principalId = "u2", role = AppRoles.Viewer })).Status);
+        var add = await dashboard.Call("POST", "/dashboard/users/roles", new { account = @"CONTOSO\eva", role = AppRoles.Administrator });
+        var remove = await dashboard.Call("DELETE", "/dashboard/users/roles?assignment=a1");
+        foreach (var refused in new[] { add, remove })
+            Assert.Equal((403, "rolesInEntra"), (refused.Status, (string?)refused.Body!["code"]));
+        Assert.Null(Section()["P2Plus"]!["Roles"]);
     }
 
     [Theory]

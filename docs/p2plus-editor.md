@@ -113,6 +113,10 @@ mail merge. No empty draft is made for it.
   takes the same placeholders and prints above the positions.
 - `"Positions": [ { "Net": "Wert 1", "Text": "{Text 1}" }, ... ]` makes one position per amount column; a column without
   an amount gives none. Their sum must be the `Net` column, otherwise the row is an error.
+- `Unit` is the unit of the positions ("Std."). With `"AskQuantity": true` the file has no quantity and the clerk types it
+  in the draft: the amount of the file stays, the unit price follows from the quantity (two to eight decimals, so that
+  quantity times price gives the amount), and the invoice is not issued before. A typed unit price releases the amount.
+  Without it the quantity is 1.
 - `VatRate` beside `Columns` is a fixed rate, for a file without such a column.
 - The import is found by file name and headings. When several or none fit, the page asks.
 - Only stored values are read, no formula is run. The file may hold 5,000 rows and 100 MB unpacked.
@@ -247,15 +251,22 @@ dashboard's own sign-in on Users and roles uses. The console's sign-in step show
 
 ### Users and roles
 
-An Administrator manages who has which role under SET UP, "Users and roles". With Entra sign-in the page works through
-Microsoft Graph with the Administrator's own delegated token: the first visit asks for consent to
-`User.ReadBasic.All`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All` (the last one needs an admin
-consent in the tenant), and nothing is stored but the token in the session. The page lists the people with a role,
-finds a person in the directory, and gives or takes a role by dragging it or with its button; nothing changes until Save. When Entra refuses the change the page
-turns read only and says that IT must assign the role under Enterprise applications. In local mode the page edits
-`HiveBDC:P2Plus:Roles` by Windows account; on the Windows service that list is set in the dashboard (SET UP, Users and
+SET UP, "Users and roles" shows an Administrator who has which role. With Entra sign-in the roles are managed in Entra:
+the page only shows them and names the place where IT changes them (Enterprise applications > the app > Users and groups),
+and the service refuses a role change with 403 `rolesInEntra`, also from an Administrator. It reads them through
+Microsoft Graph with the Administrator's own delegated token: the first visit asks for consent to `User.ReadBasic.All`,
+`Application.Read.All` and `GroupMember.ReadBasic.All`, the account itself needs at least the Entra role Directory Readers, and nothing is stored but the token in the session. A changed role counts from the person's next
+sign-in. The companies below are given on this page.
+
+A role can be assigned to a group instead of a person. Entra then puts it into the sign-in of every **direct** member, and
+roles from several groups add up. The page lists the group and its members, each role with "through" and the group's name.
+Entra does not pass a role on to a group inside the group, and assigning groups to an app needs Microsoft Entra ID P1 or P2.
+When Entra does not show a group's members (no consent, hidden membership), the group stands alone; its members sign in all the same.
+
+Without sign-in the page edits `HiveBDC:P2Plus:Roles` by Windows account: a role is given or taken by dragging it or with its
+button, and nothing changes until Save. On the Windows service that list is set in the dashboard (SET UP, Users and
 roles) and the console shows it read only. With sign-in the dashboard's page signs the administrator in to Entra in the
-browser and then works as the console's page does. On Azure the page only says where IT assigns the roles.
+browser and shows the roles read only as the console does, with the same read permissions.
 
 ### Companies of a person
 
@@ -272,7 +283,7 @@ last one is taken away. Hive BDC keeps the choice in its own settings, because E
   does not exist. P2Plus invoices no company claims are shown only to people who see every company.
 - A change counts from the person's next click, without a new sign-in.
 - Administrators always see every company. Companies given to one count once the person has a smaller role.
-- Companies are given to people, never to groups. Someone who has a role through a group is found with the search on the page.
+- Companies are given to people, never to groups. The members of a group with a role are listed one by one.
 - A company that was deleted or got another code is gone for the person too; it never opens the others.
 - With `Companies.Manage` a person with given companies changes those; adding a company or changing a code needs someone
   who sees all of them. The service keeps the companies the page did not show.
@@ -486,6 +497,8 @@ Every invoice has an area for files: drop them or choose them. Both e-invoices c
 - Types: PDF, PNG, JPEG, CSV, XLSX and ODS, the ones EN 16931 allows. The content has to match the name.
 - All files of an invoice have 10 MB together, because portals refuse larger mails. A second file of the same name is
   stored as "name (2).pdf": XRechnung wants every name once.
+- The list shows a paperclip with the number of saved files; it opens the invoice on the tab "Attachments", which shows a PDF,
+  PNG or JPEG like the invoice's own PDF, saved or not. XLSX, ODS and CSV are a download there.
 - A file belongs to the invoice once the draft is saved. An upload that is never saved is deleted after a day; a file
   removed from the draft goes with the save, a deleted draft takes its files along.
 - An issued invoice keeps its files; `Invoices.EditIssued` can change them with the new version. A copy starts without.
@@ -512,7 +525,8 @@ for XRechnung (BR-DE-8, BR-DE-9); street and BT-25 on a correction are optional.
 
 The search box matches every column of the list, case-insensitive and as part of the value. "P2Plus" lists only the
 P2Plus invoices; "Invoice" or "Rechnung", "Draft" or "Entwurf", "Issued" or "Ausgestellt" find the invoices made in
-Hive BDC. For P2Plus invoices: invoice, printed number
+Hive BDC. The name of an attached file finds its invoice, and "Attachment", "Anlage" or "Anhang" (from three letters)
+every invoice with one, in both kinds. For P2Plus invoices: invoice, printed number
 (11CG0042, also typed with spaces or in lower case), kind (Prepayment, Invoice, Correction, from three letters), date
 as shown (04.12.2026), customer over both name lines, project, gross as shown (302.647,58 or a part of it, compared by
 its digits), "Saved" for the invoices with a saved draft, and the order number. The printed number is built in the
@@ -549,7 +563,7 @@ Search. A link opened in a new tab starts with the plain list.
 | `PUT /invoices/own/issued?id=` | EditIssued | `{ invoice, reason }`: a new version of an issued invoice |
 | `GET /invoices/own/file?id=&v=&format=pdf\|zugferd\|xrechnung` | Read | a kept file of an issued version |
 | `POST /invoices/attachments?no=\|id=&name=&with=` | Write | the file as the body; `no` is a P2Plus invoice, `id` one made in Hive BDC (an issued one needs EditIssued), `with` the ids already on the draft; answers `{ id, name, type, size, description }` for the draft's `attachments`, 413 when the files are too large together |
-| `GET /invoices/attachments?no=\|id=&file=` | Read | one attached file (download) |
+| `GET /invoices/attachments?no=\|id=&file=&show=` | Read | one attached file as a download; `show=1` displays a PDF, PNG or JPEG |
 | `GET /p2plus/status` | Read | licence and database state; `unused` when no company has the connector |
 | `GET /p2plus/invoice?no=` | Read | printed invoice and the saved draft, or the proposed rework |
 | `POST /p2plus/recalculate?no=` | Read | totals for an edited draft, nothing saved |

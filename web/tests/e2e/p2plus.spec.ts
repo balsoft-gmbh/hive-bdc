@@ -312,7 +312,7 @@ test("a dropped file goes to the service, what is typed meanwhile stays, and the
   await expect(area.getByText("Uploading Aufmass.pdf...")).toBeVisible();
   await page.getByLabel("Contract no.").fill("V-1");
   release();
-  const link = area.getByRole("link", { name: "Aufmass.pdf" });
+  const link = area.getByRole("link", { name: "Download Aufmass.pdf" });
   await expect(link).toHaveAttribute("href", "/api/invoices/attachments?no=X-2026-AR-21001&file=f1");
   await expect(page.getByLabel("Contract no.")).toHaveValue("V-1");
   await area.getByLabel("Description of Aufmass.pdf").fill("Hall 1");
@@ -344,12 +344,12 @@ test("of several files each refused one says why, the others are attached and ca
     { name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(9 * 1024 * 1024) },
     { name: "b.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") },
   ]);
-  await expect(area.getByRole("link")).toHaveText(["a.pdf", "b.pdf"]);
+  await expect(area.locator("a:not([download])")).toHaveText(["a.pdf", "b.pdf"]);
   await expect(area.getByLabel("Description of b.pdf")).toHaveValue("a.pdf"); // sent beside a.pdf
   await expect(area.getByText("plan.docx cannot be attached: an e-invoice takes PDF, PNG, JPEG, CSV, XLSX and ODS files.")).toBeVisible();
   await expect(area.getByText("big.pdf does not fit: all attachments of an invoice may have 10,0 MB together.")).toBeVisible();
   await area.getByRole("button", { name: "Remove a.pdf" }).click();
-  await expect(area.getByRole("link")).toHaveText(["b.pdf"]);
+  await expect(area.locator("a:not([download])")).toHaveText(["b.pdf"]);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   expect((await calls(request)).filter((c) => c.method === "PUT")).toEqual([]);
 });
@@ -373,7 +373,7 @@ test("a reader sees and downloads the files but gets no drop area", async ({ pag
   });
   await page.goto("/invoices/p2plus/?no=X-2026-AR-21001");
   const area = page.getByRole("region", { name: "Attachments" });
-  await expect(area.getByRole("link", { name: "Aufmass.pdf" })).toBeVisible();
+  await expect(area.getByRole("link", { name: "Aufmass.pdf", exact: true })).toBeVisible();
   await expect(area.locator(".drop-zone")).toHaveCount(0);
   await expect(area.getByRole("button")).toHaveCount(0);
   await expect(area.getByLabel("Description of Aufmass.pdf")).toBeDisabled();

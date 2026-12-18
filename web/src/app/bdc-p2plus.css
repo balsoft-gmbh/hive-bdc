@@ -236,6 +236,50 @@
 .attachments .file-name {
   overflow-wrap: anywhere;
 }
+.file-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.file-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.file-count:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.attachment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.attachment-bar .button {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.attachment-bar .button[aria-pressed="true"] {
+  border-color: var(--gold);
+}
+.attachment-bar .download {
+  margin-left: auto;
+}
+.picture-frame {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: center;
+}
+.picture-frame img {
+  max-width: 100%;
+}
 .payments {
   display: flex;
   flex-direction: column;

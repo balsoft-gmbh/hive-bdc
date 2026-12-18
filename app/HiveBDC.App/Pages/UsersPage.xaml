@@ -12,12 +12,12 @@
                     <Button DockPanel.Dock="Right" Content="Sign in with Microsoft" Command="{Binding SignInCommand}" Margin="12,0,0,0"
                             AutomationProperties.AutomationId="UsersSignIn"/>
                     <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"
-                               Text="The roles live in your Entra tenant. Sign in with an account that may assign roles of the app registration; the browser opens for it."/>
+                               Text="The roles live in your Entra tenant. Sign in to see them; the browser opens for it."/>
                 </DockPanel>
             </Border>
-            <Border Style="{StaticResource NoticeWarn}" Margin="0,14,0,0" Visibility="{Binding Refused, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource Notice}" Margin="0,14,0,0" Visibility="{Binding IsEntra, Converter={StaticResource BoolToVis}}">
                 <TextBlock TextWrapping="Wrap"
-                           Text="Your account may not change role assignments in Microsoft Entra. IT assigns the roles under Enterprise applications, Hive BDC sign-in, Users and groups."/>
+                           Text="Roles are managed in Microsoft Entra and only shown here. IT changes them in the Microsoft Entra admin center under Enterprise applications, Hive BDC sign-in, Users and groups; a change counts from the person's next sign-in."/>
             </Border>
 
             <Grid Margin="0,14,0,0">
@@ -71,21 +71,8 @@
                         </Border>
                     </Border>
 
-                    <Border Margin="0,14,0,0" IsEnabled="{Binding CanEdit}">
-                        <Border.Style>
-                            <Style TargetType="Border" BasedOn="{StaticResource Panel}">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding IsEntra}" Value="True"/>
-                                            <Condition Binding="{Binding NeedsSignIn}" Value="False"/>
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </MultiDataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
+                    <!-- Finds people who are not listed (no role yet, or in a group Entra does not show), to give them companies. -->
+                    <Border Style="{StaticResource Panel}" Margin="0,14,0,0" Visibility="{Binding CanFind, Converter={StaticResource BoolToVis}}">
                         <Border Style="{StaticResource PanelBody}">
                             <StackPanel>
                                 <TextBlock Text="Find people" Style="{StaticResource FieldLabel}"/>
@@ -116,11 +103,11 @@
                 <Border Grid.Column="2" Style="{StaticResource Panel}" VerticalAlignment="Top"
                         Visibility="{Binding HasSelected, Converter={StaticResource BoolToVis}}">
                     <Border Style="{StaticResource PanelBody}">
-                        <StackPanel IsEnabled="{Binding CanEdit}">
+                        <StackPanel>
                             <TextBlock Text="{Binding Selected.Name}" Style="{StaticResource H2}"/>
                             <TextBlock Text="{Binding Selected.Detail}" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
                             <TextBlock Text="Roles" Style="{StaticResource FieldLabel}"/>
-                            <ItemsControl ItemsSource="{Binding RoleToggles}" Focusable="False">
+                            <ItemsControl ItemsSource="{Binding RoleToggles}" Focusable="False" IsEnabled="{Binding CanEdit}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <CheckBox Content="{Binding Label}" IsChecked="{Binding IsOn}" Margin="0,4"/>
@@ -140,6 +127,7 @@
                                 </ItemsControl>
                             </StackPanel>
                             <Button Content="Save" Style="{StaticResource PrimaryButton}" Command="{Binding SaveCommand}" HorizontalAlignment="Left" Margin="0,18,0,0"
+                                    Visibility="{Binding CanSave, Converter={StaticResource BoolToVis}}"
                                     IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="SavePerson"/>
                         </StackPanel>
                     </Border>

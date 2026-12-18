@@ -1,7 +1,7 @@
 // npm test (tsx --test tests/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, openWarnings, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView, type OwnInvoice } from '../src/lib/p2pluslogic';
+import { typedNumber, withAmounts, changedTexts, contactOf, inkOn, isCompanyColor, describeMatch, parseMatch, openWarnings, selectedCompany, setContact, sizeLabel, UNASSIGNED, type InvoiceView, type OwnInvoice } from '../src/lib/p2pluslogic';
 import { btLook, btPanel, btValue, type BtTerm } from '../src/lib/p2pluslogic';
 import { addPosition, changed, describePosition, editPosition, fileNameOf, orderPositionsToOffer, removePosition, referenceLabel, germanDay, money, paid, parseAmount, parseGermanDay, toggleBold, toggleDeduction, type ReworkDraft } from '../src/lib/p2pluslogic';
 
@@ -66,6 +66,42 @@ test('an edited position is marked so the service recalculates it', () => {
   assert.equal(d.positions[0].edited, true);
   assert.equal(d.positions[0].quantity, 2);
   assert.equal(draft().positions[0].edited, false);
+});
+
+test('a typed unit price releases the fixed amount, a typed quantity keeps it', () => {
+  const fixed = draft();
+  fixed.positions[0].fixedNet = 3000;
+  assert.equal(editPosition(fixed, 0, { quantity: 240 }).positions[0].fixedNet, 3000);
+  assert.equal(editPosition(fixed, 0, { unit: 'h' }).positions[0].fixedNet, 3000);
+  assert.equal(editPosition(fixed, 0, { unitPrice: 12.5 }).positions[0].fixedNet, null);
+});
+
+test('the notice about the quantity goes when every position has one', () => {
+  const warning = { code: 'quantityMissing', text: 'Enter the quantity before issuing.' };
+  const open = (...quantities: number[]) =>
+    openWarnings({
+      draft: { ...draft(), positions: quantities.map((quantity) => ({ ...draft().positions[0], included: true, quantity })) },
+      buyer: { country: 'DE' },
+      import: { warnings: [warning] },
+    } as unknown as OwnInvoice).length;
+  assert.equal(open(0), 1);
+  assert.equal(open(5, 0), 1);
+  assert.equal(open(5, 2.5), 0);
+});
+
+test('the unit price comes from the service only for a fixed amount', () => {
+  const typed = { ...draft().positions[0], unitPrice: 70, fixedNet: null };
+  const answer = { ...typed, unitPrice: 12.5, total: 3000, vat: 570 };
+  assert.deepEqual([withAmounts(typed, answer).unitPrice, withAmounts(typed, answer).total], [70, 3000]);
+  assert.equal(withAmounts({ ...typed, fixedNet: 3000 }, answer).unitPrice, 12.5);
+  assert.equal(withAmounts(typed, undefined), typed);
+});
+
+test('a number field that was not typed in keeps its exact value', () => {
+  assert.equal(typedNumber('66,93', '66,93', 66.93456789), undefined);
+  assert.equal(typedNumber('12,50', '12,47', 12.46789123), 12.5);
+  assert.equal(typedNumber('abc', '66,93', 66.93456789), null);
+  assert.equal(typedNumber('5', '5,00', 5), undefined);
 });
 
 test('changes are found, totals and version alone are no change', () => {

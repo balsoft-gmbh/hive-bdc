@@ -13,7 +13,7 @@ namespace Balsoft.Hive.BDC.Hosting;
 ///   GET  /dashboard/console/certificates   certificates of this machine the console can serve HTTPS with
 ///   POST /dashboard/console/check          checks a draft of those settings;  PUT /dashboard/console saves it (takes effect at the next start)
 ///   POST /dashboard/sign-in/start, /complete   the Entra sign-in of the dashboard's Users and roles page (PKCE, loopback redirect)
-///   GET  /dashboard/users, /dashboard/users/search;  POST and DELETE /dashboard/users/roles;  PUT /dashboard/users/companies
+///   GET  /dashboard/users, /dashboard/users/search;  POST and DELETE /dashboard/users/roles (Windows accounts only);  PUT /dashboard/users/companies
 ///   GET  /dashboard/invoices-source;  PUT saves which SQL Server connection the invoices read (used at once) and the folder of
 ///        printed PDFs (read at start, so the answer asks for a restart when it changed)
 ///   /invoices/companies and /invoices/layout*   forwarded to the invoices as an Administrator (licence feature p2plus)
@@ -38,7 +38,6 @@ public sealed partial class LocalStatusServer
     private static readonly HttpClient GraphHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
     private UsersAndRoles? _users;
     private (string Tenant, string Client, EditorSignIn SignIn)? _dashboardSignIn;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _directoryRefused = new();
 
     private UsersAndRoles UsersApi => _users ??= new UsersAndRoles(this, Invoices, _log);
 
@@ -362,6 +361,11 @@ public sealed partial class LocalStatusServer
                 default: Respond(call, 404, new { error = "not found" }); return;
             }
         }
+        if (call.Path == "/dashboard/users/roles")
+        {
+            Respond(call, 403, UsersAndRoles.RolesInEntra());
+            return;
+        }
         var signIn = DashboardSignIn()!;
         string sessionId = call.Query("session") ?? "";
         string? token = signIn.GraphToken(sessionId);
@@ -372,28 +376,23 @@ public sealed partial class LocalStatusServer
             return;
         }
         var directory = DirectoryFor(token, s.Client);
-        string by = signIn.Find(sessionId)?.User ?? call.User ?? "dashboard";
         try
         {
             switch (call.Method, call.Path)
             {
                 case ("GET", "/dashboard/users"):
-                    Respond(call, 200, await UsersApi.EntraList(directory, s.Tenant, canEdit: true, _directoryRefused.ContainsKey(sessionId), CancellationToken.None));
+                    Respond(call, 200, await UsersApi.EntraList(directory, s.Tenant, CancellationToken.None));
                     return;
                 case ("GET", "/dashboard/users/search"):
                     Respond(call, 200, await UsersAndRoles.EntraSearch(directory, call.Query("q") ?? "", CancellationToken.None));
                     return;
-                case ("POST", "/dashboard/users/roles"):
-                    Answer(call, await UsersApi.EntraAdd(directory, call.Body, by, CancellationToken.None));
-                    return;
                 default:
-                    Answer(call, await UsersApi.EntraRemove(directory, call.Query("assignment") ?? "", by, CancellationToken.None));
+                    Respond(call, 404, new { error = "not found" });
                     return;
             }
         }
         catch (DirectoryRefusedException ex)
         {
-            _directoryRefused[sessionId] = true;
             Respond(call, 403, new { ok = false, code = "directoryRefused", message = ex.Message });
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)

@@ -469,6 +469,116 @@ public sealed class InvoiceImportTests : IDisposable
         Assert.Equal((0.63m, 0m, "E", "Steuerfrei nach §4 Nr. 8a UStG"), (draft.Totals.RemainingNet, draft.Totals.RemainingVat, draft.VatCategory, draft.VatNote));
     }
 
+    // ── the quantity is typed in the draft ─────────
+
+    private static ImportProfile Hours(string fileName = "")
+    {
+        var profile = Profile("Hours", fileName);
+        profile.Unit = "Std.";
+        profile.AskQuantity = true;
+        return profile;
+    }
+
+    private static void Position(JsonObject invoice, Action<JsonObject> change) => change(invoice["draft"]!["positions"]![0]!.AsObject());
+
+    private async Task<(EditorApi Api, string Id)> DroppedHours(decimal net)
+    {
+        var api = Api(Company("HO", Hours()));
+        var created = Assert.Single(Json(await Drop(api, Excel(Row("03", net))))["created"]!.AsArray());
+        Assert.Equal("quantityMissing", Assert.Single(created!["warnings"]!.AsArray())!["code"]!.GetValue<string>());
+        return (api, created["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AnInvoiceWaitsForTheQuantityAndKeepsTheAmountOfTheFile()
+    {
+        var (api, id) = await DroppedHours(3000m);
+        var draft = new OwnInvoiceStore(Db).Load(id)!.Draft;
+        Assert.Equal((0m, "Std.", 0m, 3000m), (draft.Positions[0].Quantity, draft.Positions[0].Unit, draft.Positions[0].UnitPrice, draft.Positions[0].Total));
+        Assert.Equal(3570m, draft.Totals.RemainingGross);
+
+        foreach (decimal none in new[] { 0m, -5m })
+        {
+            var refused = await Issue(api, id, i => Position(i, p => p["quantity"] = none));
+            Assert.Equal(400, refused.Status);
+            Assert.Contains("quantityMissing", Encoding.UTF8.GetString(refused.Answer));
+        }
+        // The amount released by a typed price does not make the missing quantity good.
+        var priced = await Issue(api, id, i => Position(i, p => { p["fixedNet"] = null; p["unitPrice"] = 12.5m; }));
+        Assert.Contains("quantityMissing", Encoding.UTF8.GetString(priced.Answer));
+
+        var issued = await Issue(api, id, i => Position(i, p => p["quantity"] = 240m));
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        var position = new OwnInvoiceStore(Db).Load(id)!.Draft.Positions[0];
+        Assert.Equal((240m, 12.5m, 3000m), (position.Quantity, position.UnitPrice, position.Total));
+    }
+
+    [Theory]
+    [InlineData(90, 1, 90)]
+    [InlineData(100, 3, 33.333)]
+    [InlineData(12345.67, 1234.25, 10.0026)]
+    [InlineData(99999.99, 7777.75, 12.857188)]
+    public void TheUnitPriceGivesTheFixedAmountAgain(double net, double quantity, double price)
+    {
+        var draft = new ReworkDraft { Positions = [new DraftPosition { Quantity = (decimal)quantity, FixedNet = (decimal)net, VatRate = 19m, UnitPrice = 5m }] };
+        OwnInvoice.Recalculate(draft);
+        var p = draft.Positions[0];
+        Assert.Equal((decimal)net, p.Total);
+        Assert.Equal((decimal)net, Math.Round(p.Quantity * p.UnitPrice, 2, MidpointRounding.AwayFromZero));
+        Assert.Equal((double)p.UnitPrice, price, 2);
+        Assert.Equal(p.UnitPrice, EInvoiceExport.UnitPriceFor(p));
+    }
+
+    [Fact]
+    public async Task TheEInvoiceHasTheHoursAndAPriceThatGivesTheAmount()
+    {
+        var (api, id) = await DroppedHours(99999.99m);
+        var issued = await Issue(api, id, i => Position(i, p => p["quantity"] = 7777.75m));
+        Assert.True(issued.Status == 200, Encoding.UTF8.GetString(issued.Answer));
+        var invoice = new OwnInvoiceStore(Db).Load(id)!;
+        var content = EInvoiceExport.Content(invoice.Draft, invoice.View(), null, EInvoiceExport.Zugferd);
+        var line = Assert.Single(content.Lines);
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        Assert.Equal("HUR", line["BT-130"]);
+        Assert.Equal(99999.99m, decimal.Parse(line["BT-131"], german));
+        Assert.Equal(99999.99m, Math.Round(decimal.Parse(line["BT-129"], german) * decimal.Parse(line["BT-146"], german), 2, MidpointRounding.AwayFromZero));
+    }
+
+    [Fact]
+    public async Task ACopyCalculatesFromThePriceAgain()
+    {
+        var (api, id) = await DroppedHours(3000m);
+        await Issue(api, id, i => Position(i, p => p["quantity"] = 240m));
+        var made = Json(await Call(api, "POST", "/invoices/own", "", Encoding.UTF8.GetBytes($$"""{"company":"HO","kind":"invoice","copyId":"{{id}}"}""")));
+        string copy = made["invoice"]?["id"]?.GetValue<string>() ?? made["id"]!.GetValue<string>();
+        var position = new OwnInvoiceStore(Db).Load(copy)!.Draft.Positions[0];
+        Assert.Null(position.FixedNet);
+        Assert.Equal((240m, 12.5m), (position.Quantity, position.UnitPrice));
+    }
+
+    [Fact]
+    public async Task TheSameFileAgainKeepsTheTypedQuantity()
+    {
+        var (api, id) = await DroppedHours(3000m);
+        var invoice = Json(await Call(api, "GET", "/invoices/own", "id=" + id))["invoice"]!.AsObject();
+        Position(invoice, p => p["quantity"] = 240m);
+        var saved = await Call(api, "PUT", "/invoices/own", "id=" + id, Encoding.UTF8.GetBytes(invoice.ToJsonString()));
+        Assert.True(saved.Status == 200, Encoding.UTF8.GetString(saved.Answer));
+        Assert.Empty(Json(await Drop(api, Excel(Row("03", 3000m))))["created"]!.AsArray());
+        Assert.Equal(240m, new OwnInvoiceStore(Db).Load(id)!.Draft.Positions[0].Quantity);
+    }
+
+    [Fact]
+    public async Task TheFileNamePicksTheImportAndAnotherNameAsks()
+    {
+        var api = Api(Company("HO", Profile("Umlage", "*Umlage*"), Hours("*Stunden*")));
+        Assert.Equal("Umlage", Json(await Drop(api, Excel(Row("03", 10m))))["profile"]!.GetValue<string>());
+        var hours = Json(await Call(api, "POST", "/invoices/import", "company=HO&name=Stunden_Dezember.xlsx", Excel(Row("04", 10m))));
+        Assert.Equal("Hours", hours["profile"]!.GetValue<string>());
+        var asked = Json(await Call(api, "POST", "/invoices/import", "company=HO&name=Dezember.xlsx", Excel(Row("05", 10m))));
+        Assert.Equal(["Umlage", "Hours"], asked["choose"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
     [Fact]
     public async Task AnExemptInvoiceIsIssuedWithItsReason()
     {

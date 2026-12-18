@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Download, FilePlus2, Plus, Search, Stamp, Trash2 } from "lucide-react";
 import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
+import { AttachmentPreview } from "@/components/attachment-preview";
 import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
 import { PageHeading } from "@/components/page-heading";
@@ -36,6 +37,8 @@ import {
   type OwnAnswer,
   type OwnInvoice,
   type ReworkDraft,
+  openTab,
+  withAmounts,
 } from "@/lib/p2pluslogic";
 
 // An invoice made in Hive BDC: a draft until it is issued, then read only. Issuing takes the next number of the
@@ -120,7 +123,8 @@ function OwnEditor() {
   const backToList = useListHref("invoices", "/invoices/");
   const { t, language, error: message } = useT();
   const router = useRouter();
-  const id = useSearchParams().get("id") ?? "";
+  const params = useSearchParams();
+  const id = params.get("id") ?? "";
   const [answer, setAnswer] = useState<OwnAnswer | null>(null);
   const [invoice, setInvoice] = useState<OwnInvoice | null>(null);
   const [baseline, setBaseline] = useState<OwnInvoice | null>(null);
@@ -129,7 +133,10 @@ function OwnEditor() {
   const [conflict, setConflict] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
-  const [tab, setTab] = useState("edit");
+  const [chosenTab, setTab] = useState(params.get("view") === "files" ? "files" : "edit");
+  const [shownFile, setShownFile] = useState("");
+  const files = invoice?.draft.attachments ?? [];
+  const tab = openTab(chosenTab, files);
   const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
   const [adding, setAdding] = useState(false);
@@ -190,9 +197,7 @@ function OwnEditor() {
               draft: {
                 ...current.draft,
                 totals: d.totals,
-                positions: current.draft.positions.map((p, i) =>
-                  d.positions[i] ? { ...p, total: d.positions[i].total, vat: d.positions[i].vat } : p,
-                ),
+                positions: current.draft.positions.map((p, i) => withAmounts(p, d.positions[i])),
               },
             },
         );
@@ -510,6 +515,11 @@ function OwnEditor() {
             {v.issue === 1 ? t("own.tabIssued") : t("own.tabVersion", { issue: v.issue })}
           </button>
         ))}
+        {files.length > 0 && (
+          <button role="tab" aria-selected={tab === "files"} className={tab === "files" ? "active" : ""} onClick={() => setTab("files")}>
+            {t("attach.tab", { count: files.length })}
+          </button>
+        )}
       </div>
 
       {tab === "pdf" && !locked && (
@@ -534,6 +544,7 @@ function OwnEditor() {
         <iframe className="pdf-frame" title={t("own.tabVersion", { issue: tab.slice(2) })} src={file(Number(tab.slice(2)), "pdf")} />
       )}
 
+      {tab === "files" && <AttachmentPreview owner={`id=${encodeURIComponent(id)}`} files={files} chosen={shownFile} onChoose={setShownFile} />}
       {tab === "edit" && <BtBar bt={bt} />}
       {tab === "edit" && (
         <BtProvider bt={bt}>
@@ -952,10 +963,15 @@ function OwnEditor() {
             </section>
             <Remark value={d.remark ?? ""} onChange={(v) => draftField("remark", v)} disabled={locked} />
             <InvoiceAttachments
+              onShow={(file) => {
+                setShownFile(file);
+                setTab("files");
+              }}
               owner={`id=${encodeURIComponent(id)}`}
               files={d.attachments ?? []}
               canChange={!locked && canWrite}
               onChange={(change) => {
+                setTab("edit");
                 setNote("");
                 setInvoice((current) => current && { ...current, draft: { ...current.draft, attachments: change(current.draft.attachments ?? []) } });
               }}

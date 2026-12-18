@@ -42,8 +42,8 @@ public sealed class EditorSignIn(SignInOptions options, HttpClient http, TimePro
     private readonly ConcurrentDictionary<string, (string Verifier, string Nonce, string ReturnTo, DateTimeOffset At, string Scopes)> _pending = new();
     private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _graphTokens = new();
 
-    /// <summary>What the Users and roles page asks Microsoft Graph for, consented when an Administrator first opens it.</summary>
-    public const string GraphScopes = "https://graph.microsoft.com/User.ReadBasic.All https://graph.microsoft.com/Application.Read.All https://graph.microsoft.com/AppRoleAssignment.ReadWrite.All";
+    /// <summary>What the Users and roles page asks Microsoft Graph for, consented when an Administrator first opens it. Read only: roles are changed in Entra.</summary>
+    public const string GraphScopes = "https://graph.microsoft.com/User.ReadBasic.All https://graph.microsoft.com/Application.Read.All https://graph.microsoft.com/GroupMember.ReadBasic.All";
     private readonly ConcurrentDictionary<string, EditorSession> _sessions = new();
 
     public bool Enabled => options.Enabled;

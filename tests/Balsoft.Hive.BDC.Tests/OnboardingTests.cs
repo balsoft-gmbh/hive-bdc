@@ -395,24 +395,10 @@ public sealed class OnboardingTests : IDisposable
 
     private sealed class FakeDirectory : IRoleDirectory
     {
-        public List<RolePerson> People { get; } = [new("u1", "Eva Muster", "", [(AppRoles.FinanceUser, "a1")])];
-        public bool Refuse { get; set; }
-        public List<string> Done { get; } = [];
+        public List<RolePerson> People { get; } = [new("u1", "Eva Muster", "", [new HeldRole(AppRoles.FinanceUser, [])])];
         public Task<IReadOnlyList<RolePerson>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RolePerson>>(People);
         public Task<IReadOnlyList<DirectoryPerson>> SearchAsync(string text, CancellationToken ct)
             => Task.FromResult<IReadOnlyList<DirectoryPerson>>([new("u2", "Max " + text, "max@example.test")]);
-        public Task AddAsync(string principalId, string role, CancellationToken ct)
-        {
-            if (Refuse) throw new DirectoryRefusedException("refused");
-            Done.Add($"add {principalId} {role}");
-            return Task.CompletedTask;
-        }
-        public Task RemoveAsync(string assignmentId, CancellationToken ct)
-        {
-            if (Refuse) throw new DirectoryRefusedException("refused");
-            Done.Add($"remove {assignmentId}");
-            return Task.CompletedTask;
-        }
     }
 
     private EditorApi Invoices() => new(new EditorSignInTests.NoSource(), new DraftStore(Path.Combine(_dir, "drafts.db")), () => true,
@@ -454,60 +440,96 @@ public sealed class OnboardingTests : IDisposable
         Assert.Contains("\"needsConsent\":true", body);
         var consent = await Serve(host, "/signin/graph?return=%2Fusers%2F", cookie: admin);
         Assert.Equal(302, consent.Status);
-        Assert.Contains("AppRoleAssignment.ReadWrite.All", Uri.UnescapeDataString(consent.Location!));
+        Assert.Contains("Application.Read.All", Uri.UnescapeDataString(consent.Location!));
+        Assert.DoesNotContain("ReadWrite", consent.Location!);
         Assert.Contains("redirect_uri=http://127.0.0.1:5090/signin", Uri.UnescapeDataString(consent.Location!));
         var overHttps = await Serve(host, "/signin/graph?return=%2Fusers%2F", cookie: admin, https: true);
         Assert.Contains("redirect_uri=https://127.0.0.1:5090/signin", Uri.UnescapeDataString(overHttps.Location!));
     }
 
     [Fact]
-    public async Task AnAdministratorListsSearchesAddsAndRemovesThroughTheDirectory()
+    public async Task TheConsoleShowsTheRolesOfEntraAndChangesNoneAlsoForAnAdministrator()
     {
-        var (host, signIn, directory) = EntraHost();
+        var (host, signIn, _) = EntraHost();
         string admin = Session(signIn, AppRoles.Administrator, "graph");
         var list = await Serve(host, "/api/users", cookie: admin);
         Assert.Contains("Eva Muster", list.Body);
-        Assert.Contains("\"canEdit\":true", list.Body);
-        Assert.Contains("Max ab", (await Serve(host, "/api/users/search?q=ab", cookie: admin)).Body);
-        Assert.Equal(200, (await Serve(host, "/api/users/roles", "POST", JsonSerializer.Serialize(new { principalId = "u2", role = AppRoles.FinanceManager }), cookie: admin)).Status);
-        Assert.Equal(200, (await Serve(host, "/api/users/roles?assignment=a1", "DELETE", cookie: admin)).Status);
-        Assert.Equal(["add u2 FinanceManager", "remove a1"], directory.Done);
-        Assert.Equal(400, (await Serve(host, "/api/users/roles", "POST", JsonSerializer.Serialize(new { principalId = "u2", role = "Invoices.Issue" }), cookie: admin)).Status);
-    }
-
-    [Fact]
-    public async Task WithoutDirectoryRightsThePageTurnsReadOnlyAndSaysItIsForIt()
-    {
-        var (host, signIn, directory) = EntraHost();
-        directory.Refuse = true;
-        string admin = Session(signIn, AppRoles.Administrator, "graph");
-        var add = await Serve(host, "/api/users/roles", "POST", JsonSerializer.Serialize(new { principalId = "u2", role = AppRoles.Viewer }), cookie: admin);
-        Assert.Equal(403, add.Status);
-        Assert.Contains("directoryRefused", add.Body);
-        var list = await Serve(host, "/api/users", cookie: admin);
+        Assert.Contains("\"mode\":\"entra\"", list.Body);
         Assert.Contains("\"canEdit\":false", list.Body);
-        Assert.Contains("\"itMustDo\":true", list.Body);
+        Assert.Contains("Max ab", (await Serve(host, "/api/users/search?q=ab", cookie: admin)).Body);
+        foreach (string cookie in new[] { admin, Session(signIn, AppRoles.Administrator) })
+        {
+            var add = await Serve(host, "/api/users/roles", "POST", JsonSerializer.Serialize(new { principalId = "u2", role = AppRoles.FinanceManager }), cookie: cookie);
+            var remove = await Serve(host, "/api/users/roles?assignment=a1", "DELETE", cookie: cookie);
+            Assert.Equal((403, 403), (add.Status, remove.Status));
+            Assert.Contains("rolesInEntra", add.Body);
+        }
     }
 
     private sealed class Graph : HttpMessageHandler
     {
+        public bool HidesMembers { get; init; }
+        public string NextPage { get; init; } = "https://graph.microsoft.com/v1.0/page2";
+        public List<string> Asked { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            string answer = request.RequestUri!.AbsolutePath.EndsWith("/appRoleAssignedTo", StringComparison.Ordinal)
-                ? """
-                  { "value": [ { "id": "a1", "appRoleId": "r1", "principalId": "p1", "principalType": "User", "principalDisplayName": "Eva Muster" },
-                               { "id": "a2", "appRoleId": "r1", "principalId": "g1", "principalType": "Group", "principalDisplayName": "Accounting" } ] }
-                  """
-                : """{ "id": "sp", "appRoles": [ { "id": "r1", "value": "Viewer" } ] }""";
+            Asked.Add($"{request.Method} {request.RequestUri!.Host}");
+            string path = request.RequestUri.AbsolutePath;
+            if (HidesMembers && path.Contains("/groups/")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("") });
+            string answer = path switch
+            {
+                _ when path.EndsWith("/appRoleAssignedTo") => """
+                  { "value": [ { "appRoleId": "r1", "principalId": "p1", "principalType": "User", "principalDisplayName": "Eva Muster" },
+                               { "appRoleId": "r1", "principalId": "g1", "principalType": "Group", "principalDisplayName": "Accounting" },
+                               { "appRoleId": "r2", "principalId": "g1", "principalType": "Group", "principalDisplayName": "Accounting" },
+                               { "appRoleId": "r2", "principalId": "g2", "principalType": "Group", "principalDisplayName": "Managers" } ] }
+                  """,
+                _ when path.EndsWith("/groups/g1/members") => """
+                  { "@odata.nextLink": "NEXT", "value": [
+                    { "@odata.type": "#microsoft.graph.user", "id": "p1", "displayName": "Eva Muster", "mail": "eva@example.test" },
+                    { "@odata.type": "#microsoft.graph.group", "id": "g3", "displayName": "Inside" } ] }
+                  """.Replace("NEXT", NextPage),
+                _ when path.EndsWith("/page2") || path.EndsWith("/groups/g2/members") => """
+                  { "value": [ { "@odata.type": "#microsoft.graph.user", "id": "p2", "displayName": "Max Muster", "mail": null, "userPrincipalName": "max@example.test" } ] }
+                  """,
+                _ => """{ "id": "sp", "appRoles": [ { "id": "r1", "value": "Viewer" }, { "id": "r2", "value": "FinanceManager" } ] }""",
+            };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer) });
         }
     }
 
+    private static string Shown(RolePerson p) => $"{p.Name} <{p.Mail}>{(p.Group ? " group" : "")}{(p.MembersUnread ? " unread" : "")}: "
+        + string.Join(", ", p.Roles.Select(r => r.Role + (r.Groups.Count > 0 ? " through " + string.Join(" and ", r.Groups) : "")));
+
     [Fact]
-    public async Task TheDirectoryTellsAGroupFromAPerson()
+    public async Task TheDirectMembersOfAGroupAreListedWithTheRolesTheyHaveThroughIt()
     {
-        var people = await new GraphRoleDirectory(new HttpClient(new Graph()), "token", Client).ListAsync(CancellationToken.None);
-        Assert.Equal([("Accounting", true), ("Eva Muster", false)], people.Select(p => (p.Name, p.Group)));
+        var graph = new Graph();
+        var people = await new GraphRoleDirectory(new HttpClient(graph), "token", Client).ListAsync(CancellationToken.None);
+        Assert.Equal(
+        [
+            "Accounting <> group: Viewer, FinanceManager",
+            "Eva Muster <eva@example.test>: Viewer, FinanceManager through Accounting",
+            "Managers <> group: FinanceManager",
+            "Max Muster <max@example.test>: Viewer through Accounting, FinanceManager through Accounting and Managers",
+        ], people.Select(Shown));
+        Assert.All(graph.Asked, a => Assert.Equal("GET graph.microsoft.com", a));
+    }
+
+    [Fact]
+    public async Task AGroupWhoseMembersEntraHidesIsListedWithoutThem()
+    {
+        var people = await new GraphRoleDirectory(new HttpClient(new Graph { HidesMembers = true }), "token", Client).ListAsync(CancellationToken.None);
+        Assert.Equal(["Accounting <> group unread: Viewer, FinanceManager", "Eva Muster <>: Viewer", "Managers <> group unread: FinanceManager"], people.Select(Shown));
+    }
+
+    [Fact]
+    public async Task TheTokenNeverFollowsANextPageOutsideMicrosoftGraph()
+    {
+        var graph = new Graph { NextPage = "https://elsewhere.example/v1.0/page2" };
+        var people = await new GraphRoleDirectory(new HttpClient(graph), "token", Client).ListAsync(CancellationToken.None);
+        Assert.True(people.Single(p => p.Name == "Accounting").MembersUnread);
+        Assert.All(graph.Asked, a => Assert.Equal("GET graph.microsoft.com", a));
     }
 
     private const string Eva = "5a6b7c8d-0000-4000-8000-00000000000a";

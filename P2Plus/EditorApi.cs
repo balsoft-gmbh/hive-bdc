@@ -26,7 +26,7 @@ namespace Balsoft.Hive.BDC.P2Plus;
 ///   PUT    /invoices/own/issued?id=  changes an issued invoice (role Invoices.EditIssued, with a reason): a new kept version
 ///   GET    /invoices/own/version?id=&amp;v=   a kept version;  GET /invoices/own/file?id=&amp;v=&amp;format=pdf|zugferd|xrechnung its file
 ///   POST   /invoices/attachments?no=|id=&amp;name=&amp;with=   a file for an invoice (the request body), beside the files named in with
-///   GET    /invoices/attachments?no=|id=&amp;file=   its content
+///   GET    /invoices/attachments?no=|id=&amp;file=&amp;show=   its content; show=1 displays a PDF or picture
 ///   GET    /p2plus/status            licence and database state ("unused" when no company has the connector)
 ///   GET    /p2plus/invoice?no=       printed invoice and the saved draft (or the proposed rework)
 ///   POST   /p2plus/recalculate?no=   totals for an edited draft, nothing saved
@@ -250,11 +250,11 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         string p2plusText = string.Equals(text, "P2Plus", StringComparison.OrdinalIgnoreCase) ? "" : text;
         var hits = askP2Plus ? (await source.SearchAsync(p2plusText, top, ct)).ToList() : [];
         var saved = drafts.Saved();
-        // The State column shows "Saved" and the Changed column who saved: P2Plus knows neither.
+        // The State column shows "Saved", the Changed column who saved, and a paperclip the files: P2Plus knows none of them.
         if (askP2Plus && text.Length >= 3)
         {
             bool state = "Saved".StartsWith(text, StringComparison.OrdinalIgnoreCase);
-            foreach (var no in saved.Where(s => state || IsUser(s.Value.By, text)).Select(s => s.Key)
+            foreach (var no in saved.Where(s => state || IsUser(s.Value.By, text) || FilesMatch(s.Value.Files, text)).Select(s => s.Key)
                          .Where(no => hits.All(h => !string.Equals(h.InvoiceNo, no, StringComparison.OrdinalIgnoreCase))).ToList())
                 hits.AddRange((await source.SearchAsync(no, 5, ct)).Where(h => string.Equals(h.InvoiceNo, no, StringComparison.OrdinalIgnoreCase)));
             hits = hits.OrderByDescending(h => h.Date).ThenByDescending(h => h.InvoiceNo, StringComparer.Ordinal).ToList();
@@ -265,14 +265,16 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
             .Select(x => new ListRow(
                 x.Hit.InvoiceNo, x.Hit.NumberPrinted, x.Hit.Kind, x.Hit.Date, x.Hit.Customer, x.Hit.ProjectNo, x.Hit.Gross,
                 saved.ContainsKey(x.Hit.InvoiceNo), x.Company, "p2plus", "", "",
-                "", x.Hit.CreatedAt, saved.GetValueOrDefault(x.Hit.InvoiceNo).By ?? "", saved.GetValueOrDefault(x.Hit.InvoiceNo).At ?? "", 0, ""))
+                "", x.Hit.CreatedAt, saved.GetValueOrDefault(x.Hit.InvoiceNo).By ?? "", saved.GetValueOrDefault(x.Hit.InvoiceNo).At ?? "", 0, "",
+                saved.GetValueOrDefault(x.Hit.InvoiceNo).Files ?? []))
             .ToList();
         var mine = _own.All()
             .Where(o => call.Scope!.Has(o.Company) && (filter is null || string.Equals(o.Company, filter, StringComparison.OrdinalIgnoreCase)))
             .Where(o => upload is null || o.Import?.FileId == upload)
             .Where(o => !string.Equals(text, "P2Plus", StringComparison.OrdinalIgnoreCase) && OwnMatches(o, text))
             .Select(o => new ListRow(o.Number, o.IsIssued ? o.Number : o.AssignedNumber, o.Kind, o.Draft.Date, BuyerOf(o), o.ProjectNo, o.Draft.Totals.RemainingGross,
-                false, o.Company, "hive", o.Id, o.Status, o.CreatedBy, o.CreatedAt, o.ModifiedBy, o.ModifiedAt, o.Import?.FileId ?? 0, o.Import?.FileName ?? ""));
+                false, o.Company, "hive", o.Id, o.Status, o.CreatedBy, o.CreatedAt, o.ModifiedBy, o.ModifiedAt, o.Import?.FileId ?? 0, o.Import?.FileName ?? "",
+                FileNames(o)));
         Respond(call, 200, rows.Concat(mine).OrderByDescending(r => r.Date).ThenByDescending(r => r.InvoiceNo, StringComparer.Ordinal)
             .Take(upload is null ? Math.Max(top, 1) + 50 : int.MaxValue));
     }
@@ -280,7 +282,15 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
     /// <summary>CreatedBy is empty for a P2Plus invoice: the service brought it.</summary>
     private sealed record ListRow(string InvoiceNo, string NumberPrinted, string Kind, DateOnly? Date, string Customer, string ProjectNo,
         decimal Gross, bool HasDraft, string Company, string Source, string Id, string Status,
-        string CreatedBy, string CreatedAt, string ModifiedBy, string ModifiedAt, long UploadId, string UploadName);
+        string CreatedBy, string CreatedAt, string ModifiedBy, string ModifiedAt, long UploadId, string UploadName,
+        IReadOnlyList<string> Attachments);
+
+    private static List<string> FileNames(OwnInvoice o) => o.Draft.Attachments.Select(f => f.Name).ToList();
+
+    /// <summary>The list search over attached files: a part of a name, or the word for them, which finds every invoice with one.</summary>
+    private static bool FilesMatch(IReadOnlyList<string> files, string text)
+        => files.Any(f => f.Contains(text, StringComparison.OrdinalIgnoreCase))
+            || files.Count > 0 && text.Length >= 3 && new[] { "Attachments", "Anlagen", "Anhang" }.Any(w => w.StartsWith(text, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether the text is in the user's name; the domain is not searched, because it is the same for everyone.</summary>
     private static bool IsUser(string user, string text) => text.Length >= 3 && user.Split('@')[0].Split('\\')[^1].Contains(text, StringComparison.OrdinalIgnoreCase);
@@ -365,7 +375,8 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         string word = o.Kind switch { "prepayment" => "Prepayment", "correction" => "Correction", _ => "Invoice" };
         if (Has(o.Number) || Has(o.AssignedNumber) || Has(o.ProjectNo) || Has(o.CustomerNo) || Has(BuyerOf(o)) || Has(o.Buyer.Name) || Has("Invoice") || Has("Rechnung")
             || Has(o.IsIssued ? "Issued" : "Draft") || Has(o.IsIssued ? "Ausgestellt" : "Entwurf") || Has(o.Draft.Date?.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture))
-            || Has(o.Draft.Totals.RemainingGross.ToString("N2", German)) || Has(o.Import?.FileName) || IsUser(o.CreatedBy, t) || IsUser(o.ModifiedBy, t))
+            || Has(o.Draft.Totals.RemainingGross.ToString("N2", German)) || Has(o.Import?.FileName) || IsUser(o.CreatedBy, t) || IsUser(o.ModifiedBy, t)
+            || FilesMatch(FileNames(o), t))
             return true;
         if (t.Length >= 3 && word.StartsWith(t, StringComparison.OrdinalIgnoreCase)) return true;
         string digits = P2PlusReader.AmountDigits(t);
@@ -474,10 +485,14 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
         else Fail(call, problem!.Code == AttachmentStore.TooLarge().Code ? 413 : 400, problem.Code, problem.Text, problem.Args.Select(a => (a.Key, a.Value)).ToArray());
     }
 
+    /// <summary>What a browser shows itself; the other types are always a download.</summary>
+    private static readonly string[] Shown = ["application/pdf", "image/png", "image/jpeg"];
+
     private async Task Attached(ApiCall call, CancellationToken ct)
     {
         if (await FileOwner(call, write: false, ct) is not { } owner) return;
-        if (_files.Read(owner, call.Query("file") ?? "") is { } found) call.RespondFile(found.Content, found.File.Type, found.File.Name, inline: false);
+        if (_files.Read(owner, call.Query("file") ?? "") is { } found)
+            call.RespondFile(found.Content, found.File.Type, found.File.Name, inline: call.Query("show") == "1" && Shown.Contains(found.File.Type));
         else Fail(call, 404, "attachmentMissing", "This file is no longer there.");
     }
 
@@ -1163,6 +1178,7 @@ public sealed class EditorApi(IP2PlusSource source, DraftStore drafts, Func<bool
                 p.Position = i + 1;
                 p.Source = ReworkEngine.Manual;
                 p.Edited = false;
+                p.FixedNet = null;
                 return p;
             }).ToList(),
         };

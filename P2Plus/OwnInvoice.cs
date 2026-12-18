@@ -147,6 +147,8 @@ public sealed class OwnInvoice
         if (Buyer.Name.Trim().Length == 0) problems.Add(new("buyerName", "The buyer's name is missing."));
         if (Buyer.Country.Trim().Length != 2) problems.Add(new("buyerCountry", "The buyer's country is missing (two letters, such as DE)."));
         if (!Draft.Positions.Any(p => p.Included)) problems.Add(new("noPosition", "The invoice has no position."));
+        if (Import?.Warnings.FirstOrDefault(w => w.Code == InvoiceImport.QuantityMissing.Code) is { } asked && Draft.Positions.Any(p => p.Included && p.Quantity <= 0m))
+            problems.Add(asked);
         if (Draft.Positions.Any(p => p.Included && p.VatRate == 0m))
         {
             if (Import is not null && Draft.VatCategory.Trim().Length == 0)

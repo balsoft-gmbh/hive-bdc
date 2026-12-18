@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Copy, Download, Plus, Trash2 } from "lucide-react";
 import { Bt, BtBar, BtPanel, BtProvider, useBtFields } from "@/components/bt-fields";
+import { AttachmentPreview } from "@/components/attachment-preview";
 import { InvoiceAttachments } from "@/components/invoice-attachments";
 import { Notice } from "@/components/notice";
 import { BackLink, DateField, EInvoiceFormat, Lines, NumberField, Remark } from "@/components/p2plus-fields";
@@ -37,6 +38,7 @@ import {
   type OwnAnswer,
   type PaymentEntry,
   type ReworkDraft,
+  openTab,
 } from "@/lib/p2pluslogic";
 
 function Fact({ label, value, bt }: { label: string; value: string; bt?: string | string[] }) {
@@ -51,7 +53,8 @@ function Fact({ label, value, bt }: { label: string; value: string; bt?: string 
 }
 
 function Editor() {
-  const no = useSearchParams().get("no") ?? "";
+  const params = useSearchParams();
+  const no = params.get("no") ?? "";
   const { t, error: message } = useT();
   const router = useRouter();
   const me = useEditorMe();
@@ -63,7 +66,10 @@ function Editor() {
   const [conflict, setConflict] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState("");
-  const [tab, setTab] = useState<"edit" | "pdf" | string>("edit");
+  const [chosenTab, setTab] = useState(params.get("view") === "files" ? "files" : "edit");
+  const [shownFile, setShownFile] = useState("");
+  const files = draft?.attachments ?? [];
+  const tab = openTab(chosenTab, files);
   const [check, setCheck] = useState<ExportCheck | null>(null);
   const [exporting, setExporting] = useState("");
   const recalcTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -346,6 +352,11 @@ function Editor() {
             {t("p2.lastPrinted", { which: reference(r) })}
           </button>
         ))}
+        {files.length > 0 && (
+          <button role="tab" aria-selected={tab === "files"} className={tab === "files" ? "active" : ""} onClick={() => setTab("files")}>
+            {t("attach.tab", { count: files.length })}
+          </button>
+        )}
       </div>
       {check && <ExportChecks check={check} />}
       {tab === "pdf" && (
@@ -371,6 +382,7 @@ function Editor() {
           src={`/api/p2plus/reference?no=${encodeURIComponent(no)}&which=${encodeURIComponent(tab.slice(4))}`}
         />
       )}
+      {tab === "files" && <AttachmentPreview owner={`no=${encodeURIComponent(no)}`} files={files} chosen={shownFile} onChoose={setShownFile} />}
       {tab === "edit" && <BtBar bt={bt} />}
       {tab === "edit" && (
         <BtProvider bt={bt}>
@@ -767,10 +779,15 @@ function Editor() {
           </section>
           <Remark value={draft.remark ?? ""} onChange={(v) => field("remark", v)} />
           <InvoiceAttachments
+            onShow={(file) => {
+              setShownFile(file);
+              setTab("files");
+            }}
             owner={`no=${encodeURIComponent(no)}`}
             files={draft.attachments ?? []}
             canChange={canWrite}
             onChange={(change) => {
+              setTab("edit");
               setSavedNote("");
               setDraft((current) => current && { ...current, attachments: change(current.attachments ?? []) });
             }}

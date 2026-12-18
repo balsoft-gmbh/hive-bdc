@@ -193,7 +193,7 @@ public sealed class ConsoleWebHost : BackgroundService
         {
             if (!ApiRoles.Allows(session.Roles, ApiRoles.Administrator))
             {
-                await Html(http, 403, "Users and roles", "Only an Administrator manages users and roles.", "/", "Back");
+                await Html(http, 403, "Users and roles", "Only an Administrator sees users and roles.", "/", "Back");
                 return;
             }
             string location = graphSignIn.Start(SignInAddress(http), http.Request.Query["return"].ToString(), EditorSignIn.GraphScopes, out string started);
@@ -317,7 +317,6 @@ public sealed class ConsoleWebHost : BackgroundService
     internal Func<string, string, IRoleDirectory> DirectoryFor { get; set; } = (token, clientId) => new GraphRoleDirectory(GraphHttp, token, clientId);
 
     private static readonly HttpClient GraphHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _directoryRefused = new();
 
     internal static string Disposition(string fileName, bool inline)
     {
@@ -355,12 +354,17 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         if (session is null || !ApiRoles.Allows(session.Roles, ApiRoles.Administrator))
         {
-            await Write(http, 403, new { error = "Only an Administrator manages users and roles.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = ApiRoles.Administrator } });
+            await Write(http, 403, new { error = "Only an Administrator sees users and roles.", code = "instanceRole", args = new Dictionary<string, string> { ["role"] = ApiRoles.Administrator } });
             return;
         }
         if ((call.Method, call.Path) == ("PUT", "/users/companies"))
         {
             await Answer(http, users.SaveCompanies(call.Body, _signIn.TenantId, session.User));
+            return;
+        }
+        if (call.Path == "/users/roles")
+        {
+            await Write(http, 403, UsersAndRoles.RolesInEntra());
             return;
         }
         string? token = _signIn.GraphToken(session.Id);
@@ -375,16 +379,10 @@ public sealed class ConsoleWebHost : BackgroundService
             switch (call.Method, call.Path)
             {
                 case ("GET", "/users"):
-                    await Write(http, 200, await users.EntraList(directory, _signIn.TenantId, true, _directoryRefused.ContainsKey(session.Id), ct));
+                    await Write(http, 200, await users.EntraList(directory, _signIn.TenantId, ct));
                     return;
                 case ("GET", "/users/search"):
                     await Write(http, 200, await UsersAndRoles.EntraSearch(directory, call.Query("q") ?? "", ct));
-                    return;
-                case ("POST", "/users/roles"):
-                    await Answer(http, await users.EntraAdd(directory, call.Body, session.User, ct));
-                    return;
-                case ("DELETE", "/users/roles"):
-                    await Answer(http, await users.EntraRemove(directory, call.Query("assignment") ?? "", session.User, ct));
                     return;
                 default:
                     await Write(http, 404, new { error = "Not found." });
@@ -393,7 +391,6 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         catch (DirectoryRefusedException ex)
         {
-            _directoryRefused[session.Id] = true;
             await Write(http, 403, new { ok = false, code = "directoryRefused", error = ex.Message });
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)

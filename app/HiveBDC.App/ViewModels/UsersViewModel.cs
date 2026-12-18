@@ -6,13 +6,12 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Balsoft.Hive.BDC.App.ViewModels;
 
-/// <summary>A role of the app on a person, on or off on screen; Assignment is the Entra role assignment that grants it.</summary>
-public sealed partial class RoleToggle(string role, bool wasOn, string assignment) : ObservableObject
+/// <summary>A role of the app on a person, on or off on screen.</summary>
+public sealed partial class RoleToggle(string role, bool wasOn) : ObservableObject
 {
     public string Role { get; } = role;
     public string Label { get; } = UsersViewModel.RoleLabel(role);
     public bool WasOn { get; } = wasOn;
-    public string Assignment { get; } = assignment;
     [ObservableProperty] private bool _isOn = wasOn;
 }
 
@@ -25,10 +24,13 @@ public sealed partial class CompanyToggle(string code, string name, bool isOn) :
 }
 
 /// <summary>A person, group or Windows account with roles or companies; New until the first save.</summary>
-public sealed record PersonRow(string Id, string Name, string Mail, bool Group, IReadOnlyList<(string Role, string Assignment)> Roles, IReadOnlyList<string>? Companies, bool New)
+public sealed record PersonRow(string Id, string Name, string Mail, bool Group, IReadOnlyList<string> Roles, IReadOnlyList<string>? Companies, bool New,
+    string Through = "", bool MembersUnread = false)
 {
-    public string RolesText => Roles.Count == 0 ? "No role" : string.Join(", ", Roles.Select(r => UsersViewModel.RoleLabel(r.Role)));
-    public string Detail => Group ? "Group" : Mail;
+    public string RolesText => Roles.Count == 0 ? "No role" : string.Join(", ", Roles.Select(UsersViewModel.RoleLabel));
+    public string Detail => Group
+        ? MembersUnread ? "Group. Entra did not show its members." : "Group. Its direct members have its roles and are listed here too."
+        : Through.Length == 0 ? Mail : $"{Mail}\n{Through}".Trim();
 }
 
 /// <summary>A person or group Entra found for "Find people".</summary>
@@ -37,7 +39,7 @@ public sealed record PersonHit(string Id, string Name, string Mail);
 /// <summary>
 /// Backs SET UP > Users and roles (design 2026-12-17-dashboard-sets-everything-on-prem.md, C 9): without Entra sign-in the
 /// Windows accounts per role and their companies; with it the people and groups of the app registration, after the
-/// administrator signs in to Entra in the browser. Roles change at once on save, companies per person too.
+/// administrator signs in to Entra in the browser. The roles of Entra are only shown; companies are set in both.
 /// </summary>
 public sealed partial class UsersViewModel : ObservableObject
 {
@@ -50,8 +52,12 @@ public sealed partial class UsersViewModel : ObservableObject
     [ObservableProperty] private bool _isEntra;
     [ObservableProperty] private bool _needsSignIn;
     [ObservableProperty] private string _signedInAs = "";
+    /// <summary>The roles can be changed here; false with Entra sign-in, where Entra manages them.</summary>
     [ObservableProperty] private bool _canEdit;
-    [ObservableProperty] private bool _refused;
+
+    /// <summary>The page has something to save: roles, or companies to give.</summary>
+    [ObservableProperty] private bool _canSave;
+    [ObservableProperty] private bool _canFind;
     [ObservableProperty] private IReadOnlyList<string> _roles = [];
     [ObservableProperty] private IReadOnlyList<PersonRow> _people = [];
     [ObservableProperty] private PersonRow? _selected;
@@ -97,25 +103,29 @@ public sealed partial class UsersViewModel : ObservableObject
         NeedsSignIn = (bool?)body["needsSignIn"] ?? false;
         if (NeedsSignIn) _session = "";
         CanEdit = (bool?)body["canEdit"] ?? false;
-        Refused = (bool?)body["itMustDo"] ?? false;
         Roles = (body["roles"] as JsonArray)?.Select(r => r?.ToString() ?? "").ToList() ?? [];
         _companies = (body["companies"] as JsonArray)?.OfType<JsonObject>().Select(c => ((string?)c["code"] ?? "", (string?)c["name"] ?? "")).ToList() ?? [];
         HasCompanies = _companies.Count > 0;
+        CanSave = CanEdit || HasCompanies;
+        CanFind = IsEntra && !NeedsSignIn && HasCompanies;
         People = (body["people"] as JsonArray)?.OfType<JsonObject>().Select(p => new PersonRow(
             (string?)p["id"] ?? "", (string?)p["name"] ?? "", (string?)p["mail"] ?? "", (bool?)p["group"] ?? false,
-            (p["roles"] as JsonArray)?.OfType<JsonObject>().Select(r => ((string?)r["role"] ?? "", (string?)r["assignment"] ?? "")).ToList() ?? [],
-            p["companies"] is JsonArray list ? list.Select(c => c?.ToString() ?? "").ToList() : null, New: false)).ToList() ?? [];
+            (p["roles"] as JsonArray)?.OfType<JsonObject>().Select(r => (string?)r["role"] ?? "").ToList() ?? [],
+            p["companies"] is JsonArray list ? list.Select(c => c?.ToString() ?? "").ToList() : null, New: false,
+            ThroughText(p["roles"] as JsonArray), (bool?)p["membersUnread"] ?? false)).ToList() ?? [];
         Selected = People.FirstOrDefault(p => string.Equals(p.Id, keep, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>Which roles come through a group: "Finance user through Accounting".</summary>
+    private static string ThroughText(JsonArray? roles) => string.Join("\n", (roles ?? []).OfType<JsonObject>()
+        .Select(r => (Role: (string?)r["role"] ?? "", Groups: (r["groups"] as JsonArray ?? []).Select(g => g?.ToString() ?? "").ToList()))
+        .Where(r => r.Groups.Count > 0)
+        .Select(r => $"{RoleLabel(r.Role)} through {string.Join(", ", r.Groups)}"));
 
     partial void OnSelectedChanged(PersonRow? value)
     {
         OnPropertyChanged(nameof(HasSelected));
-        RoleToggles = value is null ? [] : Roles.Select(role =>
-        {
-            var held = value.Roles.FirstOrDefault(r => r.Role == role);
-            return new RoleToggle(role, held.Role is not null, held.Assignment ?? "");
-        }).ToList();
+        RoleToggles = value is null ? [] : Roles.Select(role => new RoleToggle(role, value.Roles.Contains(role))).ToList();
         AllCompanies = value?.Companies is null;
         CompanyToggles = _companies.Select(c => new CompanyToggle(c.Code, c.Name, value?.Companies?.Contains(c.Code, StringComparer.OrdinalIgnoreCase) == true)).ToList();
     }
@@ -189,7 +199,7 @@ public sealed partial class UsersViewModel : ObservableObject
         }
         Selected = known;
         Hits = [];
-        Say($"Pick the roles of {known.Name} and save.", error: false);
+        Say(IsEntra ? $"Pick the companies of {known.Name} and save." : $"Pick the roles of {known.Name} and save.", error: false);
     }
 
     [RelayCommand]
@@ -199,14 +209,11 @@ public sealed partial class UsersViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            foreach (var role in RoleToggles.Where(r => r.IsOn != r.WasOn))
+            foreach (var role in RoleToggles.Where(r => CanEdit && r.IsOn != r.WasOn))
             {
                 ApiReply reply = role.IsOn
-                    ? await _client.CallAsync(HttpMethod.Post, "/dashboard/users/roles" + SessionQuery('?'),
-                        IsEntra ? new { principalId = person.Id, role = role.Role } : new { account = person.Id, role = role.Role })
-                    : await _client.CallAsync(HttpMethod.Delete, IsEntra
-                        ? $"/dashboard/users/roles?assignment={Uri.EscapeDataString(role.Assignment)}" + SessionQuery('&')
-                        : $"/dashboard/users/roles?account={Uri.EscapeDataString(person.Id)}&role={Uri.EscapeDataString(role.Role)}");
+                    ? await _client.CallAsync(HttpMethod.Post, "/dashboard/users/roles", new { account = person.Id, role = role.Role })
+                    : await _client.CallAsync(HttpMethod.Delete, $"/dashboard/users/roles?account={Uri.EscapeDataString(person.Id)}&role={Uri.EscapeDataString(role.Role)}");
                 if (!reply.Ok)
                 {
                     Say(reply.Message, error: true);

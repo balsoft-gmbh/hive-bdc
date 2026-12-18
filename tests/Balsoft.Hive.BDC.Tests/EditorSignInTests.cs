@@ -243,6 +243,17 @@ public sealed class EditorSignInTests : IDisposable
         return SessionOf(back.SetCookie!);
     }
 
+    // Entra puts the roles of a person and of the groups they are in into one claim; nothing here asks where a role comes from.
+    [Fact]
+    public async Task RolesFromSeveralGroupsAddUpAndWithoutAnyThePersonSeesNothing()
+    {
+        var host = Host(SignIn(), instance: true);
+        string both = await SignedIn(host, "oid-both", AppRoles.Viewer, AppRoles.Administrator);
+        string none = await SignedIn(host, "oid-none");
+        Assert.NotEqual(403, (await Serve(host, "/api/setup/pause", both, "POST", "{}")).Status);
+        Assert.Equal(403, (await Serve(host, "/api/status", none)).Status);
+    }
+
     // design 2026-12-06-user-settings.md, cases 1 and 2: every signed-in user saves their own settings, a Viewer too.
     [Fact]
     public async Task ASignedInUserSavesTheirOwnSettingsAndNobodyElseSeesThem()
@@ -289,12 +300,12 @@ public sealed class EditorSignInTests : IDisposable
     {
         var signIn = SignIn();
         string url = signIn.Start("http://127.0.0.1:5090/signin", "/users/", EditorSignIn.GraphScopes, out string state);
-        Assert.Contains("AppRoleAssignment.ReadWrite.All", Param(url, "scope"));
+        Assert.Contains("Application.Read.All", Param(url, "scope"));
         _entra.IdToken = Jwt(Claims(Param(url, "nonce")));
         _entra.AccessToken = "graph-token";
         var (session, problem, _) = await signIn.Complete(state, "code", null, null, "http://127.0.0.1:5090/signin", CancellationToken.None);
         Assert.Null(problem);
-        Assert.Contains("AppRoleAssignment.ReadWrite.All", Uri.UnescapeDataString(_entra.Sent));
+        Assert.Contains("Application.Read.All", Uri.UnescapeDataString(_entra.Sent));
         Assert.Equal("graph-token", signIn.GraphToken(session!.Id));
         _clock.Now = _clock.Now.AddMinutes(59.5);
         Assert.Null(signIn.GraphToken(session.Id));

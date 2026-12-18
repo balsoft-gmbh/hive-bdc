@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { Paperclip } from "lucide-react";
 import { ExcelOrigin, WhoWhen } from "@/components/created-changed";
 import { useT } from "@/components/i18n";
 import { kindKey } from "@/i18n";
@@ -8,6 +9,20 @@ import { germanDay, money, type InvoiceHit } from "@/lib/p2pluslogic";
 /** Where a row opens: a Hive BDC invoice by its id, a P2Plus one by its number. */
 function rowLink(h: InvoiceHit) {
   return h.source === "hive" ? `/invoices/own/?id=${encodeURIComponent(h.id ?? "")}` : `/invoices/p2plus/?no=${encodeURIComponent(h.invoiceNo)}`;
+}
+
+/** The paperclip of a row with files; opens the invoice on its attachments. */
+function Files({ hit }: { hit: InvoiceHit }) {
+  const { t } = useT();
+  const names = hit.attachments ?? [];
+  if (names.length === 0) return null;
+  const text = t("attach.inList", { count: names.length, names: names.join(", ") });
+  return (
+    <Link className="file-count" href={`${rowLink(hit)}&view=files`} title={text} aria-label={text}>
+      <Paperclip size={13} aria-hidden="true" />
+      {names.length}
+    </Link>
+  );
 }
 
 /** The invoice list; `hits` is null while it loads. One upload's invoices do not repeat its file name, and Project is there only when a row has one. */
@@ -52,6 +67,7 @@ export function InvoiceTable({ hits, empty, oneUpload = false }: { hits: Invoice
                       <span className={`badge source-tag ${own ? "source-invoice" : "source-p2plus"}`}>
                         {own ? t("source.invoice") : t("source.p2plus")}
                       </span>
+                      <Files hit={h} />
                     </span>
                     {!oneUpload && !!h.uploadId && <ExcelOrigin id={h.uploadId} name={h.uploadName ?? ""} short />}
                   </td>

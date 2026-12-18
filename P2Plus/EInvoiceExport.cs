@@ -128,7 +128,7 @@ public static partial class EInvoiceExport
                 ["BT-153"] = p.Text.Length > 0 ? p.Text : "Position " + p.Position,
                 ["BT-129"] = Amount(p.Quantity),
                 ["BT-130"] = UnitCode(p.Unit),
-                ["BT-146"] = Amount(price),
+                ["BT-146"] = price.ToString("#,##0.00######", German),
                 ["BT-152"] = Amount(p.VatRate),
                 ["BT-131"] = Amount(p.Total),
                 ["BT-154"] = p.Description.Trim(),

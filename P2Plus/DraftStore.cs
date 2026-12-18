@@ -156,15 +156,20 @@ public sealed class DraftStore
         return cmd.ExecuteNonQuery() > 0;
     }
 
-    /// <summary>The invoices with a saved rework, and who saved it last and when.</summary>
-    public IReadOnlyDictionary<string, (string By, string At)> Saved()
+    /// <summary>The invoices with a saved rework, who saved it last and when, and the names of its attached files.</summary>
+    public IReadOnlyDictionary<string, (string By, string At, IReadOnlyList<string> Files)> Saved()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT invoice_no, {SavedBy}, saved_at FROM p2plus_drafts";
+        cmd.CommandText = $"""
+            SELECT invoice_no, {SavedBy}, saved_at,
+                CASE WHEN json_valid(body) THEN (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(body, '$.attachments') WHERE type = 'object') ELSE '[]' END
+            FROM p2plus_drafts
+            """;
         using var reader = cmd.ExecuteReader();
-        var saved = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
-        while (reader.Read()) saved[reader.GetString(0)] = (reader.GetString(1), reader.GetString(2));
+        var saved = new Dictionary<string, (string, string, IReadOnlyList<string>)>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read()) saved[reader.GetString(0)] = (reader.GetString(1), reader.GetString(2),
+            JsonSerializer.Deserialize<List<string?>>(reader.GetString(3))!.Select(n => n ?? "").ToList());
         return saved;
     }
 
