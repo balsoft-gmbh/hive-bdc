@@ -390,9 +390,12 @@ company has a letterhead, a company without one cannot print.
   CustomerNo, OnSiteName/Phone/Email, ContactName/Phone/Email, Recipient, OrderNo, YourOrder, YourReference,
   CustomerOrderNo, ContractNo, TenderNo, PeriodStart, PeriodEnd, CustomerContactName/Phone/Email,
   SerialRange, DeliveryDate, AcceptanceDate, Subject, DueDate, Net, Vat, Gross, RemainingGross, SellerName, PaymentTerms, VatNote, BuyerVatNote, SellerVatNote. Lists:
-  Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .Net, .VatRate), VatRates
+  Positions (Position.No, .Number, .Title, .Description, .Quantity, .Unit, .UnitPrice, .QuantityText, .UnitPriceExact, .Net, .VatRate), VatRates
   (VatRate.Rate "19,0", .RateExact "19,00", .RateShort "19", .Net, .Vat), Deductions (Deduction.Ordinal, .Kind, .Number, .Date, .PaymentDate, .Net, .VatRate,
   .Vat, .Gross). Amounts and dates print the German way.
+- Position.QuantityText is the quantity with its unit ("240 Stück") and empty for a quantity of 1 or less, so a row
+  `{{Position.QuantityText}} x {{Position.UnitPriceExact}} EUR` inside `{{?Position.QuantityText}}...{{/Position.QuantityText}}`
+  prints only for more than one. Position.UnitPriceExact has two to four decimals, the unit price of the e-invoice (BT-146).
 - BuyerReference (BT-10), EInvoiceTo (BT-49, else the customer contact's e-mail BT-58) and EInvoiceFormat ("XRechnung" or
   "ZUGFeRD", as chosen on the draft; the PDF inside a ZUGFeRD file always says ZUGFeRD). These and the other references
   are empty unless typed, so a letterhead puts label and value inside `{{?Name}}...{{/Name}}`.

@@ -15,7 +15,8 @@ namespace Balsoft.Hive.BDC.P2Plus;
 /// PaymentTerms, VatNote, BuyerVatNote, SellerVatNote, Remark (its bold words with {{Remark:rich}}), DueDateUnlessRemark (the
 /// due date, empty when the remark names it); lists
 /// Positions (Position.No, Position.Number, Position.Title, Position.Description, Position.Quantity, Position.Unit,
-/// Position.UnitPrice, Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.RateShort "19", VatRate.Net, VatRate.Vat) and
+/// Position.UnitPrice, Position.QuantityText ("240 Stück", empty for a quantity of 1 or less), Position.UnitPriceExact (two
+/// to four decimals, as in the e-invoice), Position.Net, Position.VatRate), VatRates (VatRate.Rate "19,0", VatRate.RateExact "19,00", VatRate.RateShort "19", VatRate.Net, VatRate.Vat) and
 /// Deductions (Deduction.Ordinal, Deduction.Kind, Deduction.Number, Deduction.Date, Deduction.PaymentDate,
 /// Deduction.Net, Deduction.VatRate, Deduction.Vat, Deduction.Gross). Amounts and dates are set as German invoices
 /// print them.
@@ -87,6 +88,8 @@ public static partial class InvoiceLayout
             item["Position.Quantity"] = Amount(p.Quantity);
             item["Position.Unit"] = p.Unit.Trim();
             item["Position.UnitPrice"] = Amount(EInvoiceExport.UnitPriceFor(p));
+            item["Position.QuantityText"] = QuantityText(p);
+            item["Position.UnitPriceExact"] = EInvoiceExport.UnitPriceFor(p).ToString("#,##0.00##", German);
             item["Position.Net"] = Amount(p.Total);
             item["Position.VatRate"] = Rate(p.VatRate);
             byRate[p.VatRate] = byRate.GetValueOrDefault(p.VatRate) + p.Total;
@@ -220,6 +223,10 @@ public static partial class InvoiceLayout
     private static string Date(DateOnly? date) => date?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) ?? "";
 
     private static string Amount(decimal value) => value.ToString("#,##0.00", German);
+
+    /// <summary>Quantity and unit of a position of more than one; a correction's negative quantity counts by its size.</summary>
+    private static string QuantityText(DraftPosition p)
+        => Math.Abs(p.Quantity) > 1m ? (p.Quantity.ToString("#,##0.####", German) + " " + p.Unit.Trim()).TrimEnd() : "";
 
     /// <summary>A VAT rate with one decimal, as in the totals: "19,0".</summary>
     private static string Rate(decimal rate) => rate.ToString("0.0", German);

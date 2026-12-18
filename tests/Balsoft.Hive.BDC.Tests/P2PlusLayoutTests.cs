@@ -459,6 +459,33 @@ public sealed class P2PlusLayoutTests : IDisposable
         Assert.Contains("Restzahlung 1.785,00 EUR", pages[0]);
     }
 
+    [Theory]
+    [InlineData(240, "Stück", 12.5, 3000, "240 Stück x 12,50 EUR")]
+    [InlineData(1250, "Stück", 2, 2500, "1.250 Stück x 2,00 EUR")]
+    [InlineData(12.5, "m²", 10, 125, "12,5 m² x 10,00 EUR")]
+    [InlineData(3, "Stück", 33.33, 100, "3 Stück x 33,3333 EUR")]
+    [InlineData(-240, "Stück", 12.5, -3000, "-240 Stück x 12,50 EUR")]
+    [InlineData(2, "", 50, 100, "2 x 50,00 EUR")]
+    [InlineData(1, "Stück", 100, 100, null)]
+    [InlineData(-1, "Stück", 100, -100, null)]
+    [InlineData(0.5, "Std", 100, 50, null)]
+    [InlineData(0, "", 0, 0, null)]
+    public void QuantityAndUnitPricePrintOnlyForMoreThanOne(double quantity, string unit, double price, double total, string? printed)
+    {
+        var draft = Draft(positions: 1, deductions: false);
+        draft.Positions.Single().Quantity = (decimal)quantity;
+        draft.Positions.Single().Unit = unit;
+        draft.Positions.Single().UnitPrice = (decimal)price;
+        draft.Positions.Single().Total = (decimal)total;
+        var template = Letterhead(b => b.Append(P("{{#Positions}}"), P("{{?Position.QuantityText}}"),
+            P("{{Position.QuantityText}} x {{Position.UnitPriceExact}} EUR"), P("{{/Position.QuantityText}}"), P("{{/Positions}}")));
+        var filled = LayoutTemplate.Fill(template, InvoiceLayout.Data(draft, Printed(), null));
+        Assert.Empty(filled.Problems);
+        Assert.DoesNotContain(filled.Warnings, w => w.Contains("Position."));
+        var lines = Texts(filled.Docx).Where(l => l.Contains(" x ")).ToList();
+        Assert.Equal(printed is null ? [] : [printed], lines);
+    }
+
     [Fact]
     public void WhatTheRendererCannotDrawStopsThePrint()
     {
