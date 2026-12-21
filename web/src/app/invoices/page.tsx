@@ -106,11 +106,13 @@ function InvoiceList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p2plus]);
 
+  // The box follows the address only; reloading the list must not take away what someone is typing.
+  useEffect(() => setText(search), [search]);
+
   useEffect(() => {
     // Without the company list (an older service) the list is not filtered.
     if (code === null && !companyError) return;
     let live = true;
-    setText(search);
     setHits(null);
     setError("");
     api<InvoiceHit[]>(`/invoices?q=${encodeURIComponent(search)}&top=100${code === null ? "" : `&company=${encodeURIComponent(code)}`}`)

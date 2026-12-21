@@ -218,6 +218,25 @@ test("All invoices and a deleted draft go back to the list with its search; an e
   await expect(page.getByRole("row").filter({ hasText: "X-2026-AR-21001" })).toBeVisible();
 });
 
+test("text typed before the companies are loaded stays in the search box", async ({ page }) => {
+  let answer = () => {};
+  const typed = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/invoices/companies", async (route) => {
+    await typed;
+    await route.continue();
+  });
+  const asked = page.waitForRequest("**/invoices/companies");
+  await page.goto("/invoices/");
+  await asked;
+  const box = page.getByLabel("Search invoices");
+  await box.fill("Kunde");
+  answer();
+  await expect(page.getByRole("row").filter({ hasText: "X-2026-AR-21001" })).toBeVisible();
+  await expect(box).toHaveValue("Kunde");
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\/invoices\/\?q=Kunde$/);
+});
+
 test("a link straight to an invoice goes back to the plain list", async ({ page }) => {
   await page.goto("/invoices/own/?id=NEW-1");
   await expect(page.getByRole("link", { name: "All invoices" }).first()).toHaveAttribute("href", "/invoices/");
