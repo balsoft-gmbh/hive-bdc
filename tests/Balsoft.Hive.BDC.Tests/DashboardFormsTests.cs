@@ -10,17 +10,99 @@ namespace Balsoft.Hive.BDC.Tests;
 /// </summary>
 public sealed class DashboardFormsTests
 {
-    [Fact]
-    public void OnTheNetworkTheRuleIsReplacedForTheNewPortOnTheDomainProfile()
-    {
-        var commands = ConsoleMachine.FirewallCommands(onNetwork: true, 5091);
+    private const string NoRuleInGerman = "Keine Regeln stimmen mit den angegebenen Kriterien überein.";
 
-        Assert.Equal(2, commands.Count);
-        Assert.Equal(["advfirewall", "firewall", "delete", "rule", "name=Hive BDC console"], commands[0]);
-        Assert.Contains("localport=5091", commands[1]);
-        Assert.Contains("profile=domain", commands[1]);
-        Assert.Contains("dir=in", commands[1]);
-        Assert.Equal("add", commands[1][2]);
+    /// <summary>netsh with one rule or none; the texts are German, so nothing may depend on them.</summary>
+    private sealed class FakeNetsh(bool ruleExists, string? failing = null)
+    {
+        public List<string> Verbs { get; } = [];
+        public string[] Added { get; private set; } = [];
+        public bool RuleExists { get; private set; } = ruleExists;
+
+        public (int ExitCode, string Output) Run(string[] command)
+        {
+            string verb = command[2];
+            Verbs.Add(verb);
+            Assert.Equal(["advfirewall", "firewall", verb, "rule", "name=Hive BDC console"], command[..5]);
+            if (verb == failing) return (1, "Der angeforderte Vorgang erfordert erhöhte Rechte.\r\n");
+            if (verb == "add")
+            {
+                Added = command;
+                RuleExists = true;
+                return (0, "OK.");
+            }
+            if (!RuleExists) return (1, NoRuleInGerman);
+            if (verb == "delete") RuleExists = false;
+            return (0, "OK.");
+        }
+    }
+
+    [Fact]
+    public void WithoutARuleTheFirstSaveAddsItOnAGermanWindows()
+    {
+        var netsh = new FakeNetsh(ruleExists: false);
+
+        Assert.Null(ConsoleMachine.ApplyFirewall(onNetwork: true, 5091, netsh.Run));
+
+        Assert.Equal(["show", "add"], netsh.Verbs);
+        Assert.True(netsh.RuleExists);
+        Assert.Equal(["dir=in", "action=allow", "protocol=TCP", "localport=5091", "profile=domain"], netsh.Added[5..]);
+    }
+
+    [Fact]
+    public void AnExistingRuleIsReplacedForTheNewPort()
+    {
+        var netsh = new FakeNetsh(ruleExists: true);
+
+        Assert.Null(ConsoleMachine.ApplyFirewall(onNetwork: true, 5092, netsh.Run));
+
+        Assert.Equal(["show", "delete", "add"], netsh.Verbs);
+        Assert.Contains("localport=5092", netsh.Added);
+    }
+
+    [Theory]
+    [InlineData(true, new[] { "show", "delete" })]
+    [InlineData(false, new[] { "show" })]
+    public void LocalOnlyOrOffLeavesNoRule(bool ruleExists, string[] verbs)
+    {
+        var netsh = new FakeNetsh(ruleExists);
+
+        Assert.Null(ConsoleMachine.ApplyFirewall(onNetwork: false, 5090, netsh.Run));
+
+        Assert.Equal(verbs, netsh.Verbs);
+        Assert.False(netsh.RuleExists);
+    }
+
+    [Theory]
+    [InlineData("delete", new[] { "show", "delete" })]
+    [InlineData("add", new[] { "show", "delete", "add" })]
+    public void AFailedDeleteOrAddIsReportedAndStops(string failing, string[] verbs)
+    {
+        var netsh = new FakeNetsh(ruleExists: true, failing);
+
+        Assert.Equal("Der angeforderte Vorgang erfordert erhöhte Rechte.", ConsoleMachine.ApplyFirewall(onNetwork: true, 5090, netsh.Run));
+        Assert.Equal(verbs, netsh.Verbs);
+    }
+
+    [Fact]
+    public void NetshThatDoesNotRunIsReportedBeforeAnyChange()
+    {
+        var calls = new List<string>();
+
+        Assert.Equal("netsh could not run", ConsoleMachine.ApplyFirewall(true, 5090, command =>
+        {
+            calls.Add(command[2]);
+            return (-1, "netsh could not run");
+        }));
+        Assert.Equal(["show"], calls);
+    }
+
+    [Fact]
+    public void TheOutputOfNetshIsReadInUtf8AndInTheOemCodePage()
+    {
+        Assert.Equal(NoRuleInGerman, ConsoleMachine.ReadOutput(System.Text.Encoding.UTF8.GetBytes(NoRuleInGerman), 850));
+        byte[] oem = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(850)!.GetBytes(NoRuleInGerman);
+        Assert.Equal(NoRuleInGerman, ConsoleMachine.ReadOutput(oem, 850));
     }
 
     [Fact]
@@ -38,22 +120,6 @@ public sealed class DashboardFormsTests
     [InlineData("bdc.example.local", "70000")]
     public void WithoutAUsableAddressOnlyTheLoopbackUrisAreListed(string host, string port)
         => Assert.Equal(["http://localhost/signin", "http://127.0.0.1/signin"], ConsoleMachine.RedirectUris(host, port));
-
-    [Fact]
-    public void LocalOnlyOrOffRemovesTheRule()
-    {
-        var commands = ConsoleMachine.FirewallCommands(onNetwork: false, 5090);
-
-        Assert.Equal("delete", Assert.Single(commands)[2]);
-    }
-
-    [Theory]
-    [InlineData("delete", 1, "No rules match the specified criteria.", true)]
-    [InlineData("delete", 0, "Deleted 1 rule(s).", true)]
-    [InlineData("add", 1, "The requested operation requires elevation (Run as administrator).", false)]
-    [InlineData("delete", 1, "The requested operation requires elevation (Run as administrator).", false)]
-    public void AMissingRuleIsNoErrorWhenDeleting(string verb, int exitCode, string output, bool ok)
-        => Assert.Equal(ok, ConsoleMachine.FirewallCallOk(["advfirewall", "firewall", verb, "rule"], exitCode, output));
 
     [Theory]
     [InlineData("HiveBDC", @"NT SERVICE\HiveBDC")]

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -58,31 +59,34 @@ public static class MachineSetup
 
     public static string? ApplyFirewall(bool onNetwork, int port)
     {
-        foreach (var command in ConsoleMachine.FirewallCommands(onNetwork, port))
+        if (ConsoleMachine.ApplyFirewall(onNetwork, port, Netsh) is { } error)
         {
-            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            };
-            foreach (string argument in command) start.ArgumentList.Add(argument);
-            try
-            {
-                using var process = Process.Start(start)!;
-                var error = process.StandardError.ReadToEndAsync();
-                string output = process.StandardOutput.ReadToEnd() + error.Result;
-                if (!process.WaitForExit(30_000)) return "netsh did not answer within 30 seconds.";
-                if (!ConsoleMachine.FirewallCallOk(command, process.ExitCode, output))
-                {
-                    AppLog.Failed("Setting the console's firewall rule", output.Trim());
-                    return $"The firewall rule \"{ConsoleMachine.FirewallRule}\" could not be set: {output.Trim()}";
-                }
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-            {
-                return $"netsh could not run: {ex.Message}";
-            }
+            AppLog.Failed("Setting the console's firewall rule", error);
+            return $"The firewall rule \"{ConsoleMachine.FirewallRule}\" could not be set: {error}";
         }
         AppLog.Recovered("Setting the console's firewall rule");
         return null;
+    }
+
+    private static (int ExitCode, string Output) Netsh(string[] command)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (string argument in command) start.ArgumentList.Add(argument);
+        try
+        {
+            using var process = Process.Start(start)!;
+            using var output = new MemoryStream();
+            using var error = new MemoryStream();
+            var reading = Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(output), process.StandardError.BaseStream.CopyToAsync(error));
+            if (!process.WaitForExit(30_000) || !reading.Wait(5_000)) return (-1, "netsh did not answer within 30 seconds.");
+            return (process.ExitCode, ConsoleMachine.ReadOutput([.. output.ToArray(), .. error.ToArray()], CultureInfo.CurrentCulture.TextInfo.OEMCodePage));
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return (-1, $"netsh could not run: {ex.Message}");
+        }
     }
 }

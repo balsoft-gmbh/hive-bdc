@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Balsoft.Hive.BDC.App.Services;
@@ -43,19 +44,38 @@ public static class ConsoleMachine
     }
 
     /// <summary>
-    /// The netsh calls that leave one inbound rule for the console's port on the domain profile, or none while the console
-    /// is not on the network. The delete runs first, so a changed port moves the rule.
+    /// Leaves one inbound rule for the console's port on the domain profile, or none while the console is not on the
+    /// network. Null when done, else what netsh said. Only exit codes count, netsh answers in the language of Windows:
+    /// show exits 0 when the rule exists and 1 when it does not.
     /// </summary>
-    public static IReadOnlyList<string[]> FirewallCommands(bool onNetwork, int port)
+    public static string? ApplyFirewall(bool onNetwork, int port, Func<string[], (int ExitCode, string Output)> netsh)
     {
-        string[] delete = ["advfirewall", "firewall", "delete", "rule", $"name={FirewallRule}"];
-        if (!onNetwork) return [delete];
-        return [delete, ["advfirewall", "firewall", "add", "rule", $"name={FirewallRule}", "dir=in", "action=allow", "protocol=TCP", $"localport={port}", "profile=domain"]];
+        string[] Command(string verb, params string[] more) => ["advfirewall", "firewall", verb, "rule", $"name={FirewallRule}", .. more];
+
+        var (found, answer) = netsh(Command("show"));
+        if (found is not (0 or 1)) return answer.Trim();
+        if (found == 0)
+        {
+            var (deleted, output) = netsh(Command("delete"));
+            if (deleted != 0) return output.Trim();
+        }
+        if (!onNetwork) return null;
+        var (added, result) = netsh(Command("add", "dir=in", "action=allow", "protocol=TCP", $"localport={port}", "profile=domain"));
+        return added == 0 ? null : result.Trim();
     }
 
-    /// <summary>netsh answers 1 to a delete when there was no such rule; that is the state the page wants.</summary>
-    public static bool FirewallCallOk(string[] command, int exitCode, string output)
-        => exitCode == 0 || (command[2] == "delete" && output.Contains("No rules match", StringComparison.OrdinalIgnoreCase));
+    /// <summary>netsh writes UTF-8 on some Windows versions and the OEM code page on others.</summary>
+    public static string ReadOutput(byte[] output, int oemCodePage)
+    {
+        try
+        {
+            return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(output);
+        }
+        catch (DecoderFallbackException)
+        {
+            return (CodePagesEncodingProvider.Instance.GetEncoding(oemCodePage) ?? Encoding.Latin1).GetString(output);
+        }
+    }
 
     /// <summary>
     /// Who gets read on the certificate's key: the service's own SID, which Setup puts into its token for any logon account,

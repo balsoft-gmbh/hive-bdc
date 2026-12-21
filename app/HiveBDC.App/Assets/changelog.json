@@ -2,6 +2,13 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.18.1",
+      "date": "2026-12-21",
+      "changes": [
+        "Web console page of the dashboard: Save and restart opens the console's port in the Windows firewall on every Windows language. On a Windows that is not English the first save reported that the rule \"Hive BDC console\" could not be set, and the rule was missing. After the update, save the page once more to create it."
+      ]
+    },
+    {
       "version": "1.18.0",
       "date": "2026-12-18",
       "changes": [
