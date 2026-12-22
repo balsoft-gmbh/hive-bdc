@@ -265,7 +265,7 @@ if (runMode == RunModes.Local)
     var consoleSection = builder.Configuration.GetSection($"{sectionName}:Console");
     if (consoleSection.GetValue<bool>("Enabled"))
     {
-        int consolePort = consoleSection.GetValue<int?>("Port") ?? ConsoleWebHost.DefaultPort;
+        int consolePort = ConsoleWebHost.PortFor(consoleSection.GetValue<int?>("Port"), consoleSection["Address"]);
         string consoleRoot = consoleSection["Root"] is { Length: > 0 } root ? root : ConsoleSite.DefaultRoot;
         builder.Services.AddSingleton<IHostedService>(sp =>
         {

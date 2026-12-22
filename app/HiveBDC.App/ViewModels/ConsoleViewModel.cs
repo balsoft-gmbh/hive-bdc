@@ -30,7 +30,7 @@ public sealed partial class ConsoleViewModel : ObservableObject
     public ConsoleViewModel(LoopbackClient client) => _client = client;
 
     [ObservableProperty] private bool _enabled;
-    [ObservableProperty] private string _port = "5090";
+    [ObservableProperty] private string _port = "443";
     [ObservableProperty] private string _host = "";
     [ObservableProperty] private IReadOnlyList<CertificateChoice> _certificates = [];
     [ObservableProperty] private CertificateChoice? _certificate;
@@ -82,7 +82,7 @@ public sealed partial class ConsoleViewModel : ObservableObject
     private void Apply(JsonNode view)
     {
         Enabled = (bool?)view["enabled"] ?? false;
-        Port = ((int?)view["port"] ?? 5090).ToString();
+        Port = ((int?)view["port"] ?? 443).ToString();
         Host = (string?)view["host"] ?? "";
         string thumbprint = (string?)view["certificateThumbprint"] ?? "";
         Certificate = Certificates.FirstOrDefault(c => string.Equals(c.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase));

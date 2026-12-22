@@ -602,7 +602,7 @@ public sealed class SelfUpdate(
         if (!IsPackageName(package)) return;
         string temp = places.NameFile + ".new";
         File.WriteAllText(temp, package);
-        File.Move(temp, places.NameFile, overwrite: true);
+        FileSwap.MoveOver(temp, places.NameFile, TimeSpan.FromSeconds(2));
     }
 
     private static UpdateState Load(UpdatePlaces places)
@@ -624,7 +624,7 @@ public sealed class SelfUpdate(
         Directory.CreateDirectory(places.Work);
         string temp = places.StateFile + ".new";
         File.WriteAllText(temp, JsonSerializer.Serialize(state, Json));
-        File.Move(temp, places.StateFile, overwrite: true);
+        FileSwap.MoveOver(temp, places.StateFile, TimeSpan.FromSeconds(2));
     }
 
     private static void TryDelete(string file)

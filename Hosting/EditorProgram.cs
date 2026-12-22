@@ -21,7 +21,7 @@ public static class EditorProgram
 
     public static async Task<int> RunAsync(string[] args, string version)
     {
-        int port = ConsoleWebHost.DefaultPort;
+        int port = ConsoleWebHost.PortWithoutSetting;
         if (Value(args, "--port") is { } p && (!int.TryParse(p, out port) || port is < 1 or > 65535))
         {
             Console.Error.WriteLine("--port needs a number between 1 and 65535.");

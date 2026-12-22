@@ -39,7 +39,7 @@ public static class ConsoleMachine
         string[] loopback = ["http://localhost/signin", "http://127.0.0.1/signin"];
         string name = host.Trim();
         return name.Length > 0 && int.TryParse(port.Trim(), out int number) && number is > 0 and < 65536
-            ? [$"https://{name}:{number}/signin", .. loopback]
+            ? [(number == 443 ? $"https://{name}" : $"https://{name}:{number}") + "/signin", .. loopback]
             : loopback;
     }
 

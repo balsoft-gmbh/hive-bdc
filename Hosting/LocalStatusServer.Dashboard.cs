@@ -137,10 +137,12 @@ public sealed partial class LocalStatusServer
         string host = Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.Host : "";
         var (tenantId, clientId) = ReadSignIn();
         var state = WebConsole?.Now;
+        bool enabled = console?["Enabled"] is JsonValue on && on.TryGetValue(out bool stored) && stored;
+        int? port = console?["Port"] is JsonValue p && p.TryGetValue(out int number) ? number : null;
         return new
         {
-            enabled = console?["Enabled"] is JsonValue on && on.TryGetValue(out bool enabled) && enabled,
-            port = console?["Port"] is JsonValue p && p.TryGetValue(out int port) ? port : ConsoleWebHost.DefaultPort,
+            enabled,
+            port = enabled || address.Length > 0 ? ConsoleWebHost.PortFor(port, address) : port ?? ConsoleWebHost.DefaultPort,
             host, address, certificateThumbprint = (string?)console?["CertificateThumbprint"] ?? "", tenantId, clientId,
             state = state is null ? null : new { state = state.State, url = state.Url, problem = state.Problem },
             roles = AppRoles.ForIt.Select(r => new { value = r.Value, displayName = r.DisplayName, description = r.Description }),

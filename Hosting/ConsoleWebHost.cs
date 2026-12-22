@@ -22,7 +22,15 @@ namespace Balsoft.Hive.BDC.Hosting;
 /// </summary>
 public sealed class ConsoleWebHost : BackgroundService
 {
-    public const int DefaultPort = 5090;
+    /// <summary>What the dashboard proposes for a console that was never set up.</summary>
+    public const int DefaultPort = 443;
+
+    /// <summary>The port of a console that runs without a saved port or address, the default up to 1.18.1, and of the local editor.</summary>
+    public const int PortWithoutSetting = 5090;
+
+    /// <summary>The port the console listens on: the saved one, else the one of its address, so an update never moves a running console.</summary>
+    public static int PortFor(int? port, string? address)
+        => port ?? (Uri.TryCreate(address?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri.Port : PortWithoutSetting);
 
     private readonly EditorApi? _api;
     private readonly LocalStatusServer? _instance;
@@ -36,7 +44,7 @@ public sealed class ConsoleWebHost : BackgroundService
     private readonly UsersAndRoles? _users;
     private readonly TaskCompletionSource<int> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ConsoleWebHost(EditorApi? api, ConsoleSite console, ILogger log, string version, int port = DefaultPort, EditorSignIn? signIn = null,
+    public ConsoleWebHost(EditorApi? api, ConsoleSite console, ILogger log, string version, int port = PortWithoutSetting, EditorSignIn? signIn = null,
         LocalStatusServer? instance = null, IUserSettingsStore? settings = null, ConsoleNetwork? network = null)
     {
         _network = signIn is { Enabled: true } ? network : null;
@@ -94,10 +102,10 @@ public sealed class ConsoleWebHost : BackgroundService
             app.Run(http => Serve(http, stoppingToken));
             await app.StartAsync(stoppingToken);
             int port = new Uri(app.Urls.First()).Port;
-            State?.Listening(_network is { } listening ? $"https://{listening.Host}:{port}/" : $"http://127.0.0.1:{port}/", NetworkProblem ?? "");
+            State?.Listening(_network is { } listening ? $"{ConsoleNetwork.Origin(listening.Host, port)}/" : $"http://127.0.0.1:{port}/", NetworkProblem ?? "");
             _started.TrySetResult(port);
             _log.LogInformation("Web console on {Address} (instance pages: {Instance}, invoices: {Invoices}, console files: {State}).",
-                _network is { } n ? $"https://{n.Host}:{port}/ and https://127.0.0.1:{port}/" : $"http://127.0.0.1:{port}/",
+                _network is { } n ? $"{ConsoleNetwork.Origin(n.Host, port)}/ and {ConsoleNetwork.Origin("127.0.0.1", port)}/" : $"http://127.0.0.1:{port}/",
                 _instance is null ? "no" : "yes", _api is null ? "no" : "yes", _console.Available ? "present" : _console.Problem.Length > 0 ? _console.Problem : "missing, API only");
         }
         catch (Exception ex)
@@ -133,13 +141,13 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         // Loopback alone lets a page that rebinds its own name to 127.0.0.1 in: the Host must name this machine and port,
         // and a write must not carry another site's Origin.
-        if (!KnownHost(http.Request.Host, http.Connection.LocalPort, _network?.Host))
+        if (!KnownHost(http.Request.Host, http.Request.IsHttps, http.Connection.LocalPort, _network?.Host))
         {
             // On the network a page asked under the IP or the short name goes to the one address sign-in knows; nothing is served.
             if (_network is { } net && (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)))
             {
                 http.Response.StatusCode = 302;
-                http.Response.Headers.Location = $"https://{net.Host}:{http.Connection.LocalPort}{http.Request.Path}{http.Request.QueryString}";
+                http.Response.Headers.Location = $"{ConsoleNetwork.Origin(net.Host, http.Connection.LocalPort)}{http.Request.Path}{http.Request.QueryString}";
                 return;
             }
             await Write(http, 403, new { error = "unknown host" });
@@ -147,7 +155,7 @@ public sealed class ConsoleWebHost : BackgroundService
         }
         if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method)
             && http.Request.Headers.Origin is { Count: > 0 } origin
-            && !string.Equals(origin.ToString(), (http.Request.IsHttps ? "https" : "http") + "://" + http.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(origin.ToString(), RequestOrigin(http), StringComparison.OrdinalIgnoreCase))
         {
             await Write(http, 403, new { error = "foreign origin" });
             return;
@@ -427,7 +435,7 @@ public sealed class ConsoleWebHost : BackgroundService
             await Write(http, 200, new
             {
                 tenantId, clientId, active = _signIn is not null, canEdit, dashboardOnly = MachineSettingsInDashboard, address, certificateThumbprint = thumbprint,
-                redirectUris = address.Length > 0 ? new[] { address + "/signin" } : new[] { "http://127.0.0.1/signin", "http://localhost/signin" },
+                redirectUris = address.Length > 0 ? new[] { (Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : address) + "/signin" } : new[] { "http://127.0.0.1/signin", "http://localhost/signin" },
                 roles = AppRoles.ForIt.Select(r => new { value = r.Value, displayName = r.DisplayName, description = r.Description }),
             });
             return;
@@ -567,7 +575,11 @@ public sealed class ConsoleWebHost : BackgroundService
             || path.EndsWith(".woff2", StringComparison.Ordinal);
 
     /// <summary>The address Entra sends the browser back to: this console's own scheme and host.</summary>
-    private static string SignInAddress(HttpContext http) => $"{(http.Request.IsHttps ? "https" : "http")}://{http.Request.Host.Value}/signin";
+    private static string SignInAddress(HttpContext http) => RequestOrigin(http) + "/signin";
+
+    /// <summary>Scheme, name and port of a request whose host is known, without the scheme's default port, as browsers send Origin.</summary>
+    private static string RequestOrigin(HttpContext http)
+        => new Uri($"{(http.Request.IsHttps ? "https" : "http")}://{http.Request.Host.Value}").GetLeftPart(UriPartial.Authority);
 
     /// <summary>/signin: starts the Entra sign-in, or takes Entra's answer, sets the session cookie and goes back.</summary>
     private static async Task SignIn(HttpContext http, EditorSignIn signIn, CancellationToken ct)
@@ -638,9 +650,9 @@ public sealed class ConsoleWebHost : BackgroundService
         await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
     }
 
-    internal static bool KnownHost(HostString host, int localPort, string? networkHost = null)
+    internal static bool KnownHost(HostString host, bool https, int localPort, string? networkHost = null)
     {
-        if (!host.HasValue || host.Port != localPort) return false;
+        if (!host.HasValue || (host.Port ?? (https ? 443 : 80)) != localPort) return false;
         string name = host.Host;
         return (networkHost is not null && name.Equals(networkHost, StringComparison.OrdinalIgnoreCase))
             || name.Equals("127.0.0.1", StringComparison.Ordinal)

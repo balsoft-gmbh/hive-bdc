@@ -16,8 +16,8 @@ licence feature `p2plus`.
 
 The invoices are part of the one Hive BDC console: Invoices under WORK, Companies and Layout under SET UP, next to
 Overview, Outbound, Inbound, Connections and Service. On a server the Windows service serves that console when
-`HiveBDC:Console:Enabled` is true (`HiveBDC:Console:Port`, default 5090; `HiveBDC:Console:Root` for another console
-folder), on 127.0.0.1 only. To reach it from other computers set `HiveBDC:Console:Address` to its https address (for example `https://server.example.local:5090`, the port is the console port) and `HiveBDC:Console:CertificateThumbprint` to a certificate with private key in the machine store (LocalMachine\My); the console then answers over HTTPS on every address, accepts that host name besides 127.0.0.1 and localhost, and needs Entra sign-in (without it, or with a wrong address or certificate, it logs the reason and stays on 127.0.0.1). Add `{address}/signin` as a redirect URI of the app registration. On the Windows service these settings, the Entra sign-in and the Windows accounts per role are set in the Hive BDC dashboard on the server (SET UP, Web console and Users and roles), which also opens the port in the Windows firewall; the console shows them read only (see "Console address and certificate"). The invoice pages show when the licence has the feature `p2plus`. With Entra sign-in the
+`HiveBDC:Console:Enabled` is true (`HiveBDC:Console:Port`; without it the port of the address counts, else 5090; `HiveBDC:Console:Root` for another console
+folder), on 127.0.0.1 only. To reach it from other computers set `HiveBDC:Console:Address` to its https address (for example `https://server.example.local`, or with `:5090` for another port than 443; the port is the console port) and `HiveBDC:Console:CertificateThumbprint` to a certificate with private key in the machine store (LocalMachine\My); the console then answers over HTTPS on every address, accepts that host name besides 127.0.0.1 and localhost, and needs Entra sign-in (without it, or with a wrong address or certificate, it logs the reason and stays on 127.0.0.1). Add `{address}/signin` as a redirect URI of the app registration. On the Windows service these settings, the Entra sign-in and the Windows accounts per role are set in the Hive BDC dashboard on the server (SET UP, Web console and Users and roles), which also opens the port in the Windows firewall; the console shows them read only (see "Console address and certificate"). The invoice pages show when the licence has the feature `p2plus`. With Entra sign-in the
 app roles Viewer, Operator and Administrator decide on the instance pages as on an Azure instance; without sign-in the
 instance pages are read only (every user of a terminal server shares 127.0.0.1) and changes stay in the dashboard.
 `--settings <file.json>` adds a settings file on top of `appsettings.json`, and `HIVEBDC_DATA_DIR` moves the ledger,
@@ -238,7 +238,7 @@ The sign-in step lists the four roles with their values for IT to create in the 
 
 ### Console address and certificate
 
-By default the console answers on `http://127.0.0.1:5090` only. On the Windows service the dashboard's Web console page
+Without a name on the network the console answers on 127.0.0.1 only. On the Windows service the dashboard's Web console page
 sets it, run as administrator on the server: on or off, the port, the name on the network and a certificate from the
 machine store (LocalMachine\My, with a private key), and the Entra tenant and client ID. **Check** tests the draft in
 the service: the port is free (or the console's own), the name is reachable over https, the certificate has its
@@ -246,6 +246,7 @@ private key, is valid and covers the name, and Entra knows the tenant; a name wi
 restart** gives the service's own SID (`NT SERVICE\HiveBDC`) read access to the certificate's key, whatever account the
 service logs on with (nothing is saved when that fails), saves, sets the inbound firewall rule "Hive BDC console" for the port on the domain profile (removed while
 the console is not on the network), restarts the service and shows where the console answers, or why it did not start.
+The page proposes port 443; a console that already runs keeps its port after an update. With port 443 the address has no port (`https://bdc.example.com/`), also in the redirect URI.
 The page lists the redirect URIs to register: `{address}/signin` for the console and the two loopback ones, which the
 dashboard's own sign-in on Users and roles uses. The console's sign-in step shows these settings read only.
 

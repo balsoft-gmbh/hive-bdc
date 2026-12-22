@@ -85,6 +85,64 @@ public sealed class ConsoleNetworkTests : IDisposable
         Assert.Equal(403, write.Status);
     }
 
+    [Theory]
+    [InlineData("sdo.example.test")]
+    [InlineData("sdo.example.test:443")]
+    public async Task OnPort443TheSignInStartsWithAndWithoutThePortInTheHost(string hostHeader)
+    {
+        using var host = Host(StandardPort());
+        var r = await Serve(host, "/signin?return=%2Finvoices%2F", hostHeader, IPAddress.Parse("10.0.0.7"), localPort: 443);
+        Assert.Equal(302, r.Status);
+        Assert.StartsWith("https://login.microsoftonline.com/", r.Location);
+        Assert.Contains("redirect_uri=" + Uri.EscapeDataString("https://sdo.example.test/signin") + "&", r.Location + "&");
+    }
+
+    [Theory]
+    [InlineData("10.0.0.2")]
+    [InlineData("sdo")]
+    public async Task OnPort443AnotherNameGoesToTheAddressWithoutThePort(string hostHeader)
+    {
+        using var host = Host(StandardPort());
+        var page = await Serve(host, "/invoices/?id=1", hostHeader, IPAddress.Parse("10.0.0.7"), localPort: 443);
+        Assert.Equal(302, page.Status);
+        Assert.Equal("https://sdo.example.test/invoices/?id=1", page.Location);
+        var write = await Serve(host, "/signout", hostHeader, IPAddress.Parse("10.0.0.7"), method: "POST", localPort: 443);
+        Assert.Equal(403, write.Status);
+    }
+
+    [Theory]
+    [InlineData("sdo.example.test", "https://sdo.example.test", false)]
+    [InlineData("sdo.example.test:443", "https://sdo.example.test", false)]
+    [InlineData("sdo.example.test", "http://sdo.example.test", true)]
+    [InlineData("sdo.example.test", "https://evil.example", true)]
+    public async Task OnPort443AWriteMustComeFromTheHttpsAddress(string hostHeader, string origin, bool refused)
+    {
+        using var host = Host(StandardPort());
+        var r = await Serve(host, "/signout", hostHeader, IPAddress.Parse("10.0.0.7"), method: "POST", origin: origin, localPort: 443);
+        Assert.Equal(refused, r.Status == 403);
+    }
+
+    [Theory]
+    [InlineData(5090, "https://sdo.example.test:5090", 5090)]
+    [InlineData(443, "", 443)]
+    [InlineData(null, "https://sdo.example.test:5091", 5091)]
+    [InlineData(null, "https://sdo.example.test", 443)]
+    [InlineData(null, "", 5090)]
+    [InlineData(null, null, 5090)]
+    [InlineData(null, "sdo.example.test", 5090)]
+    public void AnUpdateNeverMovesAConsoleToAnotherPort(int? saved, string? address, int expected)
+        => Assert.Equal(expected, ConsoleWebHost.PortFor(saved, address));
+
+    [Fact]
+    public async Task OnAnotherPortAHostWithoutThePortIsStillNotKnown()
+    {
+        using var host = Host(Network());
+        var page = await Serve(host, "/signin", "sdo.example.test", IPAddress.Parse("10.0.0.7"));
+        Assert.Equal("https://sdo.example.test:5090/signin", page.Location);
+        var write = await Serve(host, "/signout", "sdo.example.test", IPAddress.Parse("10.0.0.7"), method: "POST");
+        Assert.Equal(403, write.Status);
+    }
+
     [Fact]
     public async Task WithoutTheNetworkAnotherAddressIsStillRefused()
     {
@@ -129,6 +187,8 @@ public sealed class ConsoleNetworkTests : IDisposable
 
     private ConsoleNetwork Network() => ConsoleNetwork.From(Address, _cert.Thumbprint, 5090, true, Find, out _)!;
 
+    private ConsoleNetwork StandardPort() => ConsoleNetwork.From("https://sdo.example.test:443", _cert.Thumbprint, 443, true, Find, out _)!;
+
     private ConsoleWebHost Host(ConsoleNetwork? network, int port = 0)
     {
         var api = new EditorApi(new EditorSignInTests.NoSource(), new DraftStore(Path.Combine(_dir, "d.db")), () => true, new P2PlusOptions());
@@ -137,7 +197,7 @@ public sealed class ConsoleNetworkTests : IDisposable
     }
 
     private static async Task<(int Status, string? Location, string SetCookie)> Serve(ConsoleWebHost host, string pathAndQuery, string hostHeader,
-        IPAddress remote, bool https = true, string method = "GET", string? origin = null)
+        IPAddress remote, bool https = true, string method = "GET", string? origin = null, int localPort = 5090)
     {
         var http = new DefaultHttpContext();
         int q = pathAndQuery.IndexOf('?');
@@ -150,7 +210,7 @@ public sealed class ConsoleNetworkTests : IDisposable
         if (origin is not null) http.Request.Headers.Origin = origin;
         http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(""));
         http.Connection.RemoteIpAddress = remote;
-        http.Connection.LocalPort = 5090;
+        http.Connection.LocalPort = localPort;
         http.Response.Body = new MemoryStream();
         await host.Serve(http, CancellationToken.None);
         return (http.Response.StatusCode, http.Response.Headers.Location, http.Response.Headers.SetCookie.ToString());

@@ -44,6 +44,9 @@ public sealed record ConsoleNetwork(string Host, X509Certificate2 Certificate)
         return new ConsoleNetwork(uri.Host, cert);
     }
 
+    /// <summary>The console's address as a browser writes it: 443 is the default port of https and is left out.</summary>
+    public static string Origin(string host, int port) => port == 443 ? $"https://{host}" : $"https://{host}:{port}";
+
     /// <summary>The certificate with this thumbprint from LocalMachine\My (Windows).</summary>
     public static X509Certificate2? FromMachineStore(string thumbprint)
     {

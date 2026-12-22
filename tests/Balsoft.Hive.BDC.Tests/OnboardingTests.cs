@@ -751,13 +751,16 @@ public sealed class OnboardingTests : IDisposable
         Assert.Equal(before, File.ReadAllText(Settings));
     }
 
-    [Fact]
-    public async Task TheRedirectUriForItIsTheSavedAddress()
+    [Theory]
+    [InlineData("https://bdc.example.test:5443", "https://bdc.example.test:5443/signin")]
+    [InlineData("https://bdc.example.test:443", "https://bdc.example.test/signin")]
+    [InlineData("bdc.example.test", "bdc.example.test/signin")]
+    public async Task TheRedirectUriForItIsTheSavedAddress(string address, string redirectUri)
     {
-        File.WriteAllText(Settings, """{ "HiveBDC": { "Console": { "Enabled": true, "Address": "https://bdc.example.test:5443", "CertificateThumbprint": "AB12" } } }""");
+        File.WriteAllText(Settings, $$"""{ "HiveBDC": { "Console": { "Enabled": true, "Address": "{{address}}", "CertificateThumbprint": "AB12" } } }""");
         var (_, body, _) = await Serve(NetworkHost(), "/api/setup/sign-in");
         using var doc = JsonDocument.Parse(body);
-        Assert.Equal(["https://bdc.example.test:5443/signin"], doc.RootElement.GetProperty("redirectUris").EnumerateArray().Select(x => x.GetString()).ToArray());
+        Assert.Equal([redirectUri], doc.RootElement.GetProperty("redirectUris").EnumerateArray().Select(x => x.GetString()).ToArray());
         Assert.Equal("AB12", doc.RootElement.GetProperty("certificateThumbprint").GetString());
     }
 

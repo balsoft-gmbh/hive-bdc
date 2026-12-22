@@ -2,6 +2,15 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.18.2",
+      "date": "2026-12-22",
+      "changes": [
+        "The web console can use the standard HTTPS port 443, so its address needs no port. Before, the page saved port 443 but the browser was redirected without end. The redirect URI to register in Entra is then the address without a port, for example https://bdc.example.com/signin; the Web console page shows it.",
+        "Web console page of the dashboard: port 443 is the default for a new console. A console that is already set up keeps its port after the update; to move it to 443, change the port on the page, save, and add the new redirect URI in Entra.",
+        "Azure instances: the self-update tries again for a moment when another program holds one of its files."
+      ]
+    },
+    {
       "version": "1.18.1",
       "date": "2026-12-21",
       "changes": [

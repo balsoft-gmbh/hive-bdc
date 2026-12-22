@@ -580,14 +580,14 @@ test("the list follows the company chosen in the header, and Unassigned says why
   page.on("request", (r) => r.url().includes("/api/invoices") && asked.push(new URL(r.url()).search));
   await page.goto("/invoices/");
   await expect(page.getByRole("heading", { name: "Invoices of Muster Bau GmbH" })).toBeVisible();
-  expect(asked.at(-1)).toContain("company=MB");
+  await expect.poll(() => asked.at(-1)).toContain("company=MB");
   await page.getByRole("button", { name: "Company: Muster Bau GmbH" }).click();
   await expect(page.getByRole("menuitemradio", { name: "Muster Bau GmbH" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("menuitemradio", { name: "Other GmbH" })).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Unassigned" }).click();
   await expect(page.getByRole("heading", { name: "Unassigned invoices" })).toBeVisible();
   await expect(page.getByText("These P2Plus invoices belong to no company")).toBeVisible();
-  expect(asked.at(-1)).toMatch(/company=(&|$)/);
+  await expect.poll(() => asked.at(-1)).toMatch(/company=(&|$)/);
   await page.reload();
   await expect(page.getByRole("button", { name: "Company: Unassigned" })).toBeVisible();
 });

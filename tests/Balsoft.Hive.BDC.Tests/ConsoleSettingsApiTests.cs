@@ -116,6 +116,19 @@ public sealed class ConsoleSettingsApiTests : IAsyncLifetime
         Assert.Equal("http://127.0.0.1:5090/", (string?)current!["console"]!["url"]);
     }
 
+    [Theory]
+    [InlineData("""{ "HiveBDC": { } }""", 443)]
+    [InlineData("""{ "HiveBDC": { "Console": { "Enabled": false, "Port": 5090 } } }""", 5090)]
+    [InlineData("""{ "HiveBDC": { "Console": { "Enabled": true } } }""", 5090)]
+    [InlineData("""{ "HiveBDC": { "Console": { "Enabled": true, "Address": "https://bdc.example.test:5091" } } }""", 5091)]
+    public async Task TheConsolePageProposes443OnlyWhereNothingWasSetUp(string settings, int expected)
+    {
+        File.WriteAllText(Settings, settings);
+        var dashboard = await Start();
+        var (_, body, _) = await dashboard.Call("GET", "/dashboard/console");
+        Assert.Equal(expected, (int)body!["port"]!);
+    }
+
     [Fact]
     public async Task AnotherPortIsSavedWithTheSignInAndEveryOtherSettingStays()
     {

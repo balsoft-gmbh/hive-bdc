@@ -110,7 +110,7 @@ public sealed class DashboardFormsTests
     {
         Assert.Equal(["https://bdc.example.local:5091/signin", "http://localhost/signin", "http://127.0.0.1/signin"],
             ConsoleMachine.RedirectUris(" bdc.example.local ", "5091"));
-        Assert.Equal("https://bdc.example.local:443/signin", ConsoleMachine.RedirectUris("bdc.example.local", "443")[0]);
+        Assert.Equal("https://bdc.example.local/signin", ConsoleMachine.RedirectUris("bdc.example.local", "443")[0]);
     }
 
     [Theory]
