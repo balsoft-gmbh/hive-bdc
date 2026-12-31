@@ -285,6 +285,7 @@ export function postBody(config: any) {
           compressPdf: Boolean(r.compressPdf),
           mailCc: [...(r.mailCc || [])],
           mailBcc: [...(r.mailBcc || [])],
+          noMailForNoEInvoice: Boolean(r.noMailForNoEInvoice),
           sharePoint: {
             enabled: Boolean(r.sharePoint && r.sharePoint.enabled),
             siteUrl: (r.sharePoint && r.sharePoint.siteUrl) || '',

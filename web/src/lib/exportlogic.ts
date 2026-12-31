@@ -167,7 +167,7 @@ export function addCompany(body: any, typeId: any, company: any) {
   const type = findType(next, typeId);
   if (type.companies.some((c: any) => same(c.dataAreaId, clean))) throw new Error(`Company ${clean} is there already.`);
   type.companies.push({
-    dataAreaId: clean, input: '', inputFormat: 'Json', output: '', enabled: true, mail: false, compressPdf: false, mailCc: [], mailBcc: [],
+    dataAreaId: clean, input: '', inputFormat: 'Json', output: '', enabled: true, mail: false, compressPdf: false, mailCc: [], mailBcc: [], noMailForNoEInvoice: false,
     sharePoint: { enabled: false, siteUrl: '', library: '', folder: '', fields: {} }, targets: [],
   });
   return next;
@@ -247,6 +247,13 @@ export function setMailCc(body: any, typeId: any, company: any, text: any) {
 export function setMailBcc(body: any, typeId: any, company: any, text: any) {
   const next = structuredClone(body);
   findEntry(next, typeId, company).mailBcc = mailCcList(text);
+  return next;
+}
+
+/** Documents the ERP marks NoEInvoice are not mailed for this company, as in the Windows app; other destinations still get them. */
+export function setNoMailForNoEInvoice(body: any, typeId: any, company: any, on: any) {
+  const next = structuredClone(body);
+  findEntry(next, typeId, company).noMailForNoEInvoice = Boolean(on);
   return next;
 }
 
@@ -411,6 +418,7 @@ export function draftChanges(original: any, draft: any) {
       if (Boolean(was.compressPdf) !== Boolean(c.compressPdf)) lines.push(`${where}: compress PDF ${c.compressPdf ? 'on' : 'off'}`);
       if ((was.mailCc || []).join(',') !== (c.mailCc || []).join(',')) lines.push(`${where}: mail Cc ${(c.mailCc || []).join(', ') || 'none'}`);
       if ((was.mailBcc || []).join(',') !== (c.mailBcc || []).join(',')) lines.push(`${where}: mail Bcc ${(c.mailBcc || []).join(', ') || 'none'}`);
+      if (Boolean(was.noMailForNoEInvoice) !== Boolean(c.noMailForNoEInvoice)) lines.push(`${where}: No e-invoice documents ${c.noMailForNoEInvoice ? 'not mailed' : 'mailed'}`);
       const spWas = was.sharePoint || {}, sp = c.sharePoint || {};
       const spOn = (x: any) => Boolean(x.enabled || x.siteUrl || x.library);
       if (spOn(spWas) && !spOn(sp)) lines.push(`${where}: SharePoint removed`);

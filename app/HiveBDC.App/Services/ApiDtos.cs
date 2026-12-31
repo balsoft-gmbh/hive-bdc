@@ -165,6 +165,8 @@ public sealed class RouteConfigDto
     [JsonPropertyName("mailCc")] public List<string>? MailCc { get; set; }
     /// <summary>Addresses that get every mail of this company as a blind copy. A service before 1.14.0 sends none.</summary>
     [JsonPropertyName("mailBcc")] public List<string>? MailBcc { get; set; }
+    /// <summary>Whether documents the ERP marks NoEInvoice are not mailed. A service before 1.19.0 sends none (they are mailed).</summary>
+    [JsonPropertyName("noMailForNoEInvoice")] public bool? NoMailForNoEInvoice { get; set; }
     [JsonPropertyName("sharePoint")] public CompanySharePointConfigDto? SharePoint { get; set; }
     [JsonPropertyName("targets")] public List<TargetConfigDto>? Targets { get; set; }
 }

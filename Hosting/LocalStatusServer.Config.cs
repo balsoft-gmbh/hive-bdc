@@ -106,6 +106,7 @@ public sealed partial class LocalStatusServer
                     compressPdf = r.CompressesFor(t),
                     mailCc = r.MailCc,
                     mailBcc = r.MailBcc,
+                    noMailForNoEInvoice = r.NoMailForNoEInvoice,
                     sharePoint = new
                     {
                         enabled = r.SharePoint.Enabled,
@@ -345,6 +346,8 @@ public sealed partial class LocalStatusServer
                     opt.Companies[i].MailBcc = posted[i].MailBcc is { } bcc
                         ? MailAddresses.Clean(bcc).ToList()
                         : SettingsFile.StoredRouteMailBcc(prevSection, opt.Id, opt.Companies[i].DataAreaId, opt.Companies[i].Input);
+                    opt.Companies[i].NoMailForNoEInvoice = posted[i].NoMailForNoEInvoice
+                        ?? SettingsFile.StoredRouteNoMailForNoEInvoice(prevSection, opt.Id, opt.Companies[i].DataAreaId, opt.Companies[i].Input);
                 }
                 arr.Add(SettingsFile.DocumentTypeNode(opt));
             }
@@ -622,6 +625,8 @@ public sealed partial class LocalStatusServer
         public List<string>? MailCc { get; set; }
         /// <summary>Absent => the stored Bcc addresses stay (a dashboard before 1.14.0).</summary>
         public List<string>? MailBcc { get; set; }
+        /// <summary>Absent => the stored option stays (a dashboard before 1.19.0).</summary>
+        public bool? NoMailForNoEInvoice { get; set; }
         public CompanySpDto? SharePoint { get; set; }
         public List<TargetPostDto>? Targets { get; set; }
         /// <summary>Absent => keep the stored source (a dashboard that does not know sources).</summary>

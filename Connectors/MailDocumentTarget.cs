@@ -30,6 +30,13 @@ public sealed class MailDocumentTarget(MailOptions mail, MailSender? mailer) : I
             return new DeliveryResult(Summary: "Not mailed: document mail is not switched on under Connections.", Skipped: true);
         }
 
+        // Before any recipient is planned: Cc, Bcc and the test recipients get no mail either.
+        if (ctx.Route.NoMailForNoEInvoice && data.IsNoEInvoice)
+        {
+            log.LogInformation("[{Tag}] {Id}: mail skipped: NoEInvoice, and company {Company} does not mail those.", tag, documentId, ctx.Route.DataAreaId);
+            return new DeliveryResult(Summary: "Not mailed: the ERP marks this document as No e-invoice, and this company does not mail those.", Skipped: true);
+        }
+
         var plan = mailer.PlanRecipients(data.Environment, data.RecipientEmail, data.RecipientEmailCc, ctx.Route.MailCc,
             data.RecipientEmailBcc, ctx.Route.MailBcc);
         string partyLabel = type.Party == DocumentParty.Vendor ? "vendor" : "customer";

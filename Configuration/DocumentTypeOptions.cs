@@ -131,6 +131,10 @@ public sealed class DocumentRoute
     /// Empty (also for files written before 1.14.0) = no blind copies.</summary>
     public List<string> MailBcc { get; set; } = new();
 
+    /// <summary>Whether documents the ERP marks NoEInvoice are not mailed, to nobody. False (also for files written before
+    /// 1.19.0) = they are mailed like every other document. The other destinations get them either way.</summary>
+    public bool NoMailForNoEInvoice { get; set; }
+
     /// <summary>Whether this company's PDFs are compressed before delivery. Null (files written before 1.12.0) = as the type says.</summary>
     public bool? CompressPdf { get; set; }
 

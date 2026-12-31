@@ -87,6 +87,16 @@ export function DestinationsTab({
               />
             </label>
             <span className="cell-muted wrap-cell">Cc and Bcc get every mail of this company, from the Live ERP and from test systems. Bcc addresses are hidden from the other recipients. Comma between addresses.</span>
+            <label className="mail-option">
+              <input
+                type="checkbox"
+                checked={entry.noMailForNoEInvoice === true}
+                disabled={ro}
+                onChange={(e) => change((d) => X.setNoMailForNoEInvoice(d, type.id, company, e.target.checked))}
+              />
+              Do not mail documents the ERP marks as No e-invoice
+            </label>
+            <span className="cell-muted wrap-cell">The PDF still goes to the other destinations.</span>
           </div>
         ) : r.summary ? (
           <span className="wrap-cell">{r.summary}</span>

@@ -2,6 +2,14 @@
   "product": "Hive BDC",
   "releases": [
     {
+      "version": "1.19.0",
+      "date": "2026-12-31",
+      "changes": [
+        "Mail: each company of a document type has a new option under Bcc, \"Do not mail documents the ERP marks as No e-invoice\". With it on, a document whose customer or vendor is set to No e-invoice in the ERP is not mailed to anyone, copies and test recipients included. The PDF still goes to the other destinations, and the document history says why it was not mailed. The option is off after the update.",
+        "New app icon: the Balsoft bee with a document, in the Windows app, Setup and the web console."
+      ]
+    },
+    {
       "version": "1.18.2",
       "date": "2026-12-22",
       "changes": [

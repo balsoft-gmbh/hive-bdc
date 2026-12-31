@@ -248,6 +248,7 @@ public static class SettingsFile
         if (r.CompressPdf is { } compress) node["CompressPdf"] = compress;
         if (r.MailCc.Count > 0) node["MailCc"] = new JsonArray(r.MailCc.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
         if (r.MailBcc.Count > 0) node["MailBcc"] = new JsonArray(r.MailBcc.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
+        if (r.NoMailForNoEInvoice) node["NoMailForNoEInvoice"] = true;
         if (r.Source is not null)
         {
             var sourceSettings = new JsonObject();
@@ -331,17 +332,26 @@ public static class SettingsFile
     public static List<string> StoredRouteMailBcc(JsonObject? section, string typeId, string dataAreaId, string input)
         => StoredRouteAddresses(section, typeId, dataAreaId, input, "MailBcc");
 
+    /// <summary>A company entry's stored "no mail for No e-invoice" option, for a save from a dashboard that does not send it (before 1.19.0).</summary>
+    public static bool StoredRouteNoMailForNoEInvoice(JsonObject? section, string typeId, string dataAreaId, string input)
+        => StoredRouteEntry(section, typeId, dataAreaId, input)?["NoMailForNoEInvoice"] is JsonValue v && v.TryGetValue<bool>(out bool on) && on;
+
     private static List<string> StoredRouteAddresses(JsonObject? section, string typeId, string dataAreaId, string input, string key)
+    {
+        if (StoredRouteEntry(section, typeId, dataAreaId, input)?[key] is not JsonArray list) return new List<string>();
+        return MailAddresses.Clean(list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")).ToList();
+    }
+
+    /// <summary>The stored company entry of a type, matched by company and input folder like <see cref="StoredTargets"/>.</summary>
+    private static JsonObject? StoredRouteEntry(JsonObject? section, string typeId, string dataAreaId, string input)
     {
         static string Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         static string Folder(string p) => p.Trim().TrimEnd('\\', '/');
-        if (section?["DocumentTypes"] is not JsonArray types) return new List<string>();
+        if (section?["DocumentTypes"] is not JsonArray types) return null;
         var type = types.OfType<JsonObject>().FirstOrDefault(t => DocumentTypeCatalog.SameId(Text(t["Id"]), typeId));
-        var entry = (type?["Companies"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(c =>
+        return (type?["Companies"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(c =>
             string.Equals(Text(c["DataAreaId"]).Trim(), dataAreaId.Trim(), StringComparison.OrdinalIgnoreCase)
             && string.Equals(Folder(Text(c["Input"])), Folder(input), StringComparison.OrdinalIgnoreCase));
-        if (entry?[key] is not JsonArray list) return new List<string>();
-        return MailAddresses.Clean(list.Select(Text)).ToList();
     }
 
     public static SourceOptions? StoredSource(JsonObject? section, string typeId, string dataAreaId, string input)

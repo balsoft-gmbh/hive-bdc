@@ -384,7 +384,7 @@ The service serves several AX companies at once, and the routing is defined
 
 Mail and **Compress PDF** are switched per company in the same place (**Outbound >** a document type **>** a company,
 `Mail` and `CompressPdf` on the entry; without the key the entry follows the type). The company's mail copies are set there
-too (`MailCc` and `MailBcc`, see Document mail).
+too (`MailCc` and `MailBcc`, see Document mail), and whether No e-invoice documents are mailed (`NoMailForNoEInvoice`).
 
 ## Compress PDF
 
@@ -619,6 +619,12 @@ test mail goes to the test recipients with them in Cc and Bcc; the ERP's own add
 addresses are hidden from the other recipients. An address that appears in more than one of these lists gets the mail
 once, compared without case; one already in To or Cc is not repeated in Bcc. A Live document that names no recipient is
 not mailed, so its copies are not sent either.
+
+**No mail for No e-invoice:** with **Do not mail documents the ERP marks as No e-invoice** on (under Bcc, per company,
+`NoMailForNoEInvoice` on the entry, off by default), a document with `eInvoiceType = NoEInvoice` is mailed to nobody: not to
+the customer or vendor, not to Cc or Bcc and, from a test system, not to the test recipients. Its PDF still goes to the
+output folder and the other destinations, and the document history says why it was not mailed.
+
 **Test mail** checks the app registration and the mailbox without sending anything, and
 `HiveBDC.exe --test-mail` does the same from the console.
 

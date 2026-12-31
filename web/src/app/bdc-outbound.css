@@ -602,6 +602,11 @@
   align-items: center;
   gap: 8px;
 }
+.bdc-edit .mail-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .bdc-edit .mail-cc input {
   flex: 1;
   min-width: 0;

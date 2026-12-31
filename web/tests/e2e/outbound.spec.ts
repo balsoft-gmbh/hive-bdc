@@ -346,6 +346,24 @@ test("each company has its own Bcc addresses under the Cc, and they go out with 
   expect(saved.body).toEqual(X.setMailBcc(postBody(fullConfig()), "SalesInvoice", "2000", "archiv@contoso.example; chef@contoso.example"));
 });
 
+for (const theme of ["light", "dark"] as const)
+  test(`No e-invoice documents can stay unmailed per company, and it goes out with Save (${theme})`, async ({ page, request }) => {
+    await page.addInitScript((t) => localStorage.setItem("hivebdc-theme", t), theme);
+    await mock(request, { "GET /config": fullConfig() });
+    await page.goto(type("id=SalesInvoice&company=2000&tab=to"));
+    await opened(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const option = page.getByLabel("Do not mail documents the ERP marks as No e-invoice");
+    await expect(option).not.toBeChecked();
+    await option.check();
+    await expect(saveBar(page)).toContainText("No e-invoice documents not mailed");
+    await page.screenshot({ path: test.info().outputPath(`mail-no-einvoice-${theme}.png`), fullPage: true });
+    await saveBar(page).getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText(/^Saved \d\d:\d\d$/)).toBeVisible();
+    const [saved] = await configPosts(request);
+    expect(saved.body).toEqual(X.setNoMailForNoEInvoice(postBody(fullConfig()), "SalesInvoice", "2000", true));
+  });
+
 test("Discard puts every setting back and nothing is sent", async ({ page, request }) => {
   await page.goto(type("id=SalesInvoice"));
   await opened(page);

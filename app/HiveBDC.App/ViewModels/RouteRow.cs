@@ -25,6 +25,9 @@ public sealed partial class RouteRow : ObservableObject, ISharePointFieldImportR
     /// <summary>Addresses that get every mail of this company as a blind copy (Bcc), typed like the Cc.</summary>
     [ObservableProperty] private string _mailBcc = "";
 
+    /// <summary>Documents the ERP marks NoEInvoice are not mailed; the other destinations still get them.</summary>
+    [ObservableProperty] private bool _noMailForNoEInvoice;
+
     /// <summary>Whether this company of the document type runs; off = its folder is not read for this type.</summary>
     [ObservableProperty] private bool _enabled = true;
 
@@ -97,6 +100,7 @@ public sealed partial class RouteRow : ObservableObject, ISharePointFieldImportR
         CompressPdf = dto.CompressPdf ?? false;
         MailCc = MailAddressText.Join(dto.MailCc);
         MailBcc = MailAddressText.Join(dto.MailBcc);
+        NoMailForNoEInvoice = dto.NoMailForNoEInvoice ?? false;
         Enabled = dto.Enabled ?? true;
         var sp = dto.SharePoint;
         SharePointEnabled = sp?.Enabled ?? false;
@@ -174,6 +178,7 @@ public sealed partial class RouteRow : ObservableObject, ISharePointFieldImportR
         CompressPdf = CompressPdf,
         MailCc = MailAddressText.Parse(MailCc),
         MailBcc = MailAddressText.Parse(MailBcc),
+        NoMailForNoEInvoice = NoMailForNoEInvoice,
         Enabled = Enabled,
         SharePoint = new CompanySharePointConfigDto
         {

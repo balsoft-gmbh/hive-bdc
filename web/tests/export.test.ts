@@ -471,6 +471,17 @@ test('a company has its own Cc addresses: typed text becomes one list, the save 
   assert.deepEqual(addCompany(start, 'SalesInvoice', '2000').documentTypes[0].companies.at(-1).mailCc, []);
 });
 
+test('a company can leave No e-invoice documents unmailed: off by default, the save body carries it, the change list names it', () => {
+  const start = postBody(config());
+  assert.equal(start.documentTypes[0].companies[0].noMailForNoEInvoice, false);
+  const on = X.setNoMailForNoEInvoice(start, 'SalesInvoice', '1000', true);
+  assert.equal(on.documentTypes[0].companies[0].noMailForNoEInvoice, true);
+  assert.equal(start.documentTypes[0].companies[0].noMailForNoEInvoice, false);   // the draft is a copy
+  assert.deepEqual(draftChanges(start, on), ['Rechnung › 1000: No e-invoice documents not mailed']);
+  assert.deepEqual(draftChanges(on, start), ['Rechnung › 1000: No e-invoice documents mailed']);
+  assert.equal(addCompany(on, 'SalesInvoice', '2000').documentTypes[0].companies.at(-1).noMailForNoEInvoice, false);
+});
+
 test('a company has its own Bcc addresses next to the Cc: typed text becomes one list, the save body carries it, the change list names it', () => {
   const start = postBody(config());
   assert.deepEqual(start.documentTypes[0].companies[0].mailBcc, []);
